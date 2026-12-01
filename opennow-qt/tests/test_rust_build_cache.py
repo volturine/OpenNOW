@@ -50,7 +50,8 @@ class RustBuildCacheTest(unittest.TestCase):
 
             CACHE.restore_source_mtimes(root, manifest, [target])
             cold = run(text=True)
-            counts = list(target.glob("**/build/cache-proof-*/out/build-count"))
+            # Cargo 1.9x moved build outputs from build/<pkg>-<hash>/ to build/<pkg>/<hash>/.
+            counts = [path for path in target.rglob("build-count") if "cache-proof" in str(path.relative_to(target))]
             self.assertEqual(len(counts), 1, f"build outputs under {target}: "
                              f"{sorted(str(path.relative_to(target)) for path in target.rglob('*'))[:40]}\n"
                              f"cargo stderr:\n{cold.stderr[-3000:]}")
