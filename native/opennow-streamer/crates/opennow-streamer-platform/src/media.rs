@@ -4014,29 +4014,20 @@ fn run_macos_h264_video(
             continue;
         }
         if let Some(sink) = backend_sink.as_ref() {
-            let mut decode_loss = None;
-            let mut session_invalidated = false;
-            while let Some(loss) = sink.pop_video_decode_loss() {
-                session_invalidated |=
-                    forget_invalidated_macos_session(loss.status, &mut configured_parameter_sets);
-                decode_loss = Some(loss);
-            }
-            if session_invalidated {
-                mark_macos_video_desynced(
-                    &shared,
-                    &frame.mid,
-                    "VideoToolbox invalidated the H.264 decode session",
-                );
-            } else if let Some(loss) = decode_loss {
-                let reason =
-                    loss.status
-                        .map_or("VideoToolbox produced no decoded pixel buffer", |status| {
-                            if status == -12_909 {
-                                "VideoToolbox rejected damaged H.264 data"
-                            } else {
-                                "VideoToolbox lost decoder synchronization"
-                            }
-                        });
+            if let Some(reason) = drain_macos_decode_losses(
+                std::iter::from_fn(|| sink.pop_video_decode_loss()),
+                &mut configured_parameter_sets,
+                "VideoToolbox invalidated the H.264 decode session",
+                |status| {
+                    status.map_or("VideoToolbox produced no decoded pixel buffer", |status| {
+                        if status == -12_909 {
+                            "VideoToolbox rejected damaged H.264 data"
+                        } else {
+                            "VideoToolbox lost decoder synchronization"
+                        }
+                    })
+                },
+            ) {
                 mark_macos_video_desynced(&shared, &frame.mid, reason);
             }
             if let Some(failure) = sink.fatal_failure() {
@@ -4254,24 +4245,17 @@ fn run_macos_h265_video(
             continue;
         }
         if let Some(sink) = backend_sink.as_ref() {
-            let mut decode_loss = None;
-            let mut session_invalidated = false;
-            while let Some(loss) = sink.pop_video_decode_loss() {
-                session_invalidated |=
-                    forget_invalidated_macos_session(loss.status, &mut configured_parameter_sets);
-                decode_loss = Some(loss);
-            }
-            if session_invalidated {
-                mark_macos_video_desynced(
-                    &shared,
-                    &frame.mid,
-                    "VideoToolbox invalidated the HEVC decode session",
-                );
-            } else if let Some(loss) = decode_loss {
-                let reason = loss.status.map_or(
-                    "VideoToolbox produced no decoded HEVC pixel buffer",
-                    |_| "VideoToolbox lost HEVC decoder synchronization",
-                );
+            if let Some(reason) = drain_macos_decode_losses(
+                std::iter::from_fn(|| sink.pop_video_decode_loss()),
+                &mut configured_parameter_sets,
+                "VideoToolbox invalidated the HEVC decode session",
+                |status| {
+                    status.map_or(
+                        "VideoToolbox produced no decoded HEVC pixel buffer",
+                        |_| "VideoToolbox lost HEVC decoder synchronization",
+                    )
+                },
+            ) {
                 mark_macos_video_desynced(&shared, &frame.mid, reason);
             }
             if let Some(failure) = sink.fatal_failure() {
@@ -4448,26 +4432,17 @@ fn run_macos_av1_video(
             continue;
         }
         if let Some(sink) = backend_sink.as_ref() {
-            let mut decode_loss = None;
-            let mut session_invalidated = false;
-            while let Some(loss) = sink.pop_video_decode_loss() {
-                session_invalidated |= forget_invalidated_macos_session(
-                    loss.status,
-                    &mut configured_codec_configuration,
-                );
-                decode_loss = Some(loss);
-            }
-            if session_invalidated {
-                mark_macos_video_desynced(
-                    &shared,
-                    &frame.mid,
-                    "VideoToolbox invalidated the AV1 decode session",
-                );
-            } else if let Some(loss) = decode_loss {
-                let reason = loss.status.map_or(
-                    "VideoToolbox produced no decoded AV1 pixel buffer",
-                    |_| "VideoToolbox lost AV1 decoder synchronization",
-                );
+            if let Some(reason) = drain_macos_decode_losses(
+                std::iter::from_fn(|| sink.pop_video_decode_loss()),
+                &mut configured_codec_configuration,
+                "VideoToolbox invalidated the AV1 decode session",
+                |status| {
+                    status.map_or(
+                        "VideoToolbox produced no decoded AV1 pixel buffer",
+                        |_| "VideoToolbox lost AV1 decoder synchronization",
+                    )
+                },
+            ) {
                 mark_macos_video_desynced(&shared, &frame.mid, reason);
             }
             if let Some(failure) = sink.fatal_failure() {
@@ -4726,6 +4701,28 @@ fn run_macos_audio(shared: Arc<SharedPipeline>) {
             }
         }
     }
+}
+
+/// Drains the decode losses VideoToolbox reported since the previous frame and returns the reason
+/// to mark the stream out of sync, if any. An invalidated session also forgets the configured
+/// format, so the next keyframe rebuilds the session even when its parameter sets are unchanged.
+#[cfg(target_os = "macos")]
+fn drain_macos_decode_losses<T>(
+    losses: impl IntoIterator<Item = opennow_streamer_platform_macos::VideoDecodeLoss>,
+    configured: &mut Option<T>,
+    invalidated_reason: &'static str,
+    loss_reason: impl FnOnce(Option<i32>) -> &'static str,
+) -> Option<&'static str> {
+    let mut session_invalidated = false;
+    let mut last_loss = None;
+    for loss in losses {
+        session_invalidated |= forget_invalidated_macos_session(loss.status, configured);
+        last_loss = Some(loss);
+    }
+    if session_invalidated {
+        return Some(invalidated_reason);
+    }
+    last_loss.map(|loss| loss_reason(loss.status))
 }
 
 /// Forgets the configured VideoToolbox format after VideoToolbox invalidated the decode session,
@@ -5503,14 +5500,29 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn macos_invalidated_session_rebuilds_on_a_keyframe_with_unchanged_parameter_sets() {
-        use opennow_streamer_platform_macos::VT_INVALID_SESSION_ERR;
+        use opennow_streamer_platform_macos::{VT_INVALID_SESSION_ERR, VideoDecodeLoss};
+        const INVALIDATED: &str = "invalidated";
+        const LOST: &str = "lost";
         let parameter_sets = vec![0x67_u8, 0x42, 0x68, 0xce];
+        let losses = |statuses: &[Option<i32>]| {
+            statuses
+                .iter()
+                .map(|&status| VideoDecodeLoss { status })
+                .collect::<Vec<_>>()
+        };
 
+        // In-flight frames of the dead session can be followed by other losses; any -12903 in
+        // the drained batch still rebuilds the session with the same parameter sets.
         let mut configured = Some(parameter_sets.clone());
-        assert!(forget_invalidated_macos_session(
-            Some(VT_INVALID_SESSION_ERR),
-            &mut configured
-        ));
+        assert_eq!(
+            drain_macos_decode_losses(
+                losses(&[Some(VT_INVALID_SESSION_ERR), Some(-12_909)]),
+                &mut configured,
+                INVALIDATED,
+                |_| LOST,
+            ),
+            Some(INVALIDATED)
+        );
         assert!(macos_keyframe_requires_reconfigure(
             configured.as_ref(),
             &parameter_sets
@@ -5519,12 +5531,24 @@ mod tests {
         // Ordinary decode losses keep the session and wait for a keyframe without rebuilding.
         for status in [Some(-12_909), None] {
             let mut configured = Some(parameter_sets.clone());
-            assert!(!forget_invalidated_macos_session(status, &mut configured));
+            assert_eq!(
+                drain_macos_decode_losses(losses(&[status]), &mut configured, INVALIDATED, |_| {
+                    LOST
+                }),
+                Some(LOST)
+            );
             assert!(!macos_keyframe_requires_reconfigure(
                 configured.as_ref(),
                 &parameter_sets
             ));
         }
+
+        let mut configured = Some(parameter_sets.clone());
+        assert_eq!(
+            drain_macos_decode_losses(losses(&[]), &mut configured, INVALIDATED, |_| LOST),
+            None
+        );
+        assert_eq!(configured, Some(parameter_sets));
     }
 
     #[cfg(target_os = "macos")]

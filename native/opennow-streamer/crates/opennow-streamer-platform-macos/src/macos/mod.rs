@@ -420,9 +420,6 @@ impl StreamSink {
         }
         let previous = decoder.replace(replacement);
         drop(previous);
-        // Dropping the previous decoder waited for its callbacks, so its failures no longer
-        // count toward the replacement's repeated-failure streak.
-        self.shared.failures.video_decode_succeeded();
         let discarded = self.shared.video_output.clear();
         self.shared
             .counters
@@ -807,4 +804,68 @@ impl Drop for MacOsBackend {
 fn assert_stream_sink_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<StreamSink>();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{H264ParameterSets, VideoColorSpace};
+
+    #[test]
+    #[ignore = "requires a Mac with VideoToolbox hardware decode"]
+    fn reconfiguring_the_decoder_keeps_the_repeated_failure_streak() {
+        let sps = [
+            0x67, 0x42, 0xc0, 0x0a, 0xd9, 0x04, 0x26, 0xc0, 0x44, 0x00, 0x00, 0x03, 0x00, 0x04,
+            0x00, 0x00, 0x03, 0x01, 0xe2, 0x3c, 0x48, 0x99, 0x20,
+        ];
+        let pps = [0x68, 0xcb, 0x83, 0xcb, 0x20];
+        let format = || {
+            H264Format::new(
+                H264ParameterSets::new(sps, pps).unwrap(),
+                VideoColorSpace::Bt709,
+            )
+        };
+        let counters = Arc::new(Counters::default());
+        let failures = Arc::new(FailureReporter::default());
+        let video_output = DecodedFrameOutput::EmbeddedMailbox {
+            mailbox: Arc::new(LatestMailbox::new()),
+            frame_available: None,
+        };
+        let video = VideoDecoder::new(
+            &format().into(),
+            video_output.clone(),
+            Arc::clone(&counters),
+            Arc::clone(&failures),
+            3,
+        )
+        .expect("hardware VideoToolbox session");
+        let sink = StreamSink {
+            shared: Arc::new(Shared {
+                audio_muted: Arc::new(AtomicBool::new(false)),
+                lifecycle: Lifecycle::running(),
+                paused: AtomicBool::new(false),
+                counters,
+                failures: Arc::clone(&failures),
+                video_output,
+                video: Mutex::new(Some(video)),
+                audio: Mutex::new(None),
+                presenter: Mutex::new(None),
+                video_frames_in_flight: 3,
+                opus_packets: 1,
+                pcm_milliseconds: 1,
+                audio_output_device: None,
+                max_video_access_unit_bytes: 1024,
+            }),
+        };
+
+        // The H.264 loop reconfigures on every keyframe while desynced, so a keyframe that keeps
+        // failing the same way must still escalate across those reconfigures.
+        failures.video_decode_failed(Some(-12_909));
+        sink.reconfigure_h264(format()).expect("first reconfigure");
+        failures.video_decode_failed(Some(-12_909));
+        sink.reconfigure_h264(format()).expect("second reconfigure");
+        assert_eq!(sink.fatal_failure(), None);
+        failures.video_decode_failed(Some(-12_909));
+        assert!(sink.fatal_failure().is_some());
+    }
 }
