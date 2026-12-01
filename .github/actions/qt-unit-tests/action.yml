@@ -90,9 +90,14 @@ runs:
     - name: Limit Rust debug info
       shell: bash
       run: echo "CARGO_PROFILE_DEV_DEBUG=line-tables-only" >> "$GITHUB_ENV"
+    - name: Set up Python for the Qt installer
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
     - name: Install Qt
       uses: jurplel/install-qt-action@v4
       with:
+        setup-python: false
         version: "6.8.3"
         host: ${{ inputs.qt-host }}
         target: desktop
