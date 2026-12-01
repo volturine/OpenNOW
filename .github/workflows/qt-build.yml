@@ -245,6 +245,7 @@ jobs:
         if: matrix.label == 'windows-arm64'
         uses: jurplel/install-qt-action@v4
         with:
+          setup-python: false
           version: "6.8.3"
           host: windows
           target: desktop
@@ -262,6 +263,7 @@ jobs:
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
+          setup-python: false
           version: "6.8.3"
           host: ${{ matrix.qt-host }}
           target: desktop

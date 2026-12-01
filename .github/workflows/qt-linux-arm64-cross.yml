@@ -39,6 +39,7 @@ jobs:
       - name: Install x64 Qt host tools
         uses: jurplel/install-qt-action@v4
         with:
+          setup-python: false
           version: "6.8.3"
           host: linux
           arch: linux_gcc_64
@@ -50,6 +51,7 @@ jobs:
       - name: Install ARM64 Qt libraries
         uses: jurplel/install-qt-action@v4
         with:
+          setup-python: false
           version: "6.8.3"
           host: linux_arm64
           arch: linux_gcc_arm64
@@ -123,6 +125,7 @@ jobs:
       - name: Install native ARM64 Qt runtime and package tools
         uses: jurplel/install-qt-action@v4
         with:
+          setup-python: false
           version: "6.8.3"
           host: linux_arm64
           arch: linux_gcc_arm64
