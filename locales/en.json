@@ -1409,8 +1409,7 @@
       "input": "Input",
       "console": "Console",
       "interface": "Interface",
-      "about": "About",
-      "thanks": "Thanks"
+      "about": "About"
     },
     "region": {
       "title": "Region",
@@ -1645,19 +1644,6 @@
       "gfnLaunchModeHint": "Client identity and feature requests sent only when OpenNOW creates a new GeForce NOW session.",
       "processing": "Video Processing",
       "processingHint": "Optional local effects applied after the browser decodes each frame.",
-      "zortosCommunityProxy": {
-        "useButton": "Use Zortos community proxy",
-        "enabledBadge": "Using Zortos community proxy",
-        "enablePromptKicker": "Community service",
-        "enablePromptTitle": "Use Zortos community proxy?",
-        "enablePromptBody": "This session proxy is voluntarily provided by Zortos to help OpenNOW users reach GeForce NOW. It is optional, shared, and may be rate-limited or unavailable at times.",
-        "enablePromptCostHint": "Running this proxy has ongoing server costs. If it helps you, consider supporting Zortos on GitHub Sponsors.",
-        "enablePromptDonate": "Donate on GitHub Sponsors",
-        "enablePromptContinue": "Continue",
-      "enablePromptEsc": "cancel",
-        "provisioning": "Activating...",
-        "provisionFailed": "Could not activate the Zortos community proxy right now. Try again later or set up a proxy manually."
-      },
       "experimentalL4SRequest": "Experimental L4S Request",
       "experimentalL4SRequestHint": "Request the GeForce NOW L4S streaming feature on newly created sessions. This does not change browser WebRTC behavior by itself and may be ignored by the service or network path.",
       "identifyAsSteamDeck": "Identify as Steam Deck",
@@ -1928,7 +1914,6 @@
       "enablePromptEnable": "Enable Native Streamer",
       "enablePromptEsc": "cancel",
       "reportOnGithubIssues": "Report on GitHub Issues",
-      "reportOnDiscord": "Report on Discord",
       "showNativeStreamerStats": "Show Native Streamer Stats",
       "showNativeStreamerStatsHint": "Display the native streamer's own diagnostics overlay during native sessions.",
       "streamerStatus": "Streamer Status",
@@ -1976,24 +1961,6 @@
       "transportModeNvst": "NVST (Experimental)",
       "transportModeHint": "WebRTC uses Chromium for media. NVST sends H.264 video through the native UDP/SRTP decoder while audio and input continue over WebRTC. Select NVST to test native hardware video decoding.",
       "transportModeWindowsOnlyHint": "NVST transport is Windows-only for now. This platform always uses WebRTC."
-    },
-    "thanks": {
-      "title": "Thanks for helping OpenNOW grow",
-      "subtitle": "OpenNOW is shaped by contributors building the client and supporters backing the project behind the scenes.",
-      "contributor": "Contributor",
-      "supporter": "Supporter",
-      "privateSponsor": "Private sponsor",
-      "projectSponsor": "Project sponsor",
-      "githubSponsors": "GitHub Sponsors",
-      "communityDataUnavailable": "Community data unavailable",
-      "contributorsTitle": "Contributors",
-      "contributorsSubtitle": "People improving OpenNOW in code, fixes, and features.",
-      "supportersTitle": "Supporters",
-      "supportersSubtitle": "Public GitHub Sponsors backing the work, plus private supporters when available.",
-      "loadingContributors": "Loading contributors from GitHub...",
-      "loadingSupporters": "Loading supporters from GitHub Sponsors...",
-      "noContributors": "No contributors could be shown right now.",
-      "noSupporters": "No supporters could be shown right now."
     }
   },
   "navbar": {
@@ -2487,7 +2454,6 @@
       "s_82cf27cc": "Who’s playing?",
       "s_67a5b0cb": "YOUR RIG IS GETTING READY",
       "s_6d186c37": "Z",
-      "s_d341f5da": "Zortos",
       "s_c5e7672a": "proxy.example.com:8080",
       "s_07ab9944": "▶",
       "s_96a9de9c": "◎",
@@ -3042,7 +3008,6 @@
       "s_a4f96f96": "Your games are offline",
       "s_c38c72dd": "Your linked library is managed by NVIDIA.",
       "s_d5bfa0b2": "You’re ready to play.",
-      "s_7147543a": "ZORTOS",
       "s_0953518c": "Zero-reencode Matroska preserves negotiated H.264, H.265 or AV1 video plus Opus audio",
       "s_paper_percent": "%1%",
       "s_paper_jump_back": "Jump back in!",

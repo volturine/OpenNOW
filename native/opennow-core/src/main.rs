@@ -33,7 +33,6 @@ mod store_catalog_page;
 mod store_index;
 mod store_requests;
 mod streamer;
-mod thanks;
 mod updater;
 mod version;
 
@@ -67,7 +66,6 @@ struct AppCore {
     updater: updater::UpdaterService,
     push: Mutex<push_registry::PushRegistry>,
     community: community::CommunityService,
-    thanks: thanks::ThanksService,
     discord: discord::DiscordService,
     reports: reports::ReportsClient,
     analytics: Arc<analytics::AnalyticsService>,
@@ -150,8 +148,6 @@ fn run() -> Result<(), String> {
         push,
         community: community::CommunityService::new()
             .map_err(|error| format!("Could not initialize community services: {error}"))?,
-        thanks: thanks::ThanksService::new()
-            .map_err(|error| format!("Could not initialize acknowledgements: {error}"))?,
         discord: discord::DiscordService::new(),
         reports: reports::ReportsClient::new(reports_api.as_deref(), &data_dir)
             .map_err(|error| format!("Could not initialize reporting services: {error}"))?,
@@ -1093,12 +1089,6 @@ fn dispatch(
             .server_mapping()
             .map(|value| (value, None))
             .map_err(|message| ("server_mapping_fetch_failed".to_owned(), message)),
-        "thanks.data.get" => Ok((core.thanks.data(), None)),
-        "communityProxy.provision" => core
-            .community
-            .provision_proxy(core.gfn.device_id())
-            .map(|value| (value, None))
-            .map_err(|message| ("community_proxy_failed".to_owned(), message)),
         "updater.state.get" => Ok((core.updater.state(), None)),
         "updater.startup.ack" => {
             update_apply::acknowledge_startup_from_env(version::APPLICATION_VERSION)

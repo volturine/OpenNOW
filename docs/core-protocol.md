@@ -599,7 +599,6 @@ and artwork only near the viewport, using the section's local category ID
 - `media.root.get`, `media.recording.target`, `media.list`, `media.delete`
 - `cache.delete`
 - `queue.status.get`, `queue.serverMapping.get`
-- `thanks.data.get`, `communityProxy.provision`
 - `updater.state.get`, `updater.check`, `updater.download`, `updater.install`, `updater.startup.ack`
 - `updater.highlights.get`, `updater.highlights.ack`
 - `social.capabilities.get`

@@ -2895,7 +2895,6 @@ struct GameLaunchDetailsSheet: View {
     let onLaunch: (GameLaunchOption?) -> Void
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var selectedOption: GameLaunchOption?
@@ -3195,20 +3194,6 @@ struct GameLaunchDetailsSheet: View {
                 }
             }
 
-            #if os(iOS)
-            if GFNGameImportReference.homeScreenSetupURL(
-                game: game, option: selectedOption ?? savedDefault ?? launcherOptions.first
-            ) != nil {
-                Button {
-                    openHomeScreenSetup()
-                } label: {
-                    Label("Add to Home Screen", systemImage: "plus.app")
-                }
-                .font(.subheadline)
-                .padding(.horizontal, 4)
-            }
-            #endif
-
             if importedGame != nil {
                 Button(role: .destructive) {
                     showingRemoveConfirmation = true
@@ -3351,15 +3336,6 @@ struct GameLaunchDetailsSheet: View {
             set: { if !$0 { launchAlertMessage = nil } }
         )
     }
-
-    #if os(iOS)
-    private func openHomeScreenSetup() {
-        guard let url = GFNGameImportReference.homeScreenSetupURL(
-            game: game, option: selectedOption ?? savedDefault ?? launcherOptions.first
-        ) else { return }
-        openURL(url)
-    }
-    #endif
 }
 
 struct GameLauncherSelectionSheet: View {

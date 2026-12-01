@@ -429,25 +429,6 @@ struct GFNGameImportReference: Equatable {
         return url.url
     }
 
-    static func homeScreenURL(game: CloudGame, option: GameLaunchOption?) -> URL? {
-        guard let shared = shareURL(game: game, option: option),
-              let items = URLComponents(url: shared, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
-        var page = URLComponents(string: "https://joemossjr16.github.io/ios-apps/launch/")!
-        page.queryItems = items
-        if let art = game.catalogArtworkUrl, let url = URL(string: art),
-           url.scheme == "https", url.host?.lowercased() == "img.nvidiagrid.net" {
-            page.queryItems?.append(URLQueryItem(name: "art", value: art))
-        }
-        return page.url
-    }
-
-    static func homeScreenSetupURL(game: CloudGame, option: GameLaunchOption?) -> URL? {
-        guard let url = homeScreenURL(game: game, option: option),
-              var setup = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-        setup.queryItems?.append(URLQueryItem(name: "setup", value: "1"))
-        return setup.url
-    }
-
     private static func invalid(_ message: String) -> NSError {
         NSError(domain: "OpenNOW.GameImport", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
     }

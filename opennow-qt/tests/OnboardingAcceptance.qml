@@ -128,8 +128,8 @@ QtObject {
         find(screen, "onboardingUpscaling").selected(1, find(screen, "onboardingUpscaling").options[1])
         find(screen, "onboarding-upscalingSharpness").moved(8)
         screen.goToStep(screen.steps.indexOf("ready"))
-        check(find(screen, "onboardingSupport") && find(screen, "onboardingSupport").visible,
-            "the optional support card is missing from Ready")
+        check(!find(screen, "onboardingSupport") && !find(screen, "onboardingSponsor"),
+            "Ready must not link to a sponsor page the fork does not have")
         screen.next()
         check(ShellStore.onboardingSaving, "finish did not begin persistence")
         check(client.requests[0].params.key === "launchInConsoleMode", "first choice was not saved first")

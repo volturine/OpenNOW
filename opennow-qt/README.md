@@ -360,8 +360,7 @@ New profiles enter setup after provider sign-in. Setup asks one question per
 screen: **Mode** (desktop or console, with the beta notice and a bug-report link),
 **Picture** (resolution and frame rate up front; HDR, codec and bitrate under
 **Fine-tune**), **Network check** (macOS only), optional **Boost** (frame generation
-and upscaling, with **Skip for now**), and **Ready** (a summary plus an optional
-GitHub Sponsors card). A segmented progress bar in the header shows the steps for
+and upscaling, with **Skip for now**), and **Ready** (a summary). A segmented progress bar in the header shows the steps for
 the current platform. Existing profiles migrate with onboarding completed and
 retain their preferences.
 

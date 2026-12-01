@@ -506,41 +506,6 @@ FocusScope {
                         onClicked: Qt.openUrlExternally("https://github.com/volturine/OpenNOW/issues")
                     }
                 }
-                Card {
-                    objectName: "onboardingSupport"
-                    visible: root.step === "ready"
-                    width: Math.min(parent.width, DesktopTokens.px(780))
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    border.color: DesktopTokens.seamSoft
-                    Item {
-                        width: parent.width
-                        height: Math.max(DesktopTokens.px(66), supportCopy.implicitHeight + DesktopTokens.px(28))
-                        Rectangle {
-                            x: DesktopTokens.px(18); anchors.verticalCenter: parent.verticalCenter
-                            width: DesktopTokens.px(32); height: width; radius: DesktopTokens.px(9)
-                            color: Qt.rgba(root.coral.r,root.coral.g,root.coral.b,0.14)
-                            DesktopSettingsIcon { anchors.centerIn: parent; width: DesktopTokens.px(16); height: width; glyph: "heart"; ink: root.coral }
-                        }
-                        Column {
-                            id: supportCopy
-                            x: DesktopTokens.px(66); anchors.verticalCenter: parent.verticalCenter
-                            width: sponsorButton.x - x - DesktopTokens.px(16)
-                            spacing: DesktopTokens.px(2)
-                            Copy { text: qsTr("OpenNOW is free and open source."); color: Theme.label; font.pixelSize: DesktopTokens.px(13); font.weight: Font.ExtraBold; lineHeight: DesktopTokens.px(17) }
-                            Copy { text: qsTr("If it earns a place on your computer, you can sponsor development. No payment is collected in OpenNOW."); font.pixelSize: DesktopTokens.px(12); lineHeight: DesktopTokens.px(16) }
-                        }
-                        Action {
-                            id: sponsorButton
-                            objectName: "onboardingSponsor"
-                            anchors.right: parent.right; anchors.rightMargin: DesktopTokens.px(14)
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: qsTr("Sponsor on GitHub ↗")
-                            implicitHeight: DesktopTokens.px(38)
-                            leftPadding: DesktopTokens.px(16); rightPadding: DesktopTokens.px(16)
-                            onClicked: Qt.openUrlExternally("https://github.com/sponsors/zortos293")
-                        }
-                    }
-                }
             }
         }
     }

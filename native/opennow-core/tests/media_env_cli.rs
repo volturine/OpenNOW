@@ -89,7 +89,7 @@ fn empty_pictures_override_keeps_unrelated_startup_working_while_media_is_unavai
     let media = session.request("media", "media.root.get", json!({}));
     assert_eq!(media["ok"], false);
     assert_eq!(media["error"]["code"], "media_unavailable");
-    let unrelated = session.request("thanks", "thanks.data.get", json!({}));
+    let unrelated = session.request("settings", "settings.get", json!({}));
     assert_eq!(unrelated["ok"], true);
 }
 

@@ -2431,37 +2431,11 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertNil(reference.search)
     }
 
-    func testHomeScreenLinkPreservesSelectedGameAndStoreWithoutCredentials() throws {
-        let game = Self.makeGame(title: "A Game & Friends: + Edition", controls: [])
-        let option = GameLaunchOption(storefront: "EPIC", appId: "101606111", supportedControls: nil)
-        let url = try XCTUnwrap(GFNGameImportReference.homeScreenURL(game: game, option: option))
-        XCTAssertEqual(url.scheme, "https")
-        XCTAssertEqual(url.host, "joemossjr16.github.io")
-        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath, "/ios-apps/launch/")
-        let query = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        XCTAssertEqual(query.first { $0.name == "appid" }?.value, option.appId)
-        XCTAssertEqual(query.first { $0.name == "store" }?.value, "EPIC")
-        XCTAssertEqual(query.first { $0.name == "title" }?.value, game.title)
-        XCTAssertEqual(Set(query.map(\.name)), Set(["appid", "title", "store"]))
+    func testLaunchLinkRestoresGameAndStore() throws {
         let restored = try GFNGameImportReference.parse("opennowios://launch/101606111?title=A%20Game%20%26%20Friends&store=EPIC")
         XCTAssertEqual(restored.launchID, "101606111")
         XCTAssertEqual(restored.store, "EPIC")
         XCTAssertEqual(restored.title, "A Game & Friends")
-    }
-
-    func testHomeScreenSetupRetainsGameIdentityAndPreventsImmediateLaunch() throws {
-        let game = Self.makeGame(title: "Cyberpunk & Friends", controls: [])
-        let option = GameLaunchOption(storefront: "STEAM", appId: "101606111", supportedControls: nil)
-        let url = try XCTUnwrap(GFNGameImportReference.homeScreenSetupURL(game: game, option: option))
-        let components = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
-        let items = try XCTUnwrap(components.queryItems)
-        XCTAssertEqual(items.first { $0.name == "setup" }?.value, "1")
-        XCTAssertEqual(items.first { $0.name == "appid" }?.value, option.appId)
-        XCTAssertEqual(items.first { $0.name == "store" }?.value, "STEAM")
-        XCTAssertEqual(items.first { $0.name == "title" }?.value, game.title)
-        var saved = components
-        saved.queryItems = items.filter { $0.name != "setup" }
-        XCTAssertEqual(saved.url, GFNGameImportReference.homeScreenURL(game: game, option: option))
     }
 
     func test5080BadgeRequiresNvidiaReadyCollectionInsteadOfInstallToPlay() {
