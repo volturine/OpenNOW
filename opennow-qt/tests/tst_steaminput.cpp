@@ -592,6 +592,22 @@ private slots:
         CHECK(nearly(total, -1'000, 0.5));
     }
 
+    void testPhysicalStickOutputKeepsTheDeadZone()
+    {
+        // A stick resting slightly off centre sends nothing; one pushed fully still reaches the rim.
+        Engine engine(singleSetConfig({{Source::Joystick, sourceGroup(0, Mode::JoystickMove)}}));
+        Output output = engine.apply(makeReport({}, [](Report &r) { r.leftStick = Vector{0.08f, 0}; }), 0);
+        QCOMPARE(output.pad.leftStickX, qint16(0));
+        QCOMPARE(output.pad.leftStickY, qint16(0));
+        output = engine.apply(makeReport({}, [](Report &r) { r.leftStick = Vector{1, 0}; }), 0.01);
+        QCOMPARE(output.pad.leftStickX, qint16(32767));
+
+        engine = Engine(singleSetConfig({{Source::RightJoystick, sourceGroup(0, Mode::MouseJoystick)}}));
+        output = engine.apply(makeReport({}, [](Report &r) { r.rightStick = Vector{0.08f, 0}; }), 0);
+        QCOMPARE(output.pad.rightStickX, qint16(0));
+        QCOMPARE(output.pad.rightStickY, qint16(0));
+    }
+
     void testGyroButtonSetCanToggleOrPauseTheGyro()
     {
         const auto turning = [](Report &r) {

@@ -69,6 +69,16 @@ Vector curved(const Vector &value)
     return Vector{value.x * factor, value.y * factor};
 }
 
+// Drops the travel inside the dead zone and stretches the rest back to the full range, so the stick
+// still starts moving just past the dead zone and still reaches full deflection.
+Vector rescaled(const Vector &value)
+{
+    const float length = value.length();
+    if (!std::isfinite(length) || !(length > stickDeadZone)) return {};
+    const float factor = std::min((length - stickDeadZone) / (1 - stickDeadZone), 1.0f) / length;
+    return Vector{value.x * factor, value.y * factor};
+}
+
 std::set<Direction> heldDirections(const Vector &value, const std::set<Direction> &previous,
                                    float press, float release)
 {
@@ -770,7 +780,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
                 mouseFromDeflection();
             }
         } else {
-            Vector value = position;
+            Vector value = rescaled(position);
             if (isPad) {
                 const float reach = static_cast<float>(scale);
                 value = isTouched ? Vector{position.x * padStickReach * reach, position.y * padStickReach * reach}
@@ -813,7 +823,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
             }
             addStick(deflection, true);
         } else {
-            addStick(position, true);
+            addStick(rescaled(position), true);
         }
         break;
     case Mode::LinearScroll:
