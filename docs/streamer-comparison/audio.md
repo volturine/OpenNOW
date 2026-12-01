@@ -17,11 +17,19 @@ the target is not established by the supplied evidence.
 
 OpenNOW reorders authenticated NVST audio RTP by sender timestamp and sequence
 before RED loss recovery and decode. The network target starts at 45 ms and grows
-by 20 ms for a new late-arrival burst after playout starts, up to 200 ms. Downward
-adaptation is deferred rather than inferred from isolated log values. Starting
-at GFN's observed dynamic floor is a deliberate local policy: copying its 80 ms
-startup value without its reduction path would leave every clean session at
-that higher delay.
+by 20 ms for a new late-arrival burst after playout starts, up to 200 ms. It
+comes back down by keeping only the cushion recent traffic needed: each 1-second
+window remembers the least slack (time between a packet's arrival and its
+deadline, zero for a late packet) and the last five windows are kept. When every
+remembered window had more than 5 ms of slack, the target drops by that least
+slack minus 5 ms, in whole milliseconds, but never below 45 ms. Deadlines are
+measured from the playout anchor plus the target, so queued packets become due
+sooner by the same amount, in order. The remembered windows are lowered by the
+same amount so one surplus is not taken twice. This is the same rule as the iOS
+client's playout level, a local policy rather than GFN's unestablished
+reduction predicate. Starting at GFN's observed dynamic floor is also a
+deliberate local policy: copying its 80 ms startup value without its reduction
+path would leave every clean session at that higher delay.
 
 The buffer holds at most 80 packets and at most 200 ms of timestamp span. Payloads
 are bounded by the existing eight-redundant-block RED receive limit. Duplicates
@@ -29,7 +37,7 @@ and stale originals are discarded. An SSRC change clears queued packets and
 starts a new clock baseline. Sender timestamps, sequences, SSRCs, payloads, and
 arrival metadata are preserved. `audio-jitter` diagnostics report the target,
 queue depth, reordering, stale/overflow/invalid drops, source changes,
-underflow observations, and playout resyncs once a second.
+underflow observations, playout resyncs, and target decreases once a second.
 
 This introduces an explicit 45–200 ms network delay. The old 120 ms figure is a
 PCM queue capacity, not a fixed playout delay; its gentle backlog catch-up target
@@ -37,9 +45,15 @@ is about 40 ms. That PCM behavior remains unchanged. Network, decoder, PCM, and
 OS endpoint buffering are separate, so 200 ms is not an end-to-end latency cap.
 Dev has no scheduled network audio delay. The new clean-network stage adds 45 ms
 to the otherwise unchanged pipeline, not 5 ms relative to the PCM catch-up
-target. After N distinct underflow bursts, its delay target is
-`min(45 + 20*N, 200)` ms: 45/65/85/145/200 ms at N = 0/1/2/5/8. A source change
-resets it to 45 ms; clean traffic alone does not decrease a raised target.
+target. N distinct underflow bursts, each within five seconds of the last,
+raise its delay target to `min(45 + 20*N, 200)` ms: 45/65/85/145/200 ms at
+N = 0/1/2/5/8. After five clean seconds it falls back to what those seconds
+needed plus 5 ms, so a clean network returns to 45 ms, while pauses that recur
+within five seconds keep the cushion they need. A source change resets it to
+45 ms. With a sender clock running slower than the receiver's, the arrival
+slack erodes steadily, so the target is raised at an underflow and lowered again
+after it; at 100 ppm this gives an underflow about once a minute once the
+floor's slack is used up.
 
 ## Playback and loss recovery
 

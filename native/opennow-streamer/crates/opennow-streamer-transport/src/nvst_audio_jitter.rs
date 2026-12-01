@@ -7,6 +7,12 @@ use str0m::rtp::RtpHeader;
 const INITIAL_TARGET_MS: u64 = 45;
 const MAX_TARGET_MS: u64 = 200;
 const UNDERFLOW_INCREASE_MS: u64 = 20;
+/// Slack is the time a packet waits between arriving and its deadline. Each window remembers the
+/// least slack any packet in it had.
+const SLACK_WINDOW: Duration = Duration::from_secs(1);
+const SLACK_WINDOWS_REMEMBERED: usize = 5;
+/// What a decrease leaves beyond the least slack the remembered windows saw.
+const SLACK_MARGIN: Duration = Duration::from_millis(5);
 const MAX_PACKETS: usize = 80;
 const MAX_PAYLOAD_BYTES: usize = 9 * 1275 + 33;
 
@@ -25,6 +31,7 @@ pub(crate) struct AudioJitterStats {
     pub source_resets: u64,
     pub underflows: u64,
     pub playout_resyncs: u64,
+    pub target_decreases: u64,
 }
 
 pub(crate) struct AudioJitterBuffer {
@@ -34,6 +41,9 @@ pub(crate) struct AudioJitterBuffer {
     last_played: Option<(u32, u16)>,
     target_ms: u64,
     late_burst: bool,
+    slack_window: Option<(Instant, Duration)>,
+    /// Each completed window's least slack, oldest first.
+    recent_least_slack: VecDeque<Duration>,
     pub stats: AudioJitterStats,
 }
 
@@ -47,6 +57,8 @@ impl AudioJitterBuffer {
             last_played: None,
             target_ms: INITIAL_TARGET_MS,
             late_burst: false,
+            slack_window: None,
+            recent_least_slack: VecDeque::with_capacity(SLACK_WINDOWS_REMEMBERED),
             stats: AudioJitterStats::default(),
         }
     }
@@ -89,6 +101,8 @@ impl AudioJitterBuffer {
             self.anchor = Some((ssrc, timestamp, now));
             self.target_ms = INITIAL_TARGET_MS;
             self.late_burst = false;
+            self.slack_window = None;
+            self.recent_least_slack.clear();
         }
         if self
             .last_played
@@ -119,6 +133,12 @@ impl AudioJitterBuffer {
             self.packets.clear();
             self.anchor = Some((ssrc, timestamp, now));
         }
+        let slack = if late {
+            Duration::ZERO
+        } else {
+            self.deadline(timestamp).saturating_duration_since(now)
+        };
+        self.observe_slack(slack, now);
         let index = self
             .packets
             .iter()
@@ -163,6 +183,40 @@ impl AudioJitterBuffer {
                 ));
                 self.stats.playout_resyncs += 1;
             }
+        }
+    }
+
+    /// Lowers the target to what the remembered windows needed once each of them had more slack
+    /// than the margin. Every deadline is `anchor + target + media offset`, so queued packets
+    /// become due sooner by the same amount, keeping their order and spacing.
+    fn observe_slack(&mut self, slack: Duration, now: Instant) {
+        let (started, least) = self.slack_window.get_or_insert((now, Duration::MAX));
+        *least = (*least).min(slack);
+        if now.duration_since(*started) < SLACK_WINDOW {
+            return;
+        }
+        let least = *least;
+        self.slack_window = None;
+        if self.recent_least_slack.len() == SLACK_WINDOWS_REMEMBERED {
+            self.recent_least_slack.pop_front();
+        }
+        self.recent_least_slack.push_back(least);
+        let unneeded = self
+            .recent_least_slack
+            .iter()
+            .min()
+            .expect("a window was just remembered")
+            .saturating_sub(SLACK_MARGIN);
+        let decrease =
+            (unneeded.as_millis() as u64).min(self.target_ms.saturating_sub(INITIAL_TARGET_MS));
+        if decrease == 0 {
+            return;
+        }
+        self.target_ms -= decrease;
+        self.stats.target_decreases += 1;
+        let decrease = Duration::from_millis(decrease);
+        for least in &mut self.recent_least_slack {
+            *least = least.saturating_sub(decrease);
         }
     }
 
@@ -293,6 +347,128 @@ mod tests {
         assert_eq!(buffer.len(), 0);
     }
 
+    /// Plays 5 ms packets (`timestamp = tick * 48` at 48 kHz) with a pop every millisecond. A
+    /// packet sent during a pause arrives when the pause ends. Returns each delivery as
+    /// `(sequence, arrival tick, delivery tick)`.
+    fn play_with_pauses(
+        buffer: &mut AudioJitterBuffer,
+        ticks: u64,
+        pauses: &[(u64, u64)],
+        mut on_tick: impl FnMut(u64, &mut AudioJitterBuffer),
+    ) -> Vec<(u16, u64, u64)> {
+        let origin = Instant::now();
+        let mut held = VecDeque::new();
+        let mut delivered = Vec::new();
+        for tick in 0..=ticks {
+            let now = origin + Duration::from_millis(tick);
+            if tick % 5 == 0 {
+                held.push_back(tick);
+            }
+            let paused = pauses
+                .iter()
+                .any(|&(start, length)| tick >= start && tick < start + length);
+            if !paused {
+                while let Some(sent) = held.pop_front() {
+                    let mut frame = packet((sent / 5) as u16, (sent * 48) as u32);
+                    frame.received_at_us = tick;
+                    buffer.push(frame, now);
+                }
+            }
+            while let Some(frame) = buffer.pop(now) {
+                delivered.push((frame.header.sequence_number, frame.received_at_us, tick));
+            }
+            on_tick(tick, buffer);
+        }
+        delivered
+    }
+
+    #[test]
+    fn clean_traffic_after_late_bursts_lowers_the_target_back_toward_the_floor() {
+        let mut buffer = AudioJitterBuffer::new(48_000);
+        // Each pause is 15 ms longer than the target it meets: 45, 65, 85, 105, 125 ms.
+        let pauses: Vec<_> = (0..5).map(|n| (1_000 + n * 1_000, 60 + n * 20)).collect();
+        let mut target_after_pauses = None;
+        let delivered = play_with_pauses(&mut buffer, 66_000, &pauses, |tick, buffer| {
+            if tick == 5_500 {
+                target_after_pauses = Some(buffer.target_ms());
+            }
+        });
+        assert_eq!(target_after_pauses, Some(145));
+        assert_eq!(buffer.stats.underflows, 5);
+        assert!(buffer.target_ms() <= 50, "target={}", buffer.target_ms());
+        assert_eq!(delivered.len() + buffer.len(), 66_000 / 5 + 1);
+        for &(sequence, arrival, delivery) in delivered.iter().rev().take(200) {
+            assert!(
+                delivery - arrival <= 50,
+                "sequence {sequence} waited {} ms",
+                delivery - arrival
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_pauses_keep_the_cushion_they_need() {
+        for (period_ms, pause_ms) in [(2_000, 100), (2_000, 110), (4_000, 110)] {
+            let mut buffer = AudioJitterBuffer::new(48_000);
+            let pauses: Vec<_> = (1..60_000 / period_ms)
+                .map(|n| (n * period_ms, pause_ms))
+                .collect();
+            let mut settled_underflows = None;
+            play_with_pauses(&mut buffer, 60_000, &pauses, |tick, buffer| {
+                if tick == 30_000 {
+                    settled_underflows = Some(buffer.stats.underflows);
+                }
+            });
+            let stats = &buffer.stats;
+            assert!(
+                stats.underflows <= 4,
+                "period={period_ms} pause={pause_ms} stats={stats:?}"
+            );
+            assert_eq!(
+                settled_underflows,
+                Some(stats.underflows),
+                "period={period_ms} pause={pause_ms} stats={stats:?}"
+            );
+            assert!(
+                buffer.target_ms() >= pause_ms,
+                "period={period_ms} pause={pause_ms} target={}",
+                buffer.target_ms()
+            );
+        }
+    }
+
+    #[test]
+    fn lowering_the_target_releases_queued_packets_in_order_without_a_gap() {
+        let mut buffer = AudioJitterBuffer::new(48_000);
+        // Queue depth left by the previous tick, for each decrease.
+        let mut queued_at_decreases = Vec::new();
+        let mut queued = 0;
+        let delivered = play_with_pauses(&mut buffer, 10_000, &[], |tick, buffer| {
+            if tick == 0 {
+                buffer.target_ms = 145;
+            }
+            if buffer.stats.target_decreases > queued_at_decreases.len() as u64 {
+                queued_at_decreases.push(queued);
+            }
+            queued = buffer.len();
+        });
+        assert!(
+            queued_at_decreases.iter().any(|&queued| queued >= 20),
+            "queued={queued_at_decreases:?} stats={:?}",
+            buffer.stats
+        );
+        assert_eq!(buffer.target_ms(), INITIAL_TARGET_MS);
+        assert_eq!(delivered.len() + buffer.len(), 10_000 / 5 + 1);
+        for (index, pair) in delivered.windows(2).enumerate() {
+            let ((previous, _, previous_delivery), (sequence, _, delivery)) = (pair[0], pair[1]);
+            assert_eq!(sequence, previous.wrapping_add(1), "delivery {index}");
+            assert!(delivery >= previous_delivery && delivery - previous_delivery <= 5);
+        }
+        assert_eq!(buffer.stats.underflows, 0);
+        assert_eq!(buffer.stats.stale, 0);
+        assert_eq!(buffer.stats.overflow, 0);
+    }
+
     #[test]
     fn full_timestamp_span_bursts_preserve_the_anchor_at_floor_and_ceiling() {
         let origin = Instant::now();
@@ -415,8 +591,9 @@ mod tests {
                     );
                     assert_eq!(buffer.stats.stale, 0);
                     assert!(buffer.stats.overflow < 100);
-                    if clock_ratio < 10_000 && target_ms >= 165 {
-                        assert!(buffer.stats.playout_resyncs > 0);
+                    if target_ms >= 165 {
+                        // Clean traffic lowers a raised target instead of filling the span limit.
+                        assert!(buffer.stats.target_decreases > 0);
                     }
                 }
             }
@@ -438,7 +615,8 @@ mod tests {
                     buffer.target_ms = 145;
                 }
             }
-            if tick == 5_000 {
+            // Raised before the first slack window can lower the target again.
+            if tick == 500 {
                 buffer.target_ms += UNDERFLOW_INCREASE_MS;
             }
             while buffer.pop(now).is_some() {
