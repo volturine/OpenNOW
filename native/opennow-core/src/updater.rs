@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-const RELEASES_URL: &str = "https://api.github.com/repos/OpenCloudGaming/OpenNOW/releases";
-const RELEASES_PAGE: &str = "https://github.com/OpenCloudGaming/OpenNOW/releases";
-const RELEASE_ASSET_PREFIX: &str = "https://github.com/OpenCloudGaming/OpenNOW/releases/download/";
+const RELEASES_URL: &str = "https://api.github.com/repos/kripso/OpenNOW/releases";
+const RELEASES_PAGE: &str = "https://github.com/kripso/OpenNOW/releases";
+const RELEASE_ASSET_PREFIX: &str = "https://github.com/kripso/OpenNOW/releases/download/";
 const MAXIMUM_RELEASE_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 
 #[derive(Clone)]
@@ -1004,7 +1004,8 @@ fn parse_version(value: &str) -> Option<Version> {
 
 fn trusted_release_url(value: &str) -> bool {
     value
-        .strip_prefix("https://github.com/OpenCloudGaming/OpenNOW/releases/")
+        .strip_prefix(RELEASES_PAGE)
+        .and_then(|suffix| suffix.strip_prefix('/'))
         .is_some_and(|suffix| !suffix.is_empty())
 }
 
@@ -1503,7 +1504,7 @@ mod tests {
     fn release(version: &str, prerelease: bool) -> Release {
         Release {
             tag_name: version.to_owned(),
-            html_url: format!("https://github.com/OpenCloudGaming/OpenNOW/releases/tag/{version}"),
+            html_url: format!("https://github.com/kripso/OpenNOW/releases/tag/{version}"),
             body: None,
             draft: false,
             prerelease,
@@ -2048,7 +2049,19 @@ mod tests {
     #[test]
     fn update_urls_assets_and_names_are_strictly_scoped() {
         assert!(trusted_release_url(
+            "https://github.com/kripso/OpenNOW/releases/tag/v1.0.0"
+        ));
+        assert!(!trusted_release_url(
             "https://github.com/OpenCloudGaming/OpenNOW/releases/tag/v1.0.0"
+        ));
+        assert!(!trusted_release_url(
+            "https://github.com/kripso/OpenNOW/releases"
+        ));
+        assert!(!trusted_release_url(
+            "https://github.com/kripso/OpenNOW/releases/"
+        ));
+        assert!(!trusted_release_url(
+            "https://github.com/kripso/OpenNOW/releasesX/tag/v1"
         ));
         assert!(!trusted_release_url("https://example.com/releases/tag/v1"));
         assert!(safe_asset_name("OpenNOW-Qt-linux-x64.AppImage"));

@@ -27,9 +27,9 @@ class AppImageUpdatesTest(unittest.TestCase):
         for arch in ("x64", "arm64"):
             stable = update_information("stable", arch)
             nightly = update_information("nightly", arch)
-            self.assertEqual(stable, "gh-releases-zsync|OpenCloudGaming|OpenNOW|latest|"
+            self.assertEqual(stable, "gh-releases-zsync|kripso|OpenNOW|latest|"
                              f"OpenNOW-Qt-*-Linux-{arch}.AppImage.zsync")
-            self.assertEqual(nightly, "gh-releases-zsync|OpenCloudGaming|OpenNOW|latest-pre|"
+            self.assertEqual(nightly, "gh-releases-zsync|kripso|OpenNOW|latest-pre|"
                              f"OpenNOW-Qt-*-nightly.*-Linux-{arch}.AppImage.zsync")
         for channel, arch in (("beta", "x64"), ("stable", "x86_64")):
             with self.assertRaises(ValueError):
@@ -76,7 +76,7 @@ class AppImageUpdatesTest(unittest.TestCase):
 
     def test_publication_workflows_use_the_existing_production_key(self):
         key = (ROOT / "opennow-qt/packaging/update-public-key.base64").read_text().strip()
-        self.assertEqual(key, "HoyKVmfuH+KDioPCJJNxOB2e/bXJoOALSjo1QeMsDlk=")
+        self.assertEqual(key, "GsxSQqGrpFcvP+AMUdRKoTK3EMRHl8K4SwHrDxVlvUs=")
         for name in ("qt-ci.yml", "qt-release-candidate.yml"):
             workflow = (ROOT / ".github/workflows" / name).read_text()
             self.assertIn(key, workflow)

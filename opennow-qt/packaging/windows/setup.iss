@@ -17,7 +17,7 @@
 
 #define AppName "OpenNOW"
 #define AppExeName "OpenNOW.exe"
-#define AppPublisher "OpenCloudGaming"
+#define AppPublisher "kripso"
 #define StableUpgradeCode "{6E81F7AE-B19D-4E87-A94A-2B2F01EBF762}"
 #define NightlyUpgradeCode "{9661F4F8-656C-4B64-9035-01B04F4822B1}"
 #define SupporterUpgradeCode "{B3AF8A40-5F44-445A-AD99-CECE00593601}"
@@ -27,8 +27,8 @@ AppId={{7E2A9C14-6B0D-4E58-9F31-0C8A5D2B6E17}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
-AppPublisherURL=https://github.com/OpenCloudGaming/OpenNOW
-AppSupportURL=https://github.com/OpenCloudGaming/OpenNOW
+AppPublisherURL=https://github.com/kripso/OpenNOW
+AppSupportURL=https://github.com/kripso/OpenNOW
 DefaultDirName={localappdata}\OpenNOW
 DisableDirPage=no
 AppendDefaultDirName=yes

@@ -212,7 +212,7 @@ FocusScope {
                 text: qsTr("Why an account?")
                 explanation: qsTr("OpenNOW is a native client for GeForce NOW and its alliance partners. Sign in with your provider to access your library, browse the stores and connect with friends.")
             }
-            HeaderLink { text: qsTr("Source"); destination: "https://github.com/OpenCloudGaming/OpenNOW" }
+            HeaderLink { text: qsTr("Source"); destination: "https://github.com/kripso/OpenNOW" }
             HeaderLink {
                 text: qsTr("Privacy")
                 explanation: qsTr("OpenNOW never sees your password. Sign-in happens on your provider's own page and only a session token comes back.")

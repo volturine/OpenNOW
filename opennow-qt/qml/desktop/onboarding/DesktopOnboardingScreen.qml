@@ -503,7 +503,7 @@ FocusScope {
                             radius: DesktopTokens.px(10); color: "transparent"
                             border.width: parent.activeFocus ? 2 : 0; border.color: Theme.focus
                         }
-                        onClicked: Qt.openUrlExternally("https://github.com/OpenCloudGaming/OpenNOW/issues")
+                        onClicked: Qt.openUrlExternally("https://github.com/kripso/OpenNOW/issues")
                     }
                 }
                 Card {

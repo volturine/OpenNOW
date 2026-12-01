@@ -11,7 +11,7 @@ def update_information(channel, arch):
         raise ValueError("Unsupported AppImage update channel or architecture")
     tag = "latest" if channel == "stable" else "latest-pre"
     version = "*" if channel == "stable" else f"*-{channel}.*"
-    return (f"gh-releases-zsync|OpenCloudGaming|OpenNOW|{tag}|"
+    return (f"gh-releases-zsync|kripso|OpenNOW|{tag}|"
             f"OpenNOW-Qt-{version}-Linux-{arch}.AppImage.zsync")
 
 

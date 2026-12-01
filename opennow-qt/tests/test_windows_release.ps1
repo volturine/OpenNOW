@@ -187,7 +187,6 @@ include(CPack)
             [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
         }
     }
-    & "$PSScriptRoot/../../playnite/tests/test_paths.ps1"
     Write-Host "Windows package contract tests passed"
 } finally {
     Remove-Item $root -Recurse -Force

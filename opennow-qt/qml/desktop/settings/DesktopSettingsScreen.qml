@@ -435,9 +435,9 @@ FocusScope {
         if (!link)
             return
         if (link.id === "source")
-            AppController.openExternalUrl("https://github.com/OpenCloudGaming/OpenNOW")
+            AppController.openExternalUrl("https://github.com/kripso/OpenNOW")
         else if (link.id === "issues")
-            AppController.openExternalUrl("https://github.com/OpenCloudGaming/OpenNOW/issues")
+            AppController.openExternalUrl("https://github.com/kripso/OpenNOW/issues")
         else if (link.id === "diagnostics")
             ShellStore.exportDiagnostics()
     }

@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   preflight:
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.source.outputs.version }}
     steps:
@@ -51,25 +51,25 @@ jobs:
   checks:
     needs: contracts
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - label: linux-x64
-            os: blacksmith-8vcpu-ubuntu-2404
+            os: ubuntu-24.04
             qt-host: linux
             qt-arch: linux_gcc_64
             target-arch: x64
-            parallel: "8"
+            parallel: "4"
           - label: windows-x64
-            os: blacksmith-8vcpu-windows-2025
+            os: windows-2025
             qt-host: windows
             qt-arch: win64_msvc2022_64
             target-arch: x64
-            parallel: "8"
+            parallel: "4"
           - label: macos-arm64
-            os: blacksmith-6vcpu-macos-15
+            os: macos-15
             qt-host: mac
             qt-arch: clang_64
             target-arch: arm64
@@ -90,7 +90,7 @@ jobs:
 
   publish:
     needs: [preflight, contracts, checks]
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: qt-production-release
     permissions:
       actions: read
@@ -126,30 +126,19 @@ jobs:
       - name: Prepare public release notes
         run: |
           cat > release-notes.md <<EOF
-          OpenNOW $RELEASE_VERSION uses Qt Quick and a native Rust streaming engine.
+          OpenNOW $RELEASE_VERSION, built and released by the kripso fork of OpenNOW: https://github.com/kripso/OpenNOW
 
-          This release includes:
-          - Home and Store carousels with newly added and featured games, timed slide indicators, and smoother artwork transitions.
-          - Faster artwork loading with a persistent cache, retries for failed covers, and smarter prioritization of visible games.
-          - A simpler desktop catalog and game details, with a plain Settings background and fewer hover overlays and shortcut hints.
-          - macOS cursor recovery during streams and two-finger scrolling in the server picker.
-          - Cleaner stream menus and an opaque session report with wrapped metrics and fixed diagnostics actions.
-          - A combined master.log in desktop diagnostics exports.
-          - Wayland HDR support on multiple displays, corrected Spanish keyboard mappings on Linux, and an optional A/B gameplay button swap.
-          - Improved session conflict recovery and WebRTC signaling retries. Windows HDR settings now distinguish 10-bit SDR decoding from HDR output support.
+          This build uses Qt Quick and a native Rust streaming engine. It keeps OpenNOW's app name and app IDs, so it installs over an existing OpenNOW and keeps its settings.
 
-          Updates are authenticated with signed Ed25519 manifests.
+          The fork signs its update manifests with its own Ed25519 key. Installs from upstream OpenNOW cannot verify fork updates, so the first install from this fork is manual on every platform; later fork releases update in the app.
           The macOS DMGs require macOS 13+ and are Developer ID-signed and notarized.
           Use \`OpenNOW-Qt-$RELEASE_VERSION-Darwin-arm64.dmg\` for Apple Silicon (arm64) or \`OpenNOW-Qt-$RELEASE_VERSION-Darwin-x64.dmg\` for Intel (x64).
-          Windows platform signing follows the candidate's windowsSigningMode recorded in RELEASE-INFO.json; unsigned Windows packages may trigger SmartScreen.
-          Older builds without the production update key (including v1.0.0) require one manual installation to enable verified updates.
+          Windows packages are not code-signed, so Windows SmartScreen warns before the first launch; choose More info, then Run anyway.
           Linux AppImages include embedded update information and .zsync sidecars for external delta-update tools. Make the AppImage executable before launching.
           DEBs bundle Qt and SDL3; install with \`sudo apt install ./OpenNOW-Qt-$RELEASE_VERSION-Linux-x64.deb\` (use arm64 on ARM systems) to install system dependencies, including pkexec for update authorization.
           Flatpak bundles are included for x64 and arm64; install with \`flatpak install --user ./OpenNOW-Qt-$RELEASE_VERSION-Linux-x64.flatpak\` (use arm64 on ARM systems). Flatpak updates are managed externally, not by the in-app updater.
 
           Windows ARM64 is cross-built, not runtime-tested by CI. Hardware-specific gameplay acceptance is not implied by CI passing.
-          **Known issue: Alliance Partners may not work correctly.**
-          **Known issue: YUV 4:4:4 is marked Coming soon because it is not working correctly. Use a 4:2:0 color profile.**
           SHA256SUMS detects corrupted downloads; update manifests authenticate the exact asset bytes.
 
           Source commit: \`$SOURCE_SHA\`. Production candidate run: \`$CANDIDATE_RUN_ID\`.
