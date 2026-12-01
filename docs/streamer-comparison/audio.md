@@ -22,7 +22,9 @@ comes back down by keeping only the cushion recent traffic needed: each 1-second
 window remembers the least slack (time between a packet's arrival and its
 deadline, zero for a late packet) and the last five windows are kept. When every
 remembered window had more than 5 ms of slack, the target drops by that least
-slack minus 5 ms, in whole milliseconds, but never below 45 ms. Deadlines are
+slack minus 5 ms, in whole milliseconds, at most 20 ms per window (the same step
+a late burst raises it by, so the audio released at once fits the PCM queue
+downstream), and never below 45 ms. Deadlines are
 measured from the playout anchor plus the target, so queued packets become due
 sooner by the same amount, in order. The remembered windows are lowered by the
 same amount so one surplus is not taken twice. This is the same rule as the iOS

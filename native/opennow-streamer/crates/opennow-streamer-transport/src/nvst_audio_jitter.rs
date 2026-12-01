@@ -13,6 +13,10 @@ const SLACK_WINDOW: Duration = Duration::from_secs(1);
 const SLACK_WINDOWS_REMEMBERED: usize = 5;
 /// What a decrease leaves beyond the least slack the remembered windows saw.
 const SLACK_MARGIN: Duration = Duration::from_millis(5);
+/// The most one window lowers the target, the same step a late burst raises it by. A larger
+/// surplus drains over several windows, so the audio a decrease releases at once stays well
+/// inside the PCM queue downstream instead of overflowing it.
+const MAX_DECREASE_PER_WINDOW_MS: u64 = UNDERFLOW_INCREASE_MS;
 const MAX_PACKETS: usize = 80;
 const MAX_PAYLOAD_BYTES: usize = 9 * 1275 + 33;
 
@@ -207,8 +211,9 @@ impl AudioJitterBuffer {
             .min()
             .expect("a window was just remembered")
             .saturating_sub(SLACK_MARGIN);
-        let decrease =
-            (unneeded.as_millis() as u64).min(self.target_ms.saturating_sub(INITIAL_TARGET_MS));
+        let decrease = (unneeded.as_millis() as u64)
+            .min(MAX_DECREASE_PER_WINDOW_MS)
+            .min(self.target_ms.saturating_sub(INITIAL_TARGET_MS));
         if decrease == 0 {
             return;
         }
@@ -404,6 +409,27 @@ mod tests {
                 delivery - arrival
             );
         }
+    }
+
+    #[test]
+    fn a_large_surplus_drains_in_steps_rather_than_all_at_once() {
+        let mut buffer = AudioJitterBuffer::new(48_000);
+        // Eight pauses push the target to the 200 ms ceiling.
+        let pauses: Vec<_> = (0..8).map(|n| (1_000 + n * 1_000, 60 + n * 20)).collect();
+        let mut last_target: Option<u64> = None;
+        let mut largest_drop = 0u64;
+        play_with_pauses(&mut buffer, 40_000, &pauses, |_, buffer| {
+            let target = buffer.target_ms();
+            if let Some(last) = last_target {
+                largest_drop = largest_drop.max(last.saturating_sub(target));
+            }
+            last_target = Some(target);
+        });
+        assert!(buffer.target_ms() <= 50, "target={}", buffer.target_ms());
+        assert!(
+            largest_drop <= MAX_DECREASE_PER_WINDOW_MS,
+            "largest drop {largest_drop} ms"
+        );
     }
 
     #[test]

@@ -6,8 +6,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Report and analytics service compiled into this build. Empty unless the build sets
-/// `OPENNOW_REPORTS_API`, in which case problem reports and analytics stay disabled.
+/// Report and analytics service compiled into this build, from `OPENNOW_REPORTS_API` at build
+/// time. When the build leaves it unset, it is empty and problem reports and analytics stay
+/// disabled.
 pub const DEFAULT_REPORTS_API: &str = match option_env!("OPENNOW_REPORTS_API") {
     Some(value) => value,
     None => "",
