@@ -3377,9 +3377,22 @@ fn sized_artwork_url(source: &str, width: u32) -> String {
     url.into()
 }
 
+/// NVIDIA stores GAME_BOX_ART masters 628 px wide and KEY_ART masters 600 px
+/// wide. A wider `w=` only makes the CDN upscale and send a larger JPEG.
+fn artwork_width(key: &str, requested: u32) -> u32 {
+    match key {
+        "GAME_BOX_ART" => requested.min(628),
+        "KEY_ART" => requested.min(600),
+        _ => requested,
+    }
+}
+
 fn first_image(images: &Value, keys: &[&str], width: u32) -> Option<String> {
-    keys.iter()
-        .find_map(|key| image_values(&images[*key], width).into_iter().next())
+    keys.iter().find_map(|key| {
+        image_values(&images[*key], artwork_width(key, width))
+            .into_iter()
+            .next()
+    })
 }
 
 fn string_array(value: &Value) -> Vec<String> {
@@ -5214,7 +5227,42 @@ pub(crate) mod tests {
         assert_eq!(game["heroImageUrl"], "https://img.example/hero.jpg");
         assert_eq!(
             game["keyArtUrl"],
-            "https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART.jpg;f=jpg;w=900"
+            "https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART.jpg;f=jpg;w=600"
+        );
+    }
+
+    #[test]
+    fn nvidia_artwork_is_never_requested_wider_than_its_stored_master() {
+        // Stored masters are 628 px (GAME_BOX_ART) and 600 px (KEY_ART) wide; a
+        // wider `w=` makes the CDN return an upscaled, larger JPEG.
+        let game = app_to_game(&json!({
+            "id":"7","title":"Game","variants":[{"id":"7","appStore":"STEAM"}],
+            "images":{
+                "GAME_BOX_ART":"https://img.nvidiagrid.net/apps/game/ZZ/GAME_BOX_ART_01.jpg",
+                "KEY_ART":"https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART_01.jpg"
+            }
+        }))
+        .unwrap();
+        assert_eq!(
+            game["imageUrl"],
+            "https://img.nvidiagrid.net/apps/game/ZZ/GAME_BOX_ART_01.jpg;f=jpg;w=628"
+        );
+        assert_eq!(
+            game["keyArtUrl"],
+            "https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART_01.jpg;f=jpg;w=600"
+        );
+        assert_eq!(
+            game["heroImageUrl"],
+            "https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART_01.jpg;f=jpg;w=600"
+        );
+        let key_art_only = app_to_game(&json!({
+            "id":"8","title":"Game","variants":[{"id":"8","appStore":"STEAM"}],
+            "images":{"KEY_ART":"https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART_01.jpg"}
+        }))
+        .unwrap();
+        assert_eq!(
+            key_art_only["imageUrl"],
+            "https://img.nvidiagrid.net/apps/game/ZZ/KEY_ART_01.jpg;f=jpg;w=600"
         );
     }
 
@@ -5403,7 +5451,7 @@ pub(crate) mod tests {
         );
         assert_eq!(game["variants"][0]["features"], json!([]));
         assert_eq!(game["requiresPaidMembership"], false);
-        assert!(game["imageUrl"].as_str().unwrap().ends_with(";f=jpg;w=900"));
+        assert!(game["imageUrl"].as_str().unwrap().ends_with(";f=jpg;w=628"));
         assert!(game["searchText"].as_str().unwrap().contains("valve"));
         assert!(!gfn_feature_enabled(
             &json!({"key":"IN_GAME_SETTINGS_PERSISTENCE_ENABLED","value":"false"}),
