@@ -13,10 +13,11 @@ For credential provisioning and the first release, follow
 
 ## Protected environment
 
-Create a GitHub environment named `qt-production-release`, require reviewer approval, and define
-the platform-signing secrets below. Create a second environment named `qt-update-signing` containing
-only `OPENNOW_UPDATE_ED25519_PRIVATE_KEY`. The separate inventory-signing job runs on
-`blacksmith-2vcpu-ubuntu-2404`, without a workspace cache or any platform build steps.
+Create a GitHub environment named `qt-production-release`, require reviewer approval, restrict it
+to `main`, and define the platform-signing secrets below. Create a second environment named
+`qt-update-signing`, also restricted to `main`, containing only `OPENNOW_UPDATE_ED25519_PRIVATE_KEY`.
+The separate inventory-signing job runs on a GitHub-hosted `ubuntu-24.04` runner, without a
+workspace cache or any platform build steps.
 
 | Secret | Purpose |
 | --- | --- |
@@ -25,10 +26,10 @@ only `OPENNOW_UPDATE_ED25519_PRIVATE_KEY`. The separate inventory-signing job ru
 | `OPENNOW_WINDOWS_SIGNING_PFX_PASSWORD` | PFX password; required only for `authenticode` mode |
 | `OPENNOW_MACOS_DEVELOPER_ID_P12_BASE64` | Base64 Developer ID Application certificate |
 | `OPENNOW_MACOS_DEVELOPER_ID_P12_PASSWORD` | P12 password |
-| `OPENNOW_MACOS_SIGN_IDENTITY` | Exact Developer ID Application identity |
+| `OPENNOW_MACOS_SIGN_IDENTITY` | Exact Developer ID Application identity; for this fork, the team `VAGCTK9TAN` identity |
 | `OPENNOW_APPLE_API_KEY_BASE64` | Base64 App Store Connect notarization `.p8` key |
 | `OPENNOW_APPLE_API_KEY_ID` | Notarization API key ID |
-| `OPENNOW_APPLE_API_ISSUER_ID` | Notarization issuer ID |
+| `OPENNOW_APPLE_API_ISSUER_ID` | Notarization issuer ID; use a Team key, since `--issuer` is always passed |
 
 Select `windows_signing_mode=unsigned` to build without a Windows certificate or paid signing
 service. Select `authenticode` explicitly to use exportable PFX credentials. Missing credentials
@@ -38,9 +39,10 @@ certificates normally use non-exportable hardware-backed keys. If your provider 
 token, HSM, or cloud signing service, integrate its signing client before dispatching.
 The PFX inputs are not a way to export a hardware-protected private key.
 
-The matching Ed25519 public key is a workflow input, not a secret. It defaults to the existing
-production key in `opennow-qt/packaging/update-public-key.base64`; preflight rejects a different
-key to preserve compatibility with deployed clients. The workflow embeds that exact
+The matching Ed25519 public key is a workflow input, not a secret. It defaults to this fork's
+production key in `opennow-qt/packaging/update-public-key.base64`
+(`GsxSQqGrpFcvP+AMUdRKoTK3EMRHl8K4SwHrDxVlvUs=`); preflight rejects a different key to preserve
+compatibility with deployed fork clients. The workflow embeds that exact
 value into every core. Ordinary Linux, Windows and macOS build workers never receive the update
 private seed. After their platform artifacts are uploaded, the isolated signer downloads
 them without executing any candidate program, derives the Ed25519 public key from the protected
@@ -91,11 +93,12 @@ the update-signing seed, and does not require a manually registered runner.
   `windowsSigningMode=authenticode`. Windows artifact bundles use the same mode as their suffix;
   package filenames stay unchanged for updater compatibility.
 
-Run the workflow manually with an exact reviewed 40-character source commit, version, and public
-key, and choose the Windows signing mode. The workflow rejects mutable branch names and confirms
-checkout identity before any build.
+Run the workflow manually from `main` with the exact reviewed 40-character source commit at its
+head, the version from `opennow-qt/CMakeLists.txt`, and the public key, and choose the Windows
+signing mode (`unsigned` for this fork). The workflow rejects mutable branch names and confirms
+checkout identity before any build. Promote the result with
+[`qt-stable-release`](qt-unsigned-stable-release.md) while `main` still points at that commit.
 Download the complete
 candidate artifact, retain it under the release-candidate identifier, and execute
 [`qt-acceptance.md`](qt-acceptance.md). Only a verifier pass for every required hardware row plus the
-defined staged-rollout observation window authorizes promotion. The Electron source and legacy
-release workflows have already been removed; this does not waive candidate acceptance.
+defined staged-rollout observation window authorizes promotion.

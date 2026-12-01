@@ -6,19 +6,20 @@ treated as an update signature.
 
 Stable and nightly publication require the protected signing environment. See
 [Update signing setup](update-signing-setup.md) for signer protections and the one-time
-manual upgrade from a build without a pinned key, including v1.0.0.
+manual upgrade from a build without this fork's key.
 
 ## Release key boundary
 
 - Keep the 32-byte Ed25519 private seed only in the protected `qt-update-signing` environment secret
   `OPENNOW_UPDATE_ED25519_PRIVATE_KEY`, encoded as base64. Only the isolated
-  Blacksmith update-signing job may receive it; platform build workers must not.
+  update-signing job may receive it; platform build workers must not.
 - Configure the matching 32-byte public key as base64 through CMake's
   `OPENNOW_UPDATE_ED25519_PUBLIC_KEY` cache variable. It is compiled into the
   Rust core and is safe to publish.
 - The production public key is recorded in `opennow-qt/packaging/update-public-key.base64`:
-  `HoyKVmfuH+KDioPCJJNxOB2e/bXJoOALSjo1QeMsDlk=`. It verifies the published v1.0.1
-  manifests and was embedded by candidate run `34765163641`. Publication preflight
+  `GsxSQqGrpFcvP+AMUdRKoTK3EMRHl8K4SwHrDxVlvUs=`. It is this fork's own key. Upstream
+  OpenCloudGaming/OpenNOW builds pin a different key, so they cannot verify this fork's
+  manifests: every fork user installs their first fork build manually. Publication preflight
   rejects another key; the signer independently verifies that its seed matches.
 - A release build without that public key may discover releases, but reports
   `signaturePolicy: unconfigured-fail-closed` and cannot download an update.
@@ -53,7 +54,7 @@ sha256=<lowercase digest>
 
 `qt-ci.yml` generates nightly manifests only after the shared checks, platform checks,
 and complete build succeed. The signing job uses `qt-update-signing` on a separate
-`blacksmith-2vcpu-ubuntu-2404` job with no workspace cache. Its reviewed Python signing script and
+GitHub-hosted `ubuntu-24.04` job with no workspace cache. Its reviewed Python signing script and
 the runner's OpenSSL tools read packages as data. The signer never compiles source,
 extracts packages, or executes candidate binaries, including `opennow-update-manifest`.
 The checkout is pinned to the workflow's immutable `github.sha`, with Git credentials

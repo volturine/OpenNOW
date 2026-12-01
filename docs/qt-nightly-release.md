@@ -1,6 +1,6 @@
 # Qt nightly releases
 
-Use `qt-ci` on `dev` for the current Qt/native application. Nightly applications have no Windows
+Use `qt-ci` on `main` in [kripso/OpenNOW](https://github.com/kripso/OpenNOW) for the current Qt/native application. Nightly applications have no Windows
 Authenticode certificate or Apple Developer ID signature and are not notarized. This workflow
 supports no-key artifact-only builds, but public nightlies require a pinned Ed25519 public key
 and manifests signed by the protected isolated signer. Configure the environment, runner, and
@@ -10,10 +10,10 @@ key described in [`update-signing-setup.md`](update-signing-setup.md) before pub
 
 ## Build and publish
 
-After the release changes are merged into `dev`, run:
+After the release changes are merged into `main`, run:
 
 ```sh
-gh workflow run qt-ci --repo OpenCloudGaming/OpenNOW --ref dev -f publish_nightly=false -f public_key=
+gh workflow run qt-ci --repo kripso/OpenNOW --ref main -f publish_nightly=false -f public_key=
 ```
 
 Explicitly set `public_key` empty for this no-key artifact-only path. The default is the
@@ -29,20 +29,22 @@ To publish, retain the default production public key from
 `opennow-qt/packaging/update-public-key.base64`, never the private seed. Run:
 
 ```sh
-gh workflow run qt-ci --repo OpenCloudGaming/OpenNOW --ref dev \
+gh workflow run qt-ci --repo kripso/OpenNOW --ref main \
   -f publish_nightly=true
 ```
 
+Publishing requires the default `linux_arm64_host=native`. The nightly's base version, from
+`opennow-qt/CMakeLists.txt`, must be newer than the fork's latest published stable release;
+bump the project version after a stable release before publishing more nightlies.
+
 An empty, malformed, or different production key fails preflight. After checks and package builds pass, approve the
 exact source/workflow revision in the protected `qt-update-signing` environment. Its isolated
-signer verifies the complete eleven-package inventory and two AppImage sidecars, signs each asset's sibling manifest,
+signer verifies the complete twelve-package inventory and two AppImage sidecars, signs each asset's sibling manifest,
 and uploads `opennow-qt-<version>-complete-update-signed`. The publisher independently verifies
 that finalized set before uploading it. Missing signing configuration blocks publication; it
 does not fall back to an unsigned public update.
 
-Use the registered `qt-ci` workflow name and an explicit `--ref dev`. The Actions web UI may not
-show the dispatch control until this workflow is also present on the default branch. Do not use
-the legacy `release` workflow instead. Publishing is opt-in: pushes and pull requests run checks,
+Use the registered `qt-ci` workflow name and an explicit `--ref main`. Publishing is opt-in: pushes and pull requests run checks,
 and a manual run with the default inputs uploads validation artifacts without publishing.
 Manual runs have their own concurrency group, so a later branch push cannot cancel a publication.
 
@@ -140,8 +142,8 @@ installation. Installation requires confirmation and no active or recovering str
 the helper applies the replacement and waits for the restarted Qt application and core to
 acknowledge startup. Automatic downloading is a separate opt-in and never authorizes shutdown.
 
-An earlier nightly without a pinned key requires **one manual upgrade** to an update-enabled
-build. It cannot securely learn a trust key from release metadata. Artifact-only builds still
+An upstream OpenNOW build, or an earlier build without this fork's key, requires **one manual
+upgrade** to an update-enabled fork build. It cannot securely learn a trust key from release metadata. Artifact-only builds still
 default to that no-key, manual-update behavior. The client never bypasses signature verification.
 See the [signing setup and bootstrap instructions](update-signing-setup.md) before the first
 public update-enabled release.

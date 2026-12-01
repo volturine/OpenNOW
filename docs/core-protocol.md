@@ -628,9 +628,10 @@ existing scope and termination semantics.
 `automaticBugReports.v2` replaces `automaticBugReports.v1` and removes
 `telemetry.sync` and the `optInTelemetry` capability. The core owns every
 network call: reports go to `POST {base}/v1/reports` and usage events to
-`POST {base}/v1/events`, where `base` is `https://opennow-reports-production.up.railway.app` unless the
-`OPENNOW_REPORTS_API` environment variable names another `http(s)` origin when
-the core starts.
+`POST {base}/v1/events`, where `base` is the `http(s)` origin set when the core is built
+through the `OPENNOW_REPORTS_API` build setting. It is empty by default, and a build without
+it sends no reports or usage events: this fork's builds send nothing to upstream's reports
+server.
 
 One setting, `automaticBugReports` (`unset`, `enabled`, `disabled`), labelled
 "Usage & bug reports", gates automatic reports and usage events. `unset` means

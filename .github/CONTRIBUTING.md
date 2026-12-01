@@ -1,13 +1,15 @@
-# Contributing to OpenNOW
+# Contributing to OpenNOW (kripso fork)
 
-Thanks for contributing.
+Thanks for contributing. This is a fork of
+[OpenCloudGaming/OpenNOW](https://github.com/OpenCloudGaming/OpenNOW); see the
+[README](../README.md) for what it adds.
 
 ## Project Layout
 
 - Desktop application: `opennow-qt/` (Qt 6, C++20 and QML)
 - Application services: `native/opennow-core/` (Rust)
 - In-process streaming runtime: `native/opennow-streamer/` (Rust)
-- Localization: `locales/` (edit only `en.json`; Crowdin owns translations)
+- Localization: `locales/` (edit only `en.json`; the other locale files are maintained translations)
 
 ## Local Setup
 
@@ -16,7 +18,7 @@ toolchain, SDL3, Cargo and the platform media dependencies. See
 [`opennow-qt/README.md`](../opennow-qt/README.md) for runtime and smoke-test guidance.
 
 ```bash
-git clone https://github.com/OpenCloudGaming/OpenNOW.git
+git clone https://github.com/kripso/OpenNOW.git
 cd OpenNOW
 cmake -S opennow-qt -B build/opennow-qt -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/opennow-qt
@@ -45,15 +47,17 @@ cmake --build build/opennow-qt --config Release --target package
 
 CI builds the Qt/native stack in `qt-ci.yml`. Production-signed candidates use
 `qt-release-candidate.yml`; see [`docs/qt-release-candidate.md`](../docs/qt-release-candidate.md).
-The former Electron release workflows and Electron-only Nix package have been removed;
-there is no replacement Nix package in this tree.
 
 ## Pull Requests
 
-1. Create a feature branch
+1. Create a feature branch from `main`
 2. Keep commits focused and clear
 3. Run the affected Qt/Rust tests and relevant formatting/lint checks; follow `AGENTS.md`
-4. Open a PR with a concise summary
+4. Open a PR against `main` in [kripso/OpenNOW](https://github.com/kripso/OpenNOW) with a concise summary
+
+Changes that are not specific to this fork are often better sent to
+[OpenCloudGaming/OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) first; the fork merges
+upstream regularly.
 
 Attach one-off verification screenshots and recordings to the PR instead of committing
 them. Keep images in the repository only when documentation or the application uses them.

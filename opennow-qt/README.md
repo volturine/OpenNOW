@@ -3,7 +3,7 @@
 The supported OpenNOW Qt Quick/QML desktop application. It targets Qt 6.8
 or newer and uses SDL3 for controller input. A bundled Rust process owns settings
 and is the start of the shell-neutral application core. See
-`docs/qt-migration.md` for the migration history and remaining release checklist.
+[`docs/qt-acceptance.md`](../docs/qt-acceptance.md) for the release checklist.
 
 For a sandboxed Linux x86_64 package, follow [Build and install the Flatpak](packaging/flatpak/README.md).
 The separate **Qt Flatpak build** workflow produces an installable bundle without publishing a release.
@@ -55,19 +55,20 @@ that startup or streaming fails without CPU decoding or composition.
 
 ## CI checks and manual builds
 
-Pull requests and pushes to `dev` or `main` run workflow lint, packaging-contract
+Pull requests to `main` and pushes to `main` run workflow lint, packaging-contract
 tests and localization validation, followed by a native test matrix for Linux x64,
 Windows x64, and macOS ARM64. Each platform must pass Rust format/lint/tests, QML
 syntax checks, and the headless-compatible `ci-unit` Qt tests. The Qt check compiles only the
 `opennow-ci-unit-tests` target, not the application or the release streamer with
 bundled FFmpeg. Rust test binaries and the SDL3 test dependency still need compiling;
 Rust, Qt, and SDL caches reduce repeated work.
-General-purpose check and package jobs use Blacksmith runners. The isolated
-release-signing jobs run on `blacksmith-2vcpu-ubuntu-2404`.
+Check and package jobs use GitHub-hosted runners (`ubuntu-24.04`, `ubuntu-24.04-arm`,
+`windows-2025`, `macos-15`, and `macos-15-intel` for release-candidate Intel builds). The
+isolated release-signing jobs run separately on `ubuntu-24.04`. See [CI](../docs/ci.md).
 
-The upstream Rust cache action automatically uses Blacksmith's colocated cache.
-Platform-specific shared keys survive job renames, and dependency caches are saved
-even if a later test fails. Check and release-build caches remain separate; each
+Rust target directories are cached with `actions/cache` through
+`.github/actions/rust-build-cache`. Platform-specific shared keys survive job renames, and
+dependency caches are saved even if a later test fails. Check and release-build caches remain separate; each
 still invalidates when the Rust toolchain or dependency configuration changes.
 
 Full application builds, embedded-runtime/QML acceptance tests, Linux/Windows ARM64
@@ -120,7 +121,7 @@ ctest --test-dir build/opennow-qt --output-on-failure --no-tests=error -L ci-uni
 
 Windows CI runs 17 Qt targets; Linux and macOS run 18. The Windows HDR/native-window
 test and macOS native cursor-capture test require an interactive desktop, so they
-remain registered under `interactive-desktop` instead of `ci-unit`. Blacksmith
+remain registered under `interactive-desktop` instead of `ci-unit`. CI
 package jobs also exclude this label. No test assertions are disabled or relaxed.
 
 Run the separate suite from an interactive Windows or macOS session after configuring
@@ -137,7 +138,7 @@ ctest --test-dir build/opennow-qt -C Debug --output-on-failure --no-tests=error 
 
 ### Manual artifact-only builds
 
-In GitHub **Actions → qt-ci → Run workflow**, select `dev` (or the branch or tag
+In GitHub **Actions → qt-ci → Run workflow**, select `main` (or the branch or tag
 to build) and leave **Publish a nightly with signed update manifests after all checks pass**
 unchecked. Leave the `public_key` input empty for a no-key artifact-only build. The workflow
 uploads build artifacts without creating a release, tag, or updater manifests, and requires
@@ -155,8 +156,8 @@ These default no-key builds have no platform publisher signatures and require ma
 for updates. Public publishing instead requires a pinned public key and the protected isolated
 signer described in the [signing setup guide](../docs/update-signing-setup.md); see the
 [nightly release runbook](../docs/qt-nightly-release.md) for the publishing command. Users of
-earlier no-key nightlies must manually install an update-enabled build once before verified
-in-app updates can work. Windows may show a SmartScreen warning; macOS packages are not notarized.
+upstream builds or earlier no-key nightlies must manually install an update-enabled fork build
+once before verified in-app updates can work. Windows may show a SmartScreen warning; macOS packages are not notarized.
 Windows ARM64 is cross-built rather than runtime-tested. Release Linux DEBs bundle Qt and SDL3
 for Ubuntu 24.04 / Linux Mint 22.x; AppImages are the portable option. Download the files and distribute them through
 your supporter channel. **Actions artifacts in this public repository are not

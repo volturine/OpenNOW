@@ -35,7 +35,7 @@ The unsigned device app is in `DerivedData/Build/Products/Debug-iphoneos/OpenNOW
 
 ## TestFlight automation
 
-Xcode Cloud can archive and upload every push to `kief5555/ios`, automatically incrementing the build number. The post-clone script prepares the native libraries on a clean runner. See the [Xcode Cloud workflow configuration](XCODE_CLOUD.md).
+`BuildScripts/testflight.sh` archives and uploads a build under your own Apple team and bundle ID. Xcode Cloud can instead archive and upload every push, automatically incrementing the build number; its post-clone script prepares the native libraries on a clean runner. See [TestFlight builds](XCODE_CLOUD.md).
 
 ## Native receiver
 

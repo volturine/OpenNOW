@@ -1,13 +1,14 @@
 # Set up signed Qt releases
 
-The production update key is already deployed in v1.0.1 and is recorded in
-`opennow-qt/packaging/update-public-key.base64`. Reuse that key and the existing Apple
-Developer ID identity for future releases. The key-generation procedure below is for
-initial provisioning, not replacement of deployed trust. Stable publication now promotes
-a verified production candidate; see [stable promotion](qt-unsigned-stable-release.md).
+This fork has its own update key, recorded in
+`opennow-qt/packaging/update-public-key.base64` (`GsxSQqGrpFcvP+AMUdRKoTK3EMRHl8K4SwHrDxVlvUs=`),
+and signs macOS releases with the Developer ID of Apple team `VAGCTK9TAN`. Reuse both for
+future releases. The key-generation procedure below is for initial provisioning, not
+replacement of deployed trust. Stable publication promotes a verified production candidate;
+see [stable promotion](qt-unsigned-stable-release.md).
 
-Use this guide for `OpenCloudGaming/OpenNOW`, the Qt desktop app. It does not configure
-the separate `OpenNOW-Mac` Swift app. Configure the release credentials before running
+Use this guide for [kripso/OpenNOW](https://github.com/kripso/OpenNOW), the Qt desktop app.
+It does not configure the separate `OpenNOW-Mac` Swift app or the iOS app. Configure the release credentials before running
 `qt-release-candidate`. The workflow produces candidates, not a public GitHub release.
 
 ## Choose the signing identities
@@ -15,10 +16,11 @@ the separate `OpenNOW-Mac` Swift app. Configure the release credentials before r
 1. Keep one Ed25519 update-signing key for all supported platforms. OpenNOW pins its
    public key in each build and rejects packages without a valid sibling manifest.
 2. For macOS, use an Apple Developer Program membership and a Developer ID Application
-   certificate. Use the same Apple team for later releases. Do not change the Qt bundle
+   certificate. This fork uses team `VAGCTK9TAN`; use the same team for later releases,
+   because the update helper refuses a macOS update signed by a different team. Do not change the Qt bundle
    identifier, `io.github.opencloudgaming.OpenNOW`.
-3. For Windows, keep the default `windows_signing_mode=unsigned` if you do not have a paid
-   signing identity. Ed25519 update manifests are still required. For optional Authenticode,
+3. For Windows, keep the default `windows_signing_mode=unsigned`; this fork's Windows packages
+   are unsigned. Ed25519 update manifests are still required. For optional Authenticode,
    choose a publicly trusted signing provider before buying a certificate and select
    `windows_signing_mode=authenticode`. The current workflow accepts a PFX with its private key.
    Newly issued public code-signing certificates normally require non-exportable keys
@@ -39,9 +41,10 @@ that a new release immediately avoids SmartScreen reputation warnings.
 1. In this repository, open **Settings → Environments**.
 2. Create `qt-production-release` for the platform certificates and notarization key.
 3. Create `qt-update-signing` for the update-signing seed only.
-4. Require reviewers, prevent self-review, and restrict both environments to approved
-   protected release refs. Disable administrator bypass where the repository plan permits it.
-5. Retain the separate Blacksmith signing jobs as described in
+4. Require reviewers and restrict both environments to `main`. "Prevent self-review" blocks
+   every deployment when you are the only reviewer; turn it on only once a second reviewer
+   exists. Disable administrator bypass where the repository plan permits it.
+5. Retain the separate GitHub-hosted signing jobs as described in
    [Activate nightly update signing](update-signing-setup.md#configure-the-protected-signer).
    They must never execute downloaded packages, share build caches, or run pull-request builds.
    No manually registered signing runner is required.
@@ -86,10 +89,11 @@ Do not generate a new key for each release. Follow the rotation rules in
    certificate using that request, download it, and install it on the same Mac.
 3. In **Keychain Access → My Certificates**, export the certificate and its private key
    as a password-protected `.p12`. A `.cer` without the private key cannot sign builds.
-4. Add its base64 encoding as `OPENNOW_MACOS_DEVELOPER_ID_P12_BASE64` and the export
-   password as `OPENNOW_MACOS_DEVELOPER_ID_P12_PASSWORD` in `qt-production-release`.
+4. Add its base64 encoding, on one line, as `OPENNOW_MACOS_DEVELOPER_ID_P12_BASE64` and the
+   export password as `OPENNOW_MACOS_DEVELOPER_ID_P12_PASSWORD` in `qt-production-release`.
+   The password must not be empty.
 5. Run `security find-identity -v -p codesigning` on that Mac. Add the exact
-   `Developer ID Application: …` identity as `OPENNOW_MACOS_SIGN_IDENTITY`.
+   `Developer ID Application: <name> (VAGCTK9TAN)` identity as `OPENNOW_MACOS_SIGN_IDENTITY`.
 6. In **App Store Connect → Users and Access → Integrations → App Store Connect API →
    Team Keys**, create a key authorized for notarization. Download its `.p8` private key
    and retain an encrypted backup. Apple allows only one download of the private key.
@@ -131,10 +135,10 @@ provide a publicly trusted Windows publisher identity.
 
 ## Build and promote the first signed release
 
-1. Select a reviewed protected commit containing the release and icon changes. Choose a
-   numeric version newer than the installed stable version, for example `1.0.1` after `1.0.0`.
-2. Open **Actions → qt-release-candidate → Run workflow**. Select a ref pointing to that
-   exact commit. Enter the version, full 40-character `source_commit`, and public update key.
+1. Merge the release into `main`. The version is the one in `opennow-qt/CMakeLists.txt`; it must
+   be newer than the fork's latest stable release.
+2. Open **Actions → qt-release-candidate → Run workflow** and select `main`. Enter that version,
+   the full 40-character `source_commit` at the head of `main`, and the public update key.
    Keep `windows_signing_mode=unsigned` unless you have configured the optional Authenticode path.
 3. Approve the platform signing environment only after reviewing the dispatched revision.
 4. After the platform jobs pass, inspect the full package set before approving
@@ -142,21 +146,26 @@ provide a publicly trusted Windows publisher identity.
 5. Download the complete candidate artifact. Run the hardware acceptance and staged-rollout
    checks in [Qt production release candidates](qt-release-candidate.md). Confirm the inventory's
    `windowsSigningMode` matches the requested mode before promotion.
-6. Only after acceptance and release approval, create a draft release in this repository
-   with tag `v<version>` at the reviewed commit. Upload every candidate package and its exact
-   `.manifest.json` sibling. Keep their filenames and bytes unchanged.
-7. Verify the complete upload before making the stable release public. Do not publish a
-   partial set or replace an existing version's packages. Test updating between two signed
-   versions on each supported platform before declaring automatic updates ready.
+6. Only after acceptance and release approval, dispatch **qt-stable-release** on `main` with
+   the same `source_commit` and the candidate's run ID, while `main` still points at that
+   commit. See [stable promotion](qt-unsigned-stable-release.md).
+7. Verify the published release. Do not replace an existing version's packages. Test updating
+   between two signed versions on each supported platform before declaring automatic updates ready.
 
-The updater reads GitHub Releases from `OpenCloudGaming/OpenNOW`. Stable users receive
+Do not push upstream's release tags to this repository. A `v<version>` tag that points at an
+upstream commit makes the release-tag check stop the release.
+
+The updater reads GitHub Releases from `kripso/OpenNOW`. Stable users receive
 stable releases. Linux DEB installation can require administrator approval.
 OpenNOW checks automatically when enabled, can download automatically when opted in, and
 requires confirmation before applying an update and restarting. It does not silently quit
 an active stream to install an update.
 
-The published Qt `1.0.0` release is unsigned and manual-update-only. Users of a build without
-the pinned public key must manually install the first update-enabled release once. Later
+Upstream OpenNOW builds pin upstream's key and read upstream's releases, so they never update
+to this fork. Users of upstream builds, or of any build without this fork's key, must manually
+install the first fork release once. On macOS, moving between differently signed builds
+(upstream's Developer ID, this fork's Developer ID, or ad-hoc nightlies) always needs a manual
+install, because the update helper requires the same signing identity. Later
 releases can use the built-in updater. Never bypass signature verification to bootstrap trust.
 
 [windows-signing]: https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/code-signing-options

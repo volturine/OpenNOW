@@ -8,12 +8,13 @@ build time — there is no manual key table to maintain.
 ## Current state
 
 The catalog holds the **English source strings only**, and no target languages are registered in the
-Xcode project yet. Translation happens through Crowdin (below).
+Xcode project yet.
 
-Android ships 13 locales under `android/app/src/main/res/values-*`, and the Electron app has its own
-set under `locales/`. Neither is key-compatible with the iOS catalog — iOS keys *are* the English
-source strings — so those files are a terminology reference, not an import source. Worth consulting
-them so both platforms use the same word for "queue", "rig", "codec" and so on.
+Android ships 13 locales under `android/app/src/main/res/values-*` in the upstream Android app, and
+the desktop app has its own set under `locales/`. Neither is key-compatible with the iOS catalog —
+iOS keys *are* the English source strings — so those files are a terminology reference, not an
+import source. Worth consulting them so both platforms use the same word for "queue", "rig",
+"codec" and so on.
 
 ## Refreshing the catalog after adding or changing strings
 
@@ -35,36 +36,20 @@ xcrun xcstringstool sync OpenNOWiOS/Localizable.xcstrings "${ARGS[@]}"
 
 `xcstringstool print OpenNOWiOS/Localizable.xcstrings` lists what is in there.
 
-## Where translations come from
+## Adding translations
 
-Crowdin, like everything else in this repo. `AGENTS.md` is explicit that Crowdin owns generated
-translations and that they are not hand-edited, and the iOS catalog is wired into `crowdin.yml`
-alongside `locales/en.json`:
-
-```yaml
-  - source: /ios/OpenNOWiOS/OpenNOWiOS/Localizable.xcstrings
-    translation: /ios/OpenNOWiOS/OpenNOWiOS/Localizable.xcstrings
-    update_option: update_as_unapproved
-```
-
-A String Catalog holds its source strings *and* every translation in one file, which is why source
-and translation point at the same path. Crowdin edits it in place, so a sync pull request will show
-up as a diff to `Localizable.xcstrings` and nothing else.
-
-The loop is:
+A String Catalog holds its source strings *and* every translation in one file, so a translation
+shows up as a diff to `Localizable.xcstrings` and nothing else. No translation service is connected
+to this repository.
 
 1. Push a change that adds or edits English strings (after running the sync above).
-2. Crowdin picks up the new source strings.
-3. Translators work in Crowdin; the sync PR brings the results back.
-4. Add the language to the Xcode project — project settings → Info → Localizations → **+** — once
+2. Add a language's translations to the catalog in Xcode's String Catalog editor.
+3. Add the language to the Xcode project — project settings → Info → Localizations → **+** — once
    its strings are actually translated, and not before.
 
-**Do not hand-write translations into the catalog.** Same rule as `locales/*.json`.
-
-## Adding a language to the project
-
-Only after step 3 above. Adding a language makes iOS advertise support for it, and an app that
-claims German while rendering English is worse than one that only claims English.
+Adding a language makes iOS advertise support for it, and an app that claims German while rendering
+English is worse than one that only claims English. Keep a language out of the project until its
+catalog entries are complete.
 
 ## Writing localizable strings
 
