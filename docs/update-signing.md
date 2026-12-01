@@ -4,7 +4,7 @@ Qt updates fail closed unless the application core was compiled with a pinned
 Ed25519 public key. GitHub ownership, HTTPS and an asset checksum alone are not
 treated as an update signature.
 
-Stable and nightly publication require the protected signing environment. See
+Release publication requires the protected signing environment. See
 [Update signing setup](update-signing-setup.md) for signer protections and the one-time
 manual upgrade from a build without this fork's key.
 
@@ -52,27 +52,30 @@ size=<decimal byte count>
 sha256=<lowercase digest>
 ```
 
-`qt-ci.yml` generates nightly manifests only after the shared checks, platform checks,
-and complete build succeed. The signing job uses `qt-update-signing` on a separate
+`qt-release.yml` generates manifests only after the complete package build succeeds, in
+parallel with the shared and platform checks; nothing is published unless those checks pass
+too. The signing job uses `qt-update-signing` on a separate
 `blacksmith-2vcpu-ubuntu-2404` job with no workspace cache. Its reviewed Python signing script and
 the runner's OpenSSL tools read packages as data. The signer never compiles source,
 extracts packages, or executes candidate binaries, including `opennow-update-manifest`.
 The checkout is pinned to the workflow's immutable `github.sha`, with Git credentials
-disabled. Environment approval covers that revision, including its signing scripts.
+disabled. If you enable environment approval, it covers that revision, including its signing
+scripts.
 
-The public `qt-ci` input `public_key` defaults to the pinned production key and must
-match it when `publish_nightly` is enabled. `qt-build` passes that same value through
-its optional `update_public_key` input to both CMake configurations. Artifact-only
-builds may omit the key and retain the core's unconfigured, fail-closed update policy.
+The release uses the pinned production key, and preflight rejects any other. `qt-build` passes
+it through its optional `update_public_key` input to both CMake configurations. A manual `qt-ci`
+run may omit the key (`public_key=`) and retain the core's unconfigured, fail-closed update
+policy; it never signs or publishes.
 
-`opennow-qt/packaging/sign_nightly_release.py` checks the unsigned inventory's source
-commit, version, complete package names, sizes, and checksums before signing. It derives
-the public key from the private seed and requires an exact match with the build's key.
-Every generated signature is verified against its package before the final directory
-becomes available. A separate publisher job verifies the complete signed inventory
-again, without receiving the seed, before creating a draft release. Only a complete
-upload is made public.
+`opennow-qt/packaging/update_signing.py` provides the update-key `preflight`, which derives
+the public key from the private seed and requires an exact match with the build's key, and the
+manifest verification and digest helpers used by `promote_candidate.py`. The signing job
+verifies every generated signature against its package before the final directory becomes
+available. The publisher job verifies the complete signed inventory again, without receiving the
+seed, before creating a draft release. Only a complete upload is made public.
 
+A manual `qt-ci` run builds unsigned test packages and uploads them as workflow artifacts (14-day
+retention). They carry versions such as `1.0.7-nightly.12.1` and are never published as a release.
 For version `<version>`, the public nightly inventory contains exactly these packages:
 
 - `OpenNOW-Qt-<version>-Windows-x64.zip`
@@ -88,57 +91,47 @@ For version `<version>`, the public nightly inventory contains exactly these pac
 - `OpenNOW-Qt-<version>-Darwin-arm64.dmg`
 - `OpenNOW-Qt-<version>-Darwin-x64.dmg`
 
-Both AppImages also have versioned `.AppImage.zsync` sidecars. `setup.exe` is a
-Windows install artifact for each architecture. All fourteen assets have
-exact sibling manifests. `RELEASE-INFO.json` retains the immutable
-package inventory and changes `updates` from `manual-download` to `signed-manifest`.
-`platformSigning` remains `unsigned`: update signatures do not provide Authenticode
-or macOS notarization. Final `SHA256SUMS` covers all fourteen assets, all fourteen manifests,
-and the rewritten release metadata. Neither macOS validation ZIP is published nightly.
+Both AppImages also have versioned `.AppImage.zsync` sidecars. These test packages have no
+update manifests, and `RELEASE-INFO.json` records `updates` as `manual-download`.
+`platformSigning` is `unsigned`, and neither macOS validation ZIP is included.
 
-The production `qt-release-candidate.yml` contract uses fourteen Linux, Windows,
-and macOS packages plus two AppImage sidecars. It adds both
+The release uses `qt-release.yml` and `qt-release-candidate.yml` and signs fourteen Linux,
+Windows, and macOS packages plus two AppImage sidecars. It adds both
 `OpenNOW-Qt-<version>-Darwin-arm64.zip` and `OpenNOW-Qt-<version>-Darwin-x64.zip`
-to the nightly package set. It uses optional Windows platform signing and
-required macOS platform signing, isolated update signing,
-and a candidate artifact. See [Set up signed Qt releases](qt-release-signing-setup.md)
-for production credentials and first-release instructions.
-`qt-stable-release.yml` promotes only a successful candidate run with the exact reviewed
-main SHA and project version. It verifies the run's repository/workflow provenance,
-candidate inventory and production-key signatures before flattening and publishing
-the unchanged packages and manifests. Promotion verifies the Intel macOS ZIP and its
+to that set. It uses optional Windows platform signing and
+required macOS platform signing, isolated update signing, and a signed candidate inventory.
+See [Set up signed Qt releases](qt-release-signing-setup.md) for production credentials.
+The publish job assembles the release only from that run's inventory, with the exact tagged
+source SHA and the version from the tag. It verifies the production-key signatures before flattening
+and publishing the unchanged packages and manifests, verifies the Intel macOS ZIP and its
 manifest, then excludes both from publication. The Apple Silicon ZIP remains public.
 The resulting 32-file release includes fifteen assets, fifteen manifests, metadata
-and checksums. The macOS Developer ID identity and
-notarization from the candidate are preserved; stable releases must not replace
-these with ad-hoc packages because the update helper rejects a changed signing identity.
-Nightly release notes use GitHub-generated changelogs. Installation guidance and known
-limitations are documented in [`qt-nightly-release.md`](qt-nightly-release.md).
+and checksums. The macOS Developer ID identity and notarization are preserved; releases must
+not replace these with ad-hoc packages because the update helper rejects a changed signing
+identity. Release notes use GitHub-generated changelogs. Installation guidance is in
+[`qt-release.md`](qt-release.md).
 
 The inventory counts include AppImage sidecars as assets:
 
 | Inventory | Assets | Manifests | Other files | Total files |
 | --- | --- | --- | --- | --- |
-| Signed nightly | 14 | 14 | 2 | 30 |
 | Signed candidate | 16 | 16 | 7 | 39 |
 | Promoted stable | 15 | 15 | 2 | 32 |
 
-Nightly and stable each include `RELEASE-INFO.json` and `SHA256SUMS` as their other
-files. The nested candidate retains six platform `SHA256SUMS` files, one per Linux,
+The promoted release includes `RELEASE-INFO.json` and `SHA256SUMS` as its other files. The nested candidate retains six platform `SHA256SUMS` files, one per Linux,
 Windows, and macOS architecture, plus `RELEASE-CANDIDATE-INVENTORY.txt`. Flatpak
 artifacts do not add checksum files. The candidate inventory covers all 38 other
-files; the final nightly and stable checksum files cover 29 and 31 files respectively.
+files; the final release checksum file covers 31 files.
 
-These counts follow `nightly_release.py`, the candidate workflow's inventory step,
-and `promote_candidate.py`. Recheck the package list and generated inventories with
+These counts follow the candidate workflow's inventory step and `promote_candidate.py`. Recheck the package list and generated inventories with
 fixture-only signing keys:
 
 ```sh
 PYTHONPATH=opennow-qt/tests python3 -m unittest \
-  test_nightly_release test_signed_nightly_release test_candidate_promotion
+  test_nightly_release test_update_signing test_candidate_promotion test_release
 ```
 
-Nightly macOS packaging enables `OPENNOW_MACOS_ADHOC_SIGN`. Qt deployment signs nested
+Manual test-package macOS builds enable `OPENNOW_MACOS_ADHOC_SIGN`. Qt deployment signs nested
 code with `macdeployqt -codesign=-`, then the final install script seals the complete
 bundle with the target's stable `io.github.opencloudgaming.OpenNOW` identifier. This
 explicit final seal avoids inheriting a linker's temporary Mach-O identifier. Packaging
@@ -146,15 +139,15 @@ fails if `codesign --verify --deep --strict` fails after deployment. Both reloca
 DMG and validation-ZIP bundles must also pass strict verification and report the same
 bundle identifier, `Signature=adhoc`, and `TeamIdentifier=not set` before any smoke test.
 Ad-hoc sealing provides no publisher identity or notarization; release warnings remain
-in place. This option is off by default and does not change production candidate signing.
+in place. This option is off by default and does not change release signing.
 
 The updater pins the repository, release-download URL, platform/architecture, asset
 name, manifest signature, declared size, and SHA-256 digest before atomically staging
 anything executable. It re-hashes the staged file immediately before install.
 AppImage replacement keeps a `.previous` rollback copy and restores it if the updated
 image cannot restart; native installers remain responsible for their platform rollback.
-Switching stable/nightly channels on macOS can require a manual installation: macOS
-signing identities intentionally differ. Do not relax those checks to turn cross-channel
+Switching between ad-hoc test builds and Developer ID releases on macOS needs a manual
+installation: macOS signing identities intentionally differ. Do not relax those checks to turn that
 migration into a silent update.
 
 ## Windows installation identity

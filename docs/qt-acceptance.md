@@ -629,7 +629,7 @@ launchd, privilege prompts, or network-interface changes. Use a real Mac for the
    `/usr/lib` and `/System/Library`; there must be none. Lint
    `Contents/Resources/opennow-awdl.plist` with `plutil -lint`.
 2. Check the helper's signing identifier is
-   `io.github.opencloudgaming.OpenNOW.awdl-helper`. For an ad-hoc nightly, confirm
+   `io.github.opencloudgaming.OpenNOW.awdl-helper`. For an ad-hoc test build, confirm
    `Signature=adhoc` and no TeamIdentifier. For a Developer ID release, verify the
    helper's TeamIdentifier matches the app, no app entitlements are attached, and
    the app and DMG pass Gatekeeper and stapler checks.

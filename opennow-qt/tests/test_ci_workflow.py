@@ -15,17 +15,6 @@ def jobs(workflow):
 
 
 class CIWorkflowTest(unittest.TestCase):
-    def test_arm_hosted_intel_can_publish_but_linux_measurements_cannot(self):
-        entries = jobs((WORKFLOWS / "qt-ci.yml").read_text())
-        for name in ("sign-nightly", "publish-nightly"):
-            with self.subTest(job=name):
-                condition = re.search(r"^    if: (.+)$", entries[name], re.MULTILINE).group(1)
-                self.assertEqual(
-                    condition,
-                    "github.event_name == 'workflow_dispatch' && inputs.publish_nightly "
-                    "&& inputs.linux_arm64_host == 'native'",
-                )
-
     def test_main_is_the_only_push_and_pull_request_branch(self):
         ci = (WORKFLOWS / "qt-ci.yml").read_text()
         pull = ci.split("  pull_request:\n", 1)[1].split("  push:\n", 1)[0]
@@ -34,7 +23,6 @@ class CIWorkflowTest(unittest.TestCase):
             self.assertIn("    branches:\n      - main\n    paths:\n", trigger)
             self.assertNotIn("decky", trigger)
         self.assertNotIn("pull_request_target:", ci)
-        self.assertIn("github.event_name == 'workflow_dispatch'", jobs(ci)["publish-nightly"])
 
     def test_linux_appimages_deploy_wayland_platform_and_shell_plugins(self):
         for name in ("qt-build.yml", "qt-release-candidate.yml"):
@@ -56,7 +44,7 @@ class CIWorkflowTest(unittest.TestCase):
     def test_automatic_events_run_checks_without_packages(self):
         ci = (WORKFLOWS / "qt-ci.yml").read_text()
         entries = jobs(ci)
-        self.assertEqual(set(entries), {"preflight", "contracts", "checks", "build", "sign-nightly", "publish-nightly"})
+        self.assertEqual(set(entries), {"preflight", "contracts", "checks", "build"})
         self.assertIn("uses: ./.github/workflows/qt-checks.yml", entries["contracts"])
         self.assertNotIn("    if:", entries["contracts"])
         self.assertIn("    if: github.event_name == 'workflow_dispatch'\n", entries["build"])
@@ -126,10 +114,7 @@ class CIWorkflowTest(unittest.TestCase):
         entries = jobs((WORKFLOWS / "qt-ci.yml").read_text())
         self.assertIn("    needs: [contracts, preflight]\n", entries["build"])
         self.assertIn("    if: github.event_name == 'workflow_dispatch'\n", entries["build"])
-        self.assertIn("    needs: [preflight, contracts, checks, build]\n", entries["sign-nightly"])
-        self.assertIn("    needs: [contracts, checks, build, sign-nightly]\n", entries["publish-nightly"])
         self.assertNotIn("always()", entries["build"])
-        self.assertNotIn("always()", entries["publish-nightly"])
         self.assertNotIn("continue-on-error", entries["checks"])
         self.assertNotIn("continue-on-error", entries["build"])
 
@@ -266,7 +251,6 @@ class CIWorkflowTest(unittest.TestCase):
         for label in ("linux-x64", "windows-x64", "macos-arm64"):
             self.assertIn(f"label: {label}", ci["checks"])
         self.assertIn("uses: ./.github/actions/qt-unit-tests", ci["checks"])
-        self.assertNotIn("run_update_helper_integration.py", ci["sign-nightly"])
         candidate = jobs((WORKFLOWS / "qt-release-candidate.yml").read_text())
         self.assertNotIn("run_update_helper_integration.py", candidate["inventory"])
 
@@ -461,13 +445,11 @@ class CIWorkflowTest(unittest.TestCase):
                 probe = (ROOT / "opennow-qt/packaging" / name).read_text()
                 self.assertEqual(int(re.search(r'"protocolVersion":\s*(\d+)', probe).group(1)), version)
 
-    def test_publishing_remains_explicitly_opt_in_after_build(self):
+    def test_ci_never_publishes_or_signs_updates(self):
         ci = (WORKFLOWS / "qt-ci.yml").read_text()
-        self.assertIn("        type: boolean\n        default: false", ci)
-        publish = jobs(ci)["publish-nightly"]
-        self.assertIn("if: github.event_name == 'workflow_dispatch' && inputs.publish_nightly", publish)
-        self.assertIn("    needs: [contracts, checks, build, sign-nightly]\n", publish)
-
+        for forbidden in ("publish_nightly", "contents: write", "qt-update-signing",
+                          "OPENNOW_UPDATE_ED25519_PRIVATE_KEY", "gh release"):
+            self.assertNotIn(forbidden, ci)
 
 if __name__ == "__main__":
     unittest.main()

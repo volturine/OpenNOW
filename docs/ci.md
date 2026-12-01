@@ -10,11 +10,14 @@ the repository or every job stays queued. `main` is the only long-lived branch.
 `qt-ci` runs on pull requests targeting `main`, pushes to `main`, and manual dispatches.
 Feature-branch pushes do not start a second copy of the pull-request matrix. Open a PR or
 dispatch the workflow to validate a feature branch. Superseded push/PR runs are cancelled;
-manual runs remain independent.
+manual runs remain independent. `qt-ci` never publishes a release.
+
+Releases come from `qt-release`, which runs when a `vX.Y.Z` tag is pushed; see
+[`qt-release.md`](qt-release.md).
 
 `qt-ci` checks Linux x64, Windows x64, and macOS ARM64. Manual package builds also cover
-Linux ARM64, Windows ARM64, and Intel macOS x64. The release-candidate workflow builds all
-three platforms on x64 and ARM64.
+Linux ARM64, Windows ARM64, and Intel macOS x64. The release build (`qt-release-candidate.yml`,
+called by `qt-release`) builds all three platforms on x64 and ARM64.
 
 ## Runners
 
@@ -27,7 +30,7 @@ three platforms on x64 and ARM64.
 | Windows x64 checks | `blacksmith-16vcpu-windows-2025` |
 | Windows x64 and ARM64 packages | `blacksmith-8vcpu-windows-2025` |
 | macOS ARM64 checks and packages, `qt-ci` Intel cross-builds | `blacksmith-6vcpu-macos-15` |
-| Release-candidate Intel macOS packages | GitHub-hosted `macos-15-intel` |
+| Release Intel macOS packages | GitHub-hosted `macos-15-intel` |
 | Update-signing jobs | `blacksmith-2vcpu-ubuntu-2404`, separate job, no workspace cache |
 
 Pin the Ubuntu version: the signing jobs require Python 3.11 or newer and OpenSSL 3.
@@ -40,10 +43,8 @@ Windows desktop-application tests are not run by GitHub Actions. Windows x64 che
 Cargo tests, `ctest -L ci-unit`, and the signed update-helper integration. Windows ARM64 is
 cross-built and packaged, not runtime-tested.
 
-Release dispatches must select a branch or tag pointing to `source_commit`; preflight
-rejects a different revision. Build jobs check out the workflow's immutable `github.sha`,
-not an independently supplied ref, so a dispatch input cannot select code that writes into
-the caller's cache scope.
+Build jobs check out the workflow's immutable `github.sha`, not an independently supplied
+ref, so a dispatch input cannot select code that writes into the caller's cache scope.
 
 ## Caches
 
@@ -66,7 +67,7 @@ packaging, smoke, and signing steps are unchanged.
   release, host and target architecture, compiler/CMake identity, macOS deployment target,
   and recipe hash. There is deliberately no partial-key restore for this prebuilt dependency.
 
-Nightly package jobs and release candidates share one cache namespace per platform;
+Manual package jobs and release builds share one cache namespace per platform;
 `opennow-qt/tests/test_ci_workflow.py` pins that alignment. All compiler and dependency
 caches distinguish the target architecture, including cross-builds on the same host.
 
@@ -93,8 +94,8 @@ not overlap external Rust workloads.
 The manual `qt-ci` workflow builds Intel macOS packages on the Apple Silicon runner. It
 builds x86_64 libraries and applications with native ARM compiler tools, then runs target
 Rust tests and packaged-app checks through Rosetta. Rosetta checks do not validate
-Intel-specific GPU behavior. These packages support nightly signing and publication after
-the unchanged artifact checks and protected signing approval.
+Intel-specific GPU behavior. These are unsigned test packages kept as
+workflow artifacts for 14 days; they are never published.
 
 The same workflow accepts `linux_arm64_host=x64` to benchmark an additional ARM64 Linux
 release and all Qt test executables cross-built on the x64 runner, alongside the native
@@ -102,9 +103,8 @@ ARM64 baseline. The default is `native`. A separate Ubuntu 24.04 ARM64 developme
 is downloaded and extracted without installing ARM programs on the host. The ARM runner
 then restores the build/test tree without rebuilding, verifies its revision, version,
 paths, file hashes, ELF architecture and CTest inventory, and runs the complete CTest,
-AppImage, bundled-DEB and smoke checks. No tests run under emulation. This option disables
-nightly signing and publication, and Flatpak is not cross-compiled. Run it with
-`linux_arm64_host=x64` and `publish_nightly=false`.
+AppImage, bundled-DEB and smoke checks. No tests run under emulation. Flatpak is not
+cross-compiled. Run it with `linux_arm64_host=x64`.
 
 ## Measuring changes
 
@@ -124,7 +124,8 @@ Local checks for the cache and release trust contracts:
 ```sh
 python3 -m unittest discover -s opennow-qt/tests -p test_ci_build_cache.py
 python3 -m unittest discover -s opennow-qt/tests -p test_ci_release_trust.py
-actionlint .github/workflows/qt-ci.yml .github/workflows/qt-release-candidate.yml
+actionlint .github/workflows/qt-ci.yml .github/workflows/qt-release-candidate.yml \
+  .github/workflows/qt-release.yml
 ```
 
 The native Windows build and packaging still need Windows CI, and desktop runtime

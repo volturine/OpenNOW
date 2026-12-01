@@ -13,16 +13,16 @@ sys.path.insert(0, str(ROOT / "opennow-qt/packaging"))
 from nightly_release import assemble, expected_packages, nightly_version
 
 
-class StableReleaseTest(unittest.TestCase):
+class ReleaseTest(unittest.TestCase):
     def test_generated_release_notes_describe_both_signed_macos_dmgs(self):
-        workflow = (ROOT / ".github/workflows/qt-stable-release.yml").read_text()
+        workflow = (ROOT / ".github/workflows/qt-release.yml").read_text()
         step = workflow.split("      - name: Prepare public release notes\n", 1)[1].split("      - name:", 1)[0]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as directory:
             result = subprocess.run(
                 ["bash", "-euo", "pipefail", "-c", script], cwd=directory,
-                env={**os.environ, "RELEASE_VERSION": "1.2.3", "SOURCE_SHA": "a" * 40,
-                     "CANDIDATE_RUN_ID": "123"}, capture_output=True, text=True)
+                env={**os.environ, "RELEASE_VERSION": "1.2.3", "SOURCE_SHA": "a" * 40},
+                capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             notes = (Path(directory) / "release-notes.md").read_text()
         for required in ("macOS 13+", "Developer ID-signed and notarized", "Apple Silicon (arm64)",
@@ -75,17 +75,72 @@ class StableReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Missing release artifacts"):
                 assemble(source, root / "incomplete", "1.0.0", "a" * 40, "stable")
 
-    def test_publication_requires_main_checks_and_complete_packages(self):
-        workflow = (ROOT / ".github/workflows/qt-stable-release.yml").read_text()
-        for required in ('[[ "$GITHUB_REF" == refs/heads/main ]]',
-                         '[[ "$SOURCE_COMMIT" == "$GITHUB_SHA" ]]',
-                         "needs: [preflight, contracts, checks]",
-                         "--channel stable", "candidate_run_id:",
-                         "sha256sum --check --strict SHA256SUMS",
-                         "promote_candidate.py provenance", "promote_candidate.py assemble",
-                         "--draft --latest=false", "--draft=false --prerelease=false --latest"):
+    def run_preflight(self, ref, sha, on_main=True):
+        workflow = (ROOT / ".github/workflows/qt-release.yml").read_text()
+        step = workflow.split("      - name: Require a version tag on a main commit\n", 1)[1]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "README").write_text("fixture\n")
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                               cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+            git("init", "-q", "-b", "main")
+            git("add", ".")
+            git("commit", "-q", "-m", "earlier")
+            git("commit", "-q", "--allow-empty", "-m", "release")
+            if not on_main:
+                git("checkout", "-q", "-b", "side")
+                git("commit", "-q", "--allow-empty", "-m", "side")
+            head = git("rev-parse", "HEAD")
+            git("update-ref", "refs/remotes/origin/main", "main")
+            output = root / "output"
+            result = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", script], cwd=root, capture_output=True, text=True,
+                env={**os.environ, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.removeprefix("refs/tags/"),
+                     "GITHUB_SHA": head if sha is None else git("rev-parse", "HEAD~1") if sha == "parent" else sha,
+                     "GITHUB_OUTPUT": str(output)})
+            return result, output.read_text() if output.exists() else ""
+
+    def test_matching_version_tag_on_main_is_released(self):
+        result, output = self.run_preflight("refs/tags/v1.2.3", None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "version=1.2.3\n")
+
+    def test_the_tag_alone_sets_the_version(self):
+        result, output = self.run_preflight("refs/tags/v1.4.0", None)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "version=1.4.0\n")
+
+    def test_tag_must_point_at_main(self):
+        result, _ = self.run_preflight("refs/tags/v1.2.3", None, on_main=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Release tags must point at a commit on main.", result.stderr)
+
+    def test_branches_prereleases_and_other_commits_are_rejected(self):
+        for ref, sha in (("refs/heads/main", None), ("refs/tags/v1.2.3-rc.1", None),
+                         ("refs/tags/v01.2.3", None), ("refs/tags/v1.02.3", None),
+                         ("refs/tags/v1.2.03", None), ("refs/tags/v1.2.3x", None), ("refs/tags/1.2.3", None),
+                         ("refs/tags/v1.2.3", "b" * 40), ("refs/tags/v1.2.3", "parent")):
+            with self.subTest(ref=ref, sha=sha):
+                result, output = self.run_preflight(ref, sha)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(output, "")
+
+    def test_only_version_tags_publish_after_checks_and_signed_packages(self):
+        workflow = (ROOT / ".github/workflows/qt-release.yml").read_text()
+        trigger = workflow.split("on:\n", 1)[1].split("\nconcurrency:", 1)[0]
+        self.assertEqual(trigger.strip(), 'push:\n    tags:\n      - "v[0-9]+.[0-9]+.[0-9]+"')
+        for required in ("uses: ./.github/workflows/qt-release-candidate.yml",
+                         "      source_commit: ${{ github.sha }}\n",
+                         "      update_public_key: " + (ROOT / "opennow-qt/packaging/update-public-key.base64").read_text().strip(),
+                         "    secrets: inherit\n",
+                         "needs: [preflight, contracts, checks, candidate]",
+                         "sha256sum --check --strict SHA256SUMS", "promote_candidate.py assemble",
+                         "--verify-tag", "--draft --latest=false", "--draft=false --prerelease=false --latest",
+                         "  group: qt-release\n  cancel-in-progress: false\n"):
             self.assertIn(required, workflow)
         self.assertNotIn("continue-on-error", workflow)
+        self.assertNotIn("workflow_dispatch", workflow)
         self.assertIn("uses: ./.github/actions/qt-unit-tests", workflow)
         for label in ("linux-x64", "windows-x64", "macos-arm64"):
             self.assertIn(f"label: {label}", workflow)
@@ -96,11 +151,9 @@ class StableReleaseTest(unittest.TestCase):
         self.assertNotIn("qt-build.yml", workflow)
         self.assertNotIn("complete-unsigned", publisher)
         self.assertIn("complete-candidate", publisher)
-        self.assertIn("run-id: ${{ inputs.candidate_run_id }}", publisher)
-        self.assertLess(publisher.index("promote_candidate.py provenance"), publisher.index("actions/download-artifact"))
+        self.assertLess(publisher.index("verify_release_tag.py"), publisher.index("gh release create"))
         self.assertLess(publisher.index("promote_candidate.py assemble"), publisher.index("gh release create"))
         self.assertNotIn("Updates require a manual download", publisher)
-
 
 if __name__ == "__main__":
     unittest.main()

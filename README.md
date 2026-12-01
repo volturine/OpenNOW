@@ -84,8 +84,8 @@ below. Problems that also happen in upstream builds are best reported upstream.
 
 Look for packages starting with `OpenNOW-Qt-` in
 [this fork's Releases](https://github.com/volturine/OpenNOW/releases).
-If there's no published Qt nightly, sign in to GitHub and download the artifacts from a successful
-[`qt-ci` run on `main`](https://github.com/volturine/OpenNOW/actions/workflows/qt-ci.yml?query=branch%3Amain).
+To try an unreleased build, sign in to GitHub and download the unsigned test packages from a
+successful [`qt-ci` run on `main`](https://github.com/volturine/OpenNOW/actions/workflows/qt-ci.yml?query=branch%3Amain).
 
 | Platform | Qt package | How to run it |
 | --- | --- | --- |
@@ -97,16 +97,15 @@ If there's no published Qt nightly, sign in to GitHub and download the artifacts
 **Install your first fork build by hand.** Fork releases are signed with this fork's own
 update key, so an installed upstream build cannot update to them, and they only check this
 fork's releases for updates. After that first install, in-app updates work between fork
-builds of the same channel.
+builds.
 
-Windows packages are unsigned and may show an unknown-publisher warning. Stable macOS
-releases are Developer ID-signed and notarized; nightly macOS builds are not notarized, so
-if Gatekeeper blocks one, use System Settings → Privacy & Security → Open Anyway when
-offered. Do not disable Gatekeeper globally. Checksums alone detect corrupted downloads;
+Windows packages are unsigned and may show an unknown-publisher warning. macOS releases are
+Developer ID-signed and notarized. Test packages from `qt-ci` are not notarized, so if Gatekeeper
+blocks one, use System Settings → Privacy & Security → Open Anyway when offered. Do not disable
+Gatekeeper globally. Checksums alone detect corrupted downloads;
 they do not verify who published a package.
 
-The [nightly guide](docs/qt-nightly-release.md) and
-[release-candidate guide](docs/qt-release-candidate.md) cover how packages are built and signed.
+The [release guide](docs/qt-release.md) covers how packages are built, signed, and published.
 
 ### iOS
 

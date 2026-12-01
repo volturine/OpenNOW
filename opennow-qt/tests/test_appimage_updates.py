@@ -77,10 +77,10 @@ class AppImageUpdatesTest(unittest.TestCase):
     def test_publication_workflows_use_the_existing_production_key(self):
         key = (ROOT / "opennow-qt/packaging/update-public-key.base64").read_text().strip()
         self.assertEqual(key, "GsxSQqGrpFcvP+AMUdRKoTK3EMRHl8K4SwHrDxVlvUs=")
+        for name in ("qt-ci.yml", "qt-release.yml"):
+            self.assertIn(key, (ROOT / ".github/workflows" / name).read_text())
         for name in ("qt-ci.yml", "qt-release-candidate.yml"):
-            workflow = (ROOT / ".github/workflows" / name).read_text()
-            self.assertIn(key, workflow)
-            self.assertIn("sign_nightly_release.py preflight", workflow)
+            self.assertIn("update_signing.py preflight", (ROOT / ".github/workflows" / name).read_text())
         promotion = (ROOT / "opennow-qt/packaging/promote_candidate.py").read_text()
         self.assertIn('with_name("update-public-key.base64")', promotion)
 

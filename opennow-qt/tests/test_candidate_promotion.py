@@ -12,24 +12,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "opennow-qt/packaging"))
 from nightly_release import expected_packages
-from promote_candidate import assemble, validate_provenance
-from sign_nightly_release import digest, verify_manifests
-
-
-class CandidateProvenanceTest(unittest.TestCase):
-    def test_requires_exact_successful_production_workflow_revision_and_repository(self):
-        run = {"id": 123, "path": ".github/workflows/qt-release-candidate.yml",
-               "event": "workflow_dispatch", "head_sha": "a" * 40, "status": "completed",
-               "conclusion": "success", "repository": {"full_name": "OpenCloudGaming/OpenNOW"},
-               "head_repository": {"full_name": "OpenCloudGaming/OpenNOW"}}
-        validate_provenance(run, "123", "opencloudgaming/opennow", "a" * 40)
-        for field, value in (("id", 124), ("path", ".github/workflows/qt-build.yml"),
-                             ("event", "pull_request"), ("head_sha", "b" * 40),
-                             ("status", "in_progress"), ("conclusion", "failure"),
-                             ("repository", {"full_name": "other/repository"}),
-                             ("head_repository", {"full_name": "fork/OpenNOW"})):
-            with self.subTest(field=field), self.assertRaises(ValueError):
-                validate_provenance({**run, field: value}, "123", "OpenCloudGaming/OpenNOW", "a" * 40)
+from promote_candidate import assemble
+from update_signing import digest, verify_manifests
 
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("jq"), "Requires Linux candidate signing tools")

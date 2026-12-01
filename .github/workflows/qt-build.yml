@@ -19,10 +19,6 @@ on:
         description: Add an x64 cross-build benchmark alongside the native ARM64 baseline
         type: string
         default: native
-    outputs:
-      version:
-        description: Immutable package version
-        value: ${{ jobs.metadata.outputs.version }}
 
 permissions:
   contents: read

@@ -111,7 +111,7 @@ runs:
         restore-keys: qt-checks-${{ inputs.label }}
         max-size: 1G
         evict-old-files: job
-        save: ${{ github.event_name == 'push' }}
+        save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         verbose: 1
     - name: Build and cache SDL3 test dependency
       uses: ./.github/actions/sdl3

@@ -1,19 +1,15 @@
-name: Qt update-signed stable release
+name: Qt release
 
+# Pushing a vX.Y.Z tag on main publishes release X.Y.Z. The tag is the version: every package
+# is built with it, so opennow-qt/CMakeLists.txt does not need a bump.
 on:
-  workflow_dispatch:
-    inputs:
-      source_commit:
-        description: Exact reviewed main commit built by the production candidate
-        required: true
-        type: string
-      candidate_run_id:
-        description: Successful qt-release-candidate run to promote without rebuilding
-        required: true
-        type: string
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 concurrency:
-  group: qt-stable-release
+  # One release at a time, so each run compares itself with every release published before it.
+  group: qt-release
   cancel-in-progress: false
 
 permissions:
@@ -27,22 +23,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Require the exact main revision
+      - name: Require a version tag on a main commit
         id: source
-        env:
-          SOURCE_COMMIT: ${{ inputs.source_commit }}
-          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main ]]
-          [[ "$SOURCE_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$SOURCE_COMMIT" == "$GITHUB_SHA" ]]
-          [[ "$(git rev-parse HEAD)" == "$SOURCE_COMMIT" ]]
-          [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]
-          version=$(python3 opennow-qt/packaging/nightly_release.py version \
-            --run "$GITHUB_RUN_NUMBER" --attempt "$GITHUB_RUN_ATTEMPT" --channel stable)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ ! "$GITHUB_REF" =~ ^refs/tags/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Release tags must look like v1.2.3." >&2
+            exit 1
+          fi
+          if [[ ! "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ || "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
+            echo "The checkout does not match the tagged commit." >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Release tags must point at a commit on main." >&2
+            exit 1
+          fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+      - name: Require a version newer than every published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 opennow-qt/packaging/verify_release_tag.py --newer-than-published \
+            --repository "$GITHUB_REPOSITORY" --tag "$GITHUB_REF_NAME" --commit "$GITHUB_SHA"
 
   contracts:
     needs: preflight
@@ -88,35 +94,35 @@ jobs:
           target-arch: ${{ matrix.target-arch }}
           parallel: ${{ matrix.parallel }}
 
+  candidate:
+    needs: preflight
+    uses: ./.github/workflows/qt-release-candidate.yml
+    with:
+      version: ${{ needs.preflight.outputs.version }}
+      source_commit: ${{ github.sha }}
+      update_public_key: GsxSQqGrpFcvP+AMUdRKoTK3EMRHl8K4SwHrDxVlvUs=
+      windows_signing_mode: unsigned
+    secrets: inherit
+
   publish:
-    needs: [preflight, contracts, checks]
+    needs: [preflight, contracts, checks, candidate]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     environment: qt-production-release
     permissions:
-      actions: read
       contents: write
     env:
       RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
       SOURCE_SHA: ${{ github.sha }}
-      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify immutable candidate provenance
-        run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID" > candidate-run.json
-          python3 opennow-qt/packaging/promote_candidate.py provenance \
-            --run candidate-run.json --run-id "$CANDIDATE_RUN_ID" \
-            --repository "$GITHUB_REPOSITORY" --commit "$SOURCE_SHA"
       - uses: actions/download-artifact@v4
         with:
           name: opennow-qt-${{ needs.preflight.outputs.version }}-complete-candidate
           path: candidate
-          run-id: ${{ inputs.candidate_run_id }}
-          github-token: ${{ github.token }}
       - name: Verify signatures and prepare complete release inventory
         run: |
           python3 opennow-qt/packaging/promote_candidate.py assemble \
@@ -141,20 +147,18 @@ jobs:
           Windows ARM64 is cross-built, not runtime-tested by CI. Hardware-specific gameplay acceptance is not implied by CI passing.
           SHA256SUMS detects corrupted downloads; update manifests authenticate the exact asset bytes.
 
-          Source commit: \`$SOURCE_SHA\`. Production candidate run: \`$CANDIDATE_RUN_ID\`.
+          Source commit: \`$SOURCE_SHA\`.
           EOF
       - name: Upload as draft before publishing the complete release
         run: |
           set -euo pipefail
-          python3 opennow-qt/packaging/verify_release_tag.py \
-            --repository "$GITHUB_REPOSITORY" --tag "v$RELEASE_VERSION" \
-            --commit "$SOURCE_SHA" --allow-missing
+          python3 opennow-qt/packaging/verify_release_tag.py --newer-than-published \
+            --repository "$GITHUB_REPOSITORY" --tag "v$RELEASE_VERSION" --commit "$SOURCE_SHA"
           gh release create "v$RELEASE_VERSION" release/* \
-            --repo "$GITHUB_REPOSITORY" --target "$SOURCE_SHA" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
             --title "OpenNOW v$RELEASE_VERSION" --notes-file release-notes.md \
             --draft --latest=false
           python3 opennow-qt/packaging/verify_release_tag.py \
-            --repository "$GITHUB_REPOSITORY" --tag "v$RELEASE_VERSION" \
-            --commit "$SOURCE_SHA" --create-missing
+            --repository "$GITHUB_REPOSITORY" --tag "v$RELEASE_VERSION" --commit "$SOURCE_SHA"
           gh release edit "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" \
             --draft=false --prerelease=false --latest

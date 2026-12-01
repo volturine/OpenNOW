@@ -6,7 +6,7 @@ OpenNOW app icon, Applications alias, labels, and window chrome.
 Rounded neutral backings, centered on the label text, keep Finder's filenames readable with either black or white
 native label text; the app and folder remain normal draggable Finder items.
 
-Nightly builds and signed release packaging share `../macos-dmg.cmake` and the
+Manual test builds and signed release packaging share `../macos-dmg.cmake` and the
 saved Finder layout `layout.dsstore`. Builds need no GUI session or Finder
 Automation permission. Signed releases stage the notarized app through CPack without
 reinstalling or stripping it, then sign and notarize the resulting DMG as before.

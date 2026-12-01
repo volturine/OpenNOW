@@ -1447,7 +1447,8 @@ Updater preferences are independent. `autoCheckForUpdates` defaults to `true`;
 `autoDownloadUpdates` defaults to `false` and requires an explicit opt-in. Neither
 preference authorizes installation or application shutdown. New profiles use the
 nightly update channel when the embedded application version has a `nightly`
-prerelease identifier; existing persisted channel choices are preserved.
+prerelease identifier; existing persisted channel choices are preserved. This fork publishes
+no prereleases, so the nightly channel finds the same releases as the stable channel.
 
 `updater.install` requires the boolean parameter `confirmed: true`. The core
 serializes update preparation against session creation, claiming, polling, and

@@ -140,25 +140,23 @@ ctest --test-dir build/opennow-qt -C Debug --output-on-failure --no-tests=error 
 ### Manual artifact-only builds
 
 In GitHub **Actions → qt-ci → Run workflow**, select `main` (or the branch or tag
-to build) and leave **Publish a nightly with signed update manifests after all checks pass**
-unchecked. Leave the `public_key` input empty for a no-key artifact-only build. The workflow
-uploads build artifacts without creating a release, tag, or updater manifests, and requires
-no signing environment. No separate supporter-build workflow is needed.
+to build). Clear the `public_key` input for a no-key build. The workflow only uploads build
+artifacts: it never creates a release, tag, or updater manifests, and requires no signing
+environment. No separate supporter-build workflow is needed.
 
 After a successful run, download
 `opennow-qt-<version>-complete-unsigned` from the run's **Artifacts** section.
-Versions use `<project-version>-nightly.<run-number>.<attempt>` even when release
-publishing is disabled. The complete archive contains Windows x64/ARM64 setup.exe installers and
-portable ZIPs, Linux x64/ARM64 AppImages and DEBs, Apple Silicon and Intel x64 macOS DMGs, `SHA256SUMS`,
+Versions use `<project-version>-nightly.<run-number>.<attempt>`. The complete archive contains
+Windows x64/ARM64 setup.exe installers and portable ZIPs, Linux x64/ARM64 AppImages and DEBs, Apple Silicon and Intel x64 macOS DMGs, `SHA256SUMS`,
 and source-commit metadata. Each macOS architecture's validation ZIP is a separate artifact.
 Artifacts expire after 14 days.
 
-These default no-key builds have no platform publisher signatures and require manual downloads
-for updates. Public publishing instead requires a pinned public key and the protected isolated
-signer described in the [signing setup guide](../docs/update-signing-setup.md); see the
-[nightly release runbook](../docs/qt-nightly-release.md) for the publishing command. Users of
-upstream builds or earlier no-key nightlies must manually install an update-enabled fork build
-once before verified in-app updates can work. Windows may show a SmartScreen warning; macOS packages are not notarized.
+These test builds have no platform publisher signatures and no update manifests, so they
+require manual downloads for updates. Releases are published only by pushing a version tag;
+see [Qt releases](../docs/qt-release.md) and the
+[signing setup guide](../docs/update-signing-setup.md). Users of upstream builds or of no-key
+test builds must manually install a fork release once before verified in-app updates can work.
+Windows may show a SmartScreen warning; macOS packages are not notarized.
 Windows ARM64 is cross-built rather than runtime-tested. Release Linux DEBs bundle Qt and SDL3
 for Ubuntu 24.04 / Linux Mint 22.x; AppImages are the portable option. Download the files and distribute them through
 your supporter channel. **Actions artifacts in this public repository are not
@@ -315,11 +313,11 @@ by the QML icons; the relocated-bundle check requires that plugin to be present.
 
 The manual `macos-arm64` and `macos-x64` package matrix entries build and test the native Apple Silicon
 and Intel stacks, then check both a relocated ZIP and an app copied from the mounted DMG with development
-dependencies hidden. Both DMGs are part of the public nightly inventory; the ZIPs
+dependencies hidden. Both DMGs are part of the complete test-package artifact; the ZIPs
 remain separate CI validation artifacts. These applications have no Developer ID signature or
-notarization and require manual updates. See
-[`qt-nightly-release.md`](../docs/qt-nightly-release.md) for installation warnings and the
-Windows setup.exe/portable ZIP contract. Offscreen tests cover shell and FFI
+notarization and require manual updates. Releases are Developer ID-signed and notarized; see
+[`qt-release.md`](../docs/qt-release.md) for installation warnings and the Windows
+setup.exe/portable ZIP contract. Offscreen tests cover shell and FFI
 contracts; real VideoToolbox/Metal presentation, audio, input capture, and login
 still require macOS hardware and a GFN account.
 

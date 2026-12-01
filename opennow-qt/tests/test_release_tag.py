@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "opennow-qt/packaging"))
-from verify_release_tag import verify_tag
+from verify_release_tag import highest_published_release, require_newer_than_published, verify_tag
 
 
 class ReleaseTagTest(unittest.TestCase):
@@ -23,29 +23,14 @@ class ReleaseTagTest(unittest.TestCase):
         return {"ref": "refs/tags/" + (tag or self.tag),
                 "object": {"type": kind, "sha": sha or self.commit}}
 
-    def verify(self, responses, allow_missing=False, create_missing=False):
+    def verify(self, responses):
         with patch("verify_release_tag.subprocess.run") as run:
             run.side_effect = [subprocess.CompletedProcess([], 0, json.dumps(value))
                                for value in responses]
-            verify_tag(self.repository, self.tag, self.commit, allow_missing, create_missing)
+            verify_tag(self.repository, self.tag, self.commit)
             return run
 
-    def test_explicitly_creates_only_a_missing_tag_at_the_verified_commit(self):
-        run = self.verify([[], self.reference()], create_missing=True)
-        self.assertEqual(run.call_args.args[0],
-                         ["gh", "api", f"repos/{self.repository}/git/refs", "--method", "POST",
-                          "-f", "ref=refs/tags/" + self.tag, "-f", "sha=" + self.commit])
-        run = self.verify([[self.reference()]], create_missing=True)
-        self.assertEqual(run.call_count, 1)
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            self.verify([[self.reference(sha="b" * 40)]], create_missing=True)
-        for created in ({}, [], self.reference(tag="v1.2.30"), self.reference(sha="b" * 40)):
-            with self.subTest(created=created):
-                with self.assertRaises(ValueError):
-                    self.verify([[], created], create_missing=True)
-
-    def test_absent_tag_is_allowed_only_before_creation(self):
-        self.verify([[]], allow_missing=True)
+    def test_absent_tag_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "does not exist"):
             self.verify([[]])
         with self.assertRaisesRegex(ValueError, "does not exist"):
@@ -60,14 +45,13 @@ class ReleaseTagTest(unittest.TestCase):
                          ["gh", "api", f"repos/{self.repository}/git/tags/" + "b" * 40])
         self.assertEqual(run.call_args.kwargs["timeout"], 30)
 
-    def test_wrong_commit_never_passes_even_before_creation(self):
-        for allow_missing in (False, True):
-            for responses in ([[self.reference(sha="b" * 40)]],
-                              [[self.reference("tag", "b" * 40)],
-                               {"object": {"type": "commit", "sha": "c" * 40}}]):
-                with self.subTest(allow_missing=allow_missing, responses=responses):
-                    with self.assertRaisesRegex(ValueError, "does not match"):
-                        self.verify(responses, allow_missing)
+    def test_wrong_commit_never_passes(self):
+        for responses in ([[self.reference(sha="b" * 40)]],
+                          [[self.reference("tag", "b" * 40)],
+                           {"object": {"type": "commit", "sha": "c" * 40}}]):
+            with self.subTest(responses=responses):
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    self.verify(responses)
 
     def test_invalid_targets_and_excessive_nesting_fail_closed(self):
         for responses in ([{}], [[None]], [[self.reference(), self.reference()]],
@@ -85,14 +69,7 @@ class ReleaseTagTest(unittest.TestCase):
             with self.subTest(failure=failure):
                 with patch("verify_release_tag.subprocess.run", side_effect=failure):
                     with self.assertRaisesRegex(ValueError, "Could not read"):
-                        verify_tag(self.repository, self.tag, self.commit, True)
-
-    def test_tag_creation_failures_identify_the_failed_write(self):
-        with patch("verify_release_tag.subprocess.run", side_effect=[
-                subprocess.CompletedProcess([], 0, "[]"),
-                subprocess.CalledProcessError(1, "gh")]):
-            with self.assertRaisesRegex(ValueError, "Could not create release tag"):
-                verify_tag(self.repository, self.tag, self.commit, create_missing=True)
+                        verify_tag(self.repository, self.tag, self.commit)
 
     def test_invalid_arguments_do_not_reach_github(self):
         for repository, tag, commit in (("owner/repo/extra", self.tag, self.commit),
@@ -103,43 +80,88 @@ class ReleaseTagTest(unittest.TestCase):
                     verify_tag(repository, tag, commit)
                 run.assert_not_called()
 
+    @staticmethod
+    def release(tag, draft=False, prerelease=False):
+        return {"tag_name": tag, "draft": draft, "prerelease": prerelease}
+
+    def newer(self, tag, pages):
+        with patch("verify_release_tag.subprocess.run",
+                   return_value=subprocess.CompletedProcess([], 0, json.dumps(pages))) as run:
+            require_newer_than_published(self.repository, tag)
+            return run
+
+    def test_highest_published_release_ignores_drafts_prereleases_and_other_tags(self):
+        pages = [[self.release("v1.2.3"), self.release("v1.10.0", draft=True)],
+                 [self.release("v1.9.0", prerelease=True), self.release("v1.4.0"),
+                  self.release("v1.0.6-nightly.5.1", prerelease=True), self.release("v01.9.9"),
+                  self.release("v2.0.0-rc.1"), self.release("latest")]]
+        self.assertEqual(highest_published_release(pages), (1, 4, 0))
+        self.assertIsNone(highest_published_release([[]]))
+        for invalid in ({}, [{}], [[{"tag_name": "v1.0.0"}]], [[self.release(1)]]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(ValueError):
+                    highest_published_release(invalid)
+
+    def test_release_must_be_newer_than_every_published_release(self):
+        pages = [[self.release("v1.4.0"), self.release("v1.10.0")]]
+        run = self.newer("v1.10.1", pages)
+        self.assertEqual(run.call_args.args[0],
+                         ["gh", "api", f"repos/{self.repository}/releases?per_page=100", "--paginate", "--slurp"])
+        self.newer("v2.0.0", pages)
+        self.newer("v1.0.0", [[]])
+        for tag in ("v1.10.0", "v1.9.9", "v1.4.1"):
+            with self.subTest(tag=tag):
+                with self.assertRaisesRegex(ValueError, "not newer than the published release v1.10.0"):
+                    self.newer(tag, pages)
+
+    def test_newer_check_fails_closed(self):
+        for tag in ("v1.2", "v01.2.3", "1.2.3", "v1.2.3-rc.1"):
+            with self.subTest(tag=tag):
+                with patch("verify_release_tag.subprocess.run") as run:
+                    with self.assertRaises(ValueError):
+                        require_newer_than_published(self.repository, tag)
+                    run.assert_not_called()
+        with patch("verify_release_tag.subprocess.run", side_effect=subprocess.CalledProcessError(1, "gh")):
+            with self.assertRaisesRegex(ValueError, "Could not read published releases"):
+                require_newer_than_published(self.repository, "v9.9.9")
+
 
 class ReleaseTagWorkflowTest(unittest.TestCase):
     def test_tag_identity_is_checked_before_creating_and_publishing_releases(self):
-        for name in ("qt-stable-release.yml", "qt-ci.yml"):
-            with self.subTest(workflow=name):
-                workflow = (ROOT / ".github/workflows" / name).read_text()
-                before_create, remaining = workflow.split("gh release create", 1)
-                before_publish = remaining.split("gh release edit", 1)[0]
-                self.assertIn("verify_release_tag.py", before_create)
-                self.assertIn("--allow-missing", before_create)
-                self.assertIn("verify_release_tag.py", before_publish)
-                self.assertIn("--create-missing", before_publish)
-                self.assertNotIn("--allow-missing", before_publish)
+        workflow = (ROOT / ".github/workflows/qt-release.yml").read_text()
+        before_create, remaining = workflow.split("gh release create", 1)
+        before_publish = remaining.split("gh release edit", 1)[0]
+        self.assertIn("verify_release_tag.py", before_create)
+        self.assertIn("verify_release_tag.py", before_publish)
+        self.assertIn("--verify-tag", before_publish)
+        for flag in ("--allow-missing", "--create-missing", "--target"):
+            self.assertNotIn(flag, workflow)
 
     def test_wrong_or_moved_tags_cannot_publish_a_release(self):
-        for name, steps in (("qt-stable-release.yml", ("Upload as draft before publishing the complete release",)),
-                            ("qt-ci.yml", ("Upload the complete draft release", "Publish the verified draft"))):
+        for name, steps in (("qt-release.yml", ("Upload as draft before publishing the complete release",)),):
             workflow = (ROOT / ".github/workflows" / name).read_text()
             scripts = []
             for step in steps:
                 entry = workflow.split(f"      - name: {step}\n", 1)[1].split("      - name:", 1)[0]
                 scripts.append(textwrap.dedent(entry.split("        run: |\n", 1)[1]))
-            for existing, move, succeeds in ((None, False, True), ("a" * 40, False, True),
-                                             ("b" * 40, False, False), (None, True, False)):
-                with self.subTest(workflow=name, existing=existing, move=move):
+            # The pushed tag must already name the source commit and must not move before publishing.
+            for existing, move, published, succeeds in (
+                    (None, False, [], False), ("a" * 40, False, [], True),
+                    ("a" * 40, False, ["v1.2.2", "v0.9.0"], True), ("a" * 40, False, ["v1.2.3"], False),
+                    ("a" * 40, False, ["v1.10.0"], False), ("b" * 40, False, [], False),
+                    ("a" * 40, True, [], False)):
+                with self.subTest(workflow=name, existing=existing, move=move, published=published):
                     with tempfile.TemporaryDirectory() as directory:
                         root = Path(directory)
                         (root / "bin").mkdir()
                         (root / "release").mkdir()
                         (root / "release/fixture").write_bytes(b"fixture")
-                        (root / "nightly-release").mkdir()
-                        (root / "nightly-release/fixture").write_bytes(b"fixture")
                         (root / "opennow-qt/packaging").mkdir(parents=True)
                         (root / "opennow-qt/packaging/verify_release_tag.py").symlink_to(
                             ROOT / "opennow-qt/packaging/verify_release_tag.py")
                         state = root / "state.json"
-                        state.write_text(json.dumps({"tag": existing, "move": move, "draft": None}))
+                        state.write_text(json.dumps({"tag": existing, "move": move, "draft": None,
+                                                     "published": published}))
                         gh = root / "bin/gh"
                         gh.write_text("#!/usr/bin/env python3\n" + textwrap.dedent('''
                             import json
@@ -150,25 +172,21 @@ class ReleaseTagWorkflowTest(unittest.TestCase):
                             state = json.loads(path.read_text())
                             args = sys.argv[1:]
                             if args[0] == "api":
-                                if "--method" in args:
-                                    assert args[1].endswith("/git/refs"), args
-                                    assert args[args.index("--method") + 1] == "POST", args
-                                    assert state["tag"] is None
-                                    state["tag"] = next(arg[4:] for arg in args if arg.startswith("sha="))
-                                    print(json.dumps({"ref": "refs/tags/v1.2.3",
-                                          "object": {"type": "commit", "sha": state["tag"]}}))
+                                assert "--method" not in args, args
+                                if "/releases?" in args[1]:
+                                    print(json.dumps([[{"tag_name": tag, "draft": False, "prerelease": False}
+                                                       for tag in state["published"]]]))
                                 else:
                                     assert args[1].endswith("/git/matching-refs/tags/v1.2.3"), args
                                     print(json.dumps([] if state["tag"] is None else [{
                                         "ref": "refs/tags/v1.2.3",
                                         "object": {"type": "commit", "sha": state["tag"]}}]))
                             elif args[:2] == ["release", "create"]:
-                                state["target"] = args[args.index("--target") + 1]
+                                assert "--verify-tag" in args, args
                                 state["draft"] = True
                                 if state["move"]:
                                     state["tag"] = "b" * 40
                             elif args[:2] == ["release", "edit"]:
-                                state["tag"] = state["tag"] or state["target"]
                                 state["draft"] = False
                             else:
                                 raise SystemExit("Unexpected fixture command")

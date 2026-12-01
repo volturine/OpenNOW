@@ -36,7 +36,7 @@ class CIReleaseTrustTest(unittest.TestCase):
     def test_independent_revision_is_rejected(self):
         result = self.validate("a" * 40, "b" * 40)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("branch or tag pointing to source_commit", result.stderr)
+        self.assertIn("source_commit must be the commit this release run checked out", result.stderr)
 
     def test_non_sha_revision_is_rejected(self):
         result = self.validate("dev", "a" * 40)
@@ -51,7 +51,7 @@ class CIReleaseTrustTest(unittest.TestCase):
                 self.assertIn("Invalid Windows signing mode", result.stderr)
 
     def test_release_checkouts_do_not_use_input_refs(self):
-        for name in ("qt-release-candidate.yml", "qt-build.yml"):
+        for name in ("qt-release-candidate.yml", "qt-release.yml", "qt-build.yml"):
             with self.subTest(workflow=name):
                 refs = [line.strip() for line in (WORKFLOWS / name).read_text().splitlines()
                         if line.strip().startswith("ref:")]
@@ -60,9 +60,10 @@ class CIReleaseTrustTest(unittest.TestCase):
 
     def test_windows_unsigned_default_keeps_signing_explicit_and_separate(self):
         workflow = (WORKFLOWS / "qt-release-candidate.yml").read_text()
-        choice = workflow.split("      windows_signing_mode:\n", 1)[1].split("\nconcurrency:", 1)[0]
-        for required in ("type: choice", "default: unsigned", "- unsigned", "- authenticode"):
+        choice = workflow.split("      windows_signing_mode:\n", 1)[1].split("\npermissions:", 1)[0]
+        for required in ("required: true", "type: string", "unsigned or authenticode"):
             self.assertIn(required, choice)
+        self.assertIn("      windows_signing_mode: unsigned\n", (WORKFLOWS / "qt-release.yml").read_text())
         windows = workflow.split("  windows:\n", 1)[1].split("  macos:\n", 1)[0]
         self.assertIn("environment: qt-production-release", windows)
         self.assertNotIn("OPENNOW_UPDATE_ED25519_PRIVATE_KEY", windows)

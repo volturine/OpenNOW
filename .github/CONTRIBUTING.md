@@ -45,8 +45,8 @@ For local packaging after configuring and building the desired release configura
 cmake --build build/opennow-qt --config Release --target package
 ```
 
-CI builds the Qt/native stack in `qt-ci.yml`. Production-signed candidates use
-`qt-release-candidate.yml`; see [`docs/qt-release-candidate.md`](../docs/qt-release-candidate.md).
+CI builds the Qt/native stack in `qt-ci.yml`. Releases are published by pushing a `vX.Y.Z` tag,
+which runs `qt-release.yml`; see [`docs/qt-release.md`](../docs/qt-release.md).
 
 ## Pull Requests
 

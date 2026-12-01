@@ -1,26 +1,11 @@
 import argparse
 import json
 from pathlib import Path
-import re
 import shutil
 import tempfile
 
 from nightly_release import expected_packages
-from sign_nightly_release import digest, verify_manifests
-
-
-def validate_provenance(run, run_id, repository, commit):
-    if (not re.fullmatch(r"[0-9a-f]{40}", commit)
-            or not re.fullmatch(r"[1-9][0-9]*", run_id)
-            or run.get("id") != int(run_id)
-            or run.get("path") != ".github/workflows/qt-release-candidate.yml"
-            or run.get("event") != "workflow_dispatch"
-            or run.get("head_sha") != commit
-            or run.get("status") != "completed"
-            or run.get("conclusion") != "success"
-            or run.get("repository", {}).get("full_name", "").lower() != repository.lower()
-            or run.get("head_repository", {}).get("full_name", "").lower() != repository.lower()):
-        raise ValueError("Expected a successful production candidate run at the exact release commit")
+from update_signing import digest, verify_manifests
 
 
 def assemble(source, destination, version, commit, public_key):
@@ -83,22 +68,14 @@ def assemble(source, destination, version, commit, public_key):
 def main():
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
-    provenance = commands.add_parser("provenance")
-    provenance.add_argument("--run", type=Path, required=True)
-    provenance.add_argument("--run-id", required=True)
-    provenance.add_argument("--repository", required=True)
-    provenance.add_argument("--commit", required=True)
     promote = commands.add_parser("assemble")
     promote.add_argument("--source", type=Path, required=True)
     promote.add_argument("--destination", type=Path, required=True)
     promote.add_argument("--version", required=True)
     promote.add_argument("--commit", required=True)
     args = parser.parse_args()
-    if args.command == "provenance":
-        validate_provenance(json.loads(args.run.read_text()), args.run_id, args.repository, args.commit)
-    else:
-        public_key = Path(__file__).with_name("update-public-key.base64").read_text().strip()
-        assemble(args.source, args.destination, args.version, args.commit, public_key)
+    public_key = Path(__file__).with_name("update-public-key.base64").read_text().strip()
+    assemble(args.source, args.destination, args.version, args.commit, public_key)
 
 
 if __name__ == "__main__":
