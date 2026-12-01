@@ -39,23 +39,36 @@ class RustBuildCacheTest(unittest.TestCase):
             manifest = root / "disk/source-mtimes.json"
             target = workspace / "target"
             command = ["cargo", "build", "--manifest-path", str(workspace / "Cargo.toml"), "--verbose"]
+            # Pin the output location: a runner's own Cargo settings must not move it.
+            cargo_env = {key: value for key, value in os.environ.items()
+                         if not key.startswith(("CARGO_TARGET_DIR", "CARGO_BUILD_"))}
+            cargo_env["CARGO_TARGET_DIR"] = str(target)
+
+            def run(**extra):
+                return subprocess.run(command, cwd=root, env=cargo_env, check=True,
+                                      capture_output=True, timeout=60, **extra)
+
             CACHE.restore_source_mtimes(root, manifest, [target])
-            subprocess.run(command, cwd=root, check=True, capture_output=True, timeout=60)
-            count = next(target.glob("debug/build/cache-proof-*/out/build-count"))
+            cold = run(text=True)
+            counts = list(target.glob("**/build/cache-proof-*/out/build-count"))
+            self.assertEqual(len(counts), 1, f"build outputs under {target}: "
+                             f"{sorted(str(path.relative_to(target)) for path in target.rglob('*'))[:40]}\n"
+                             f"cargo stderr:\n{cold.stderr[-3000:]}")
+            count = counts[0]
             self.assertEqual(count.read_text(), "1")
             for relative, previous in json.loads(manifest.read_text()).items():
                 os.utime(root / relative, ns=(previous["mtime_ns"] + 1_000_000, previous["mtime_ns"] + 1_000_000))
             CACHE.restore_source_mtimes(root, manifest, [target])
-            warm = subprocess.run(command, cwd=root, check=True, capture_output=True, text=True, timeout=60)
+            warm = run(text=True)
             self.assertIn("Fresh cache-proof", warm.stderr)
             self.assertEqual(count.read_text(), "1")
             source.write_text("pub fn answer() -> u32 { 43 }\n")
             CACHE.restore_source_mtimes(root, manifest, [target])
-            subprocess.run(command, cwd=root, check=True, capture_output=True, timeout=60)
+            run()
             self.assertEqual(count.read_text(), "2")
             obsolete.unlink()
             CACHE.restore_source_mtimes(root, manifest, [target])
-            subprocess.run(command, cwd=root, check=True, capture_output=True, timeout=60)
+            run()
             self.assertEqual(count.read_text(), "3")
 
     def environment(self, root):
