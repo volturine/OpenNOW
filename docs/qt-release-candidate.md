@@ -16,7 +16,7 @@ For credential provisioning and the first release, follow
 Create a GitHub environment named `qt-production-release`, require reviewer approval, restrict it
 to `main`, and define the platform-signing secrets below. Create a second environment named
 `qt-update-signing`, also restricted to `main`, containing only `OPENNOW_UPDATE_ED25519_PRIVATE_KEY`.
-The separate inventory-signing job runs on a GitHub-hosted `ubuntu-24.04` runner, without a
+The separate inventory-signing job runs on `blacksmith-2vcpu-ubuntu-2404`, without a
 workspace cache or any platform build steps.
 
 | Secret | Purpose |

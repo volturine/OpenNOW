@@ -1,6 +1,6 @@
 # Qt nightly releases
 
-Use `qt-ci` on `main` in [kripso/OpenNOW](https://github.com/kripso/OpenNOW) for the current Qt/native application. Nightly applications have no Windows
+Use `qt-ci` on `main` in [volturine/OpenNOW](https://github.com/volturine/OpenNOW) for the current Qt/native application. Nightly applications have no Windows
 Authenticode certificate or Apple Developer ID signature and are not notarized. This workflow
 supports no-key artifact-only builds, but public nightlies require a pinned Ed25519 public key
 and manifests signed by the protected isolated signer. Configure the environment, runner, and
@@ -13,7 +13,7 @@ key described in [`update-signing-setup.md`](update-signing-setup.md) before pub
 After the release changes are merged into `main`, run:
 
 ```sh
-gh workflow run qt-ci --repo kripso/OpenNOW --ref main -f publish_nightly=false -f public_key=
+gh workflow run qt-ci --repo volturine/OpenNOW --ref main -f publish_nightly=false -f public_key=
 ```
 
 Explicitly set `public_key` empty for this no-key artifact-only path. The default is the
@@ -29,7 +29,7 @@ To publish, retain the default production public key from
 `opennow-qt/packaging/update-public-key.base64`, never the private seed. Run:
 
 ```sh
-gh workflow run qt-ci --repo kripso/OpenNOW --ref main \
+gh workflow run qt-ci --repo volturine/OpenNOW --ref main \
   -f publish_nightly=true
 ```
 

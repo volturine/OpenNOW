@@ -54,7 +54,7 @@ sha256=<lowercase digest>
 
 `qt-ci.yml` generates nightly manifests only after the shared checks, platform checks,
 and complete build succeed. The signing job uses `qt-update-signing` on a separate
-GitHub-hosted `ubuntu-24.04` job with no workspace cache. Its reviewed Python signing script and
+`blacksmith-2vcpu-ubuntu-2404` job with no workspace cache. Its reviewed Python signing script and
 the runner's OpenSSL tools read packages as data. The signer never compiles source,
 extracts packages, or executes candidate binaries, including `opennow-update-manifest`.
 The checkout is pinned to the workflow's immutable `github.sha`, with Git credentials

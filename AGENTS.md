@@ -25,7 +25,7 @@ If a tradeoff is required, choose correctness and robustness over short-term con
 
 ## Repository Layout
 
-- This is the `kripso/OpenNOW` fork of `OpenCloudGaming/OpenNOW`. `main` is the only long-lived
+- This is the `volturine/OpenNOW` fork of `OpenCloudGaming/OpenNOW`. `main` is the only long-lived
   branch. Upstream is merged in (`git merge upstream/main`); never push or open pull requests
   to upstream unless explicitly asked.
 - `opennow-qt/` is the current OpenNOW desktop application. C++ shell/runtime integration lives

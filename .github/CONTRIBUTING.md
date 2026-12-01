@@ -1,4 +1,4 @@
-# Contributing to OpenNOW (kripso fork)
+# Contributing to OpenNOW (volturine fork)
 
 Thanks for contributing. This is a fork of
 [OpenCloudGaming/OpenNOW](https://github.com/OpenCloudGaming/OpenNOW); see the
@@ -18,7 +18,7 @@ toolchain, SDL3, Cargo and the platform media dependencies. See
 [`opennow-qt/README.md`](../opennow-qt/README.md) for runtime and smoke-test guidance.
 
 ```bash
-git clone https://github.com/kripso/OpenNOW.git
+git clone https://github.com/volturine/OpenNOW.git
 cd OpenNOW
 cmake -S opennow-qt -B build/opennow-qt -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/opennow-qt
@@ -53,7 +53,7 @@ CI builds the Qt/native stack in `qt-ci.yml`. Production-signed candidates use
 1. Create a feature branch from `main`
 2. Keep commits focused and clear
 3. Run the affected Qt/Rust tests and relevant formatting/lint checks; follow `AGENTS.md`
-4. Open a PR against `main` in [kripso/OpenNOW](https://github.com/kripso/OpenNOW) with a concise summary
+4. Open a PR against `main` in [volturine/OpenNOW](https://github.com/volturine/OpenNOW) with a concise summary
 
 Changes that are not specific to this fork are often better sent to
 [OpenCloudGaming/OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) first; the fork merges

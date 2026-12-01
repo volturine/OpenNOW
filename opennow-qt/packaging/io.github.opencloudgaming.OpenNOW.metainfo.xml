@@ -9,7 +9,7 @@
     <p>OpenNOW is a lightweight, controller-first desktop client for GeForce NOW.</p>
   </description>
   <launchable type="desktop-id">io.github.opencloudgaming.OpenNOW.desktop</launchable>
-  <url type="homepage">https://github.com/kripso/OpenNOW</url>
+  <url type="homepage">https://github.com/volturine/OpenNOW</url>
   <provides>
     <binary>opennow-qt</binary>
   </provides>

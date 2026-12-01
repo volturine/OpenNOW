@@ -94,19 +94,18 @@ class CIWorkflowTest(unittest.TestCase):
         self.assertIn("    runs-on: ${{ matrix.os }}\n", checks)
         self.assertIn("      fail-fast: false\n", checks)
         self.assertIn("uses: ./.github/actions/qt-unit-tests", checks)
-        self.assertIn("os: windows-2025", checks)
-        self.assertIn("os: macos-15\n", checks)
+        self.assertIn("os: blacksmith-16vcpu-windows-2025", checks)
+        self.assertIn("os: blacksmith-6vcpu-macos-15", checks)
         self.assertNotIn("continue-on-error", checks)
 
-    def test_linux_and_windows_checks_match_four_core_hosted_runners(self):
+    def test_linux_and_windows_checks_use_sixteen_core_runners(self):
         checks = jobs((WORKFLOWS / "qt-ci.yml").read_text())["checks"]
-        self.assertIn("    timeout-minutes: 60\n", checks)
-        for label, runner in (("linux-x64", "ubuntu-24.04"),
-                              ("windows-x64", "windows-2025")):
+        for label, runner in (("linux-x64", "blacksmith-16vcpu-ubuntu-2404"),
+                              ("windows-x64", "blacksmith-16vcpu-windows-2025")):
             with self.subTest(label=label):
                 entry = checks.split(f"          - label: {label}\n", 1)[1].split("          - label:", 1)[0]
                 self.assertIn(f"            os: {runner}\n", entry)
-                self.assertIn('            parallel: "4"\n', entry)
+                self.assertIn('            parallel: "8"\n', entry)
         self.assertNotIn("CARGO_BUILD_JOBS:", checks)
         action = (ROOT / ".github/actions/qt-unit-tests/action.yml").read_text()
         self.assertNotIn("CARGO_BUILD_JOBS:", action.split("    - name: Lint Rust", 1)[0])
@@ -115,14 +114,13 @@ class CIWorkflowTest(unittest.TestCase):
             self.assertIn("CARGO_BUILD_JOBS: ${{ inputs.parallel }}", entry)
         self.assertIn("parallel: ${{ matrix.parallel }}", checks)
 
-    def test_linux_and_windows_packages_use_four_core_build_parallelism(self):
+    def test_linux_and_windows_packages_use_eight_core_build_parallelism(self):
         packages = jobs((WORKFLOWS / "qt-build.yml").read_text())["packages"]
-        for label, runner in (("linux-x64", "ubuntu-24.04"), ("linux-arm64", "ubuntu-24.04-arm"),
-                              ("windows-x64", "windows-2025"), ("windows-arm64", "windows-2025")):
+        for label in ("linux-x64", "linux-arm64", "windows-x64", "windows-arm64"):
             with self.subTest(label=label):
                 entry = packages.split(f"          - label: {label}\n", 1)[1].split("          - label:", 1)[0]
-                self.assertIn(f"            os: {runner}\n", entry)
-                self.assertIn("            build-parallel: 4\n", entry)
+                self.assertIn("            os: blacksmith-8vcpu-", entry)
+                self.assertIn("            build-parallel: 8\n", entry)
 
     def test_manual_packages_overlap_checks_without_bypassing_publication_gates(self):
         entries = jobs((WORKFLOWS / "qt-ci.yml").read_text())
@@ -150,7 +148,7 @@ class CIWorkflowTest(unittest.TestCase):
         checks = (ROOT / ".github/actions/qt-unit-tests/action.yml").read_text()
         entries = jobs(contracts)
         self.assertEqual(set(entries), {"contracts"})
-        self.assertIn("runs-on: ubuntu-24.04\n", entries["contracts"])
+        self.assertIn("runs-on: blacksmith-2vcpu-ubuntu-2404", entries["contracts"])
         runner = (ROOT / ".github/scripts/run-native-checks.py").read_text()
         for forbidden in ("matrix:", "cpack ", "linuxdeploy", "--release",
                           "uses: ./.github/workflows/qt-build.yml"):
@@ -305,24 +303,18 @@ class CIWorkflowTest(unittest.TestCase):
         packages = (WORKFLOWS / "qt-build.yml").read_text()
         self.assertEqual(packages.count("--no-tests=error -LE interactive-desktop"), 2)
 
-    def test_general_purpose_runners_are_pinned_github_hosted_images(self):
-        hosted = {"ubuntu-24.04", "ubuntu-24.04-arm", "windows-2025", "macos-15"}
+    def test_general_purpose_runners_are_blacksmith(self):
         for workflow in WORKFLOWS.glob("*.yml"):
-            text = workflow.read_text()
-            self.assertNotIn("blacksmith", text)
-            runners = re.findall(r"^\s+(?:runs-on|os|runner): (.+)$", text, re.MULTILINE)
+            runners = re.findall(r"^\s+(?:runs-on|os|runner): (.+)$", workflow.read_text(), re.MULTILINE)
             for runner in runners:
                 with self.subTest(workflow=workflow.name, runner=runner):
                     if runner == "macos-15-intel":
                         self.assertIn(workflow.name, ("qt-build.yml", "qt-release-candidate.yml"))
-                        self.assertIn("            macos-arch: x86_64\n", text)
+                        self.assertIn("            macos-arch: x86_64\n", workflow.read_text())
                         continue
-                    if runner.startswith("${{"):
-                        labels = set(re.findall(r"'((?:ubuntu|windows|macos)[a-z0-9.-]*)'", runner))
-                        self.assertLessEqual(labels, hosted)
-                        continue
-                    self.assertIn(runner, hosted)
-        self.assertNotIn("self-hosted-runner", (ROOT / ".github/actionlint.yaml").read_text())
+                    self.assertTrue(
+                        runner.startswith(("blacksmith-", "${{")),
+                    )
 
     def test_rust_caches_survive_job_renames_and_later_test_failures(self):
         for path in (ROOT / ".github/actions/qt-unit-tests/action.yml", WORKFLOWS / "qt-build.yml"):
@@ -332,10 +324,9 @@ class CIWorkflowTest(unittest.TestCase):
                 self.assertIn("native/opennow-core -> target", cache)
                 self.assertIn("native/opennow-streamer -> target", cache)
         action = (ROOT / ".github/actions/rust-build-cache/action.yml").read_text()
-        self.assertNotIn("stickydisk", action)
-        self.assertNotIn("runner.os", action)
-        self.assertIn("      if: steps.identity.outputs.save == 'true'\n      uses: actions/cache@", action)
-        self.assertIn("      if: steps.identity.outputs.save != 'true'\n      uses: actions/cache/restore@", action)
+        self.assertIn("uses: useblacksmith/stickydisk@", action)
+        self.assertIn("commit: ${{ steps.identity.outputs.save }}", action)
+        self.assertIn("uses: actions/cache/restore@", action)
         self.assertIn("restore-keys: ${{ steps.identity.outputs.restore-keys }}", action)
         self.assertNotIn("Swatinem/rust-cache", action)
 

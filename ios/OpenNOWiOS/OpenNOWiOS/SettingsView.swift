@@ -1924,7 +1924,7 @@ struct SettingsView: View {
             LabeledContent("OpenNOW iOS", value: "Version \(appVersion)")
             LabeledContent("Build", value: buildNumber)
             LabeledContent("Platform", value: OpenNOWPlatform.displayName)
-            Link(destination: URL(string: "https://github.com/kripso/OpenNOW")!) {
+            Link(destination: URL(string: "https://github.com/volturine/OpenNOW")!) {
                 Label("OpenNOW Repository", systemImage: "chevron.left.forwardslash.chevron.right")
             }
             Link(destination: URL(string: "https://github.com/Kief5555")!) {
@@ -2494,7 +2494,7 @@ private struct OpenNOWPrivacyPolicyView: View {
             }
 
             Section("Contact") {
-                Link("Open an OpenNOW privacy issue", destination: URL(string: "https://github.com/kripso/OpenNOW/issues")!)
+                Link("Open an OpenNOW privacy issue", destination: URL(string: "https://github.com/volturine/OpenNOW/issues")!)
             }
         }
         .navigationTitle("Privacy Policy")

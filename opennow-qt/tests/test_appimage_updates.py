@@ -27,9 +27,9 @@ class AppImageUpdatesTest(unittest.TestCase):
         for arch in ("x64", "arm64"):
             stable = update_information("stable", arch)
             nightly = update_information("nightly", arch)
-            self.assertEqual(stable, "gh-releases-zsync|kripso|OpenNOW|latest|"
+            self.assertEqual(stable, "gh-releases-zsync|volturine|OpenNOW|latest|"
                              f"OpenNOW-Qt-*-Linux-{arch}.AppImage.zsync")
-            self.assertEqual(nightly, "gh-releases-zsync|kripso|OpenNOW|latest-pre|"
+            self.assertEqual(nightly, "gh-releases-zsync|volturine|OpenNOW|latest-pre|"
                              f"OpenNOW-Qt-*-nightly.*-Linux-{arch}.AppImage.zsync")
         for channel, arch in (("beta", "x64"), ("stable", "x86_64")):
             with self.assertRaises(ValueError):

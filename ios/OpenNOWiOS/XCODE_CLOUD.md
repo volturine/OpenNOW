@@ -4,14 +4,14 @@ This fork ships its TestFlight builds with [`BuildScripts/testflight.sh`](BuildS
 
 ## Xcode Cloud
 
-Xcode Cloud can do the same on every push. Upstream [OpenCloudGaming/OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) runs its own Xcode Cloud product on its `kief5555/ios` branch; that product and its App Store Connect app belong to upstream. To use Xcode Cloud with this fork, connect `kripso/OpenNOW` (or your own fork) to an App Store Connect app under your team. Apple manages signing and uploads, so GitHub signing secrets and an App Store Connect API key are unnecessary.
+Xcode Cloud can do the same on every push. Upstream [OpenCloudGaming/OpenNOW](https://github.com/OpenCloudGaming/OpenNOW) runs its own Xcode Cloud product on its `kief5555/ios` branch; that product and its App Store Connect app belong to upstream. To use Xcode Cloud with this fork, connect `volturine/OpenNOW` (or your own fork) to an App Store Connect app under your team. Apple manages signing and uploads, so GitHub signing secrets and an App Store Connect API key are unnecessary.
 
 Workflow configuration:
 
 | Setting | Value |
 | --- | --- |
 | Name | iOS TestFlight |
-| Repository | `kripso/OpenNOW` (or your fork) |
+| Repository | `volturine/OpenNOW` (or your fork) |
 | Project | `ios/OpenNOWiOS/OpenNOWiOS.xcodeproj` |
 | Start condition | Branch Changes → Custom Branches → `main` |
 | Files and folders | Start a Build If Any File Changes |

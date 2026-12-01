@@ -312,7 +312,7 @@ void presentUpdateSurface(QQmlApplicationEngine &engine, QQuickWindow *window, c
     const auto replacement = u"This OpenNOW installation is registered with Windows Installer. Replace it once with setup.exe. In-app updates do not run Windows Installer."_s;
     QVariantMap state{{u"currentVersion"_s, QGuiApplication::applicationVersion()},
                       {u"canCheck"_s, false}};
-    const auto release = u"https://github.com/kripso/OpenNOW/releases/tag/v1.2.3"_s;
+    const auto release = u"https://github.com/volturine/OpenNOW/releases/tag/v1.2.3"_s;
     if (surface == u"confirm"_s || surface == u"ready"_s) {
         state.insert(u"status"_s, u"downloaded"_s);
         state.insert(u"availableVersion"_s, u"1.2.3"_s);
@@ -1530,7 +1530,7 @@ int AcceptanceSession::startSmokeWorkload()
             {u"message"_s, u"A new release is available."_s}, {u"canDownload"_s, true}});
         store->setProperty("releaseHighlights", QVariantMap{{u"bodyMarkdown"_s,
             u"# Release notes\n\n**Bold fix** and *emphasis*.\n\n- First item\n- Second item\n\n"
-             "[Project](https://github.com/kripso/OpenNOW)\n\n"
+             "[Project](https://github.com/volturine/OpenNOW)\n\n"
              "| Feature | Status |\n| --- | --- |\n| Updates | Ready |\n\n```text\ncode block\n```"_s}});
         QTimer::singleShot(500, this, [this] {
             auto *window = qobject_cast<QQuickWindow *>(m_engine.rootObjects().first());

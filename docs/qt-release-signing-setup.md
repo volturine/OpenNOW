@@ -7,7 +7,7 @@ future releases. The key-generation procedure below is for initial provisioning,
 replacement of deployed trust. Stable publication promotes a verified production candidate;
 see [stable promotion](qt-unsigned-stable-release.md).
 
-Use this guide for [kripso/OpenNOW](https://github.com/kripso/OpenNOW), the Qt desktop app.
+Use this guide for [volturine/OpenNOW](https://github.com/volturine/OpenNOW), the Qt desktop app.
 It does not configure the separate `OpenNOW-Mac` Swift app or the iOS app. Configure the release credentials before running
 `qt-release-candidate`. The workflow produces candidates, not a public GitHub release.
 
@@ -44,7 +44,7 @@ that a new release immediately avoids SmartScreen reputation warnings.
 4. Require reviewers and restrict both environments to `main`. "Prevent self-review" blocks
    every deployment when you are the only reviewer; turn it on only once a second reviewer
    exists. Disable administrator bypass where the repository plan permits it.
-5. Retain the separate GitHub-hosted signing jobs as described in
+5. Retain the separate Blacksmith signing jobs as described in
    [Activate nightly update signing](update-signing-setup.md#configure-the-protected-signer).
    They must never execute downloaded packages, share build caches, or run pull-request builds.
    No manually registered signing runner is required.
@@ -155,7 +155,7 @@ provide a publicly trusted Windows publisher identity.
 Do not push upstream's release tags to this repository. A `v<version>` tag that points at an
 upstream commit makes the release-tag check stop the release.
 
-The updater reads GitHub Releases from `kripso/OpenNOW`. Stable users receive
+The updater reads GitHub Releases from `volturine/OpenNOW`. Stable users receive
 stable releases. Linux DEB installation can require administrator approval.
 OpenNOW checks automatically when enabled, can download automatically when opted in, and
 requires confirmation before applying an update and restarting. It does not silently quit

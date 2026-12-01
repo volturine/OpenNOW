@@ -30,7 +30,7 @@ permissions:
 jobs:
   metadata:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -69,8 +69,8 @@ jobs:
       matrix:
         include:
           - label: linux-x64
-            os: ubuntu-24.04
-            build-parallel: 4
+            os: blacksmith-8vcpu-ubuntu-2404
+            build-parallel: 8
             qt-host: linux
             qt-arch: linux_gcc_64
             package-generator: DEB
@@ -78,8 +78,8 @@ jobs:
             cmake-arch: ""
             linuxdeploy-arch: x86_64
           - label: linux-arm64
-            os: ubuntu-24.04-arm
-            build-parallel: 4
+            os: blacksmith-8vcpu-ubuntu-2404-arm
+            build-parallel: 8
             qt-host: linux_arm64
             qt-arch: linux_gcc_arm64
             package-generator: DEB
@@ -87,16 +87,16 @@ jobs:
             cmake-arch: ""
             linuxdeploy-arch: aarch64
           - label: windows-arm64
-            os: windows-2025
-            build-parallel: 4
+            os: blacksmith-8vcpu-windows-2025
+            build-parallel: 8
             qt-host: windows
             qt-arch: win64_msvc2022_arm64_cross_compiled
             package-generator: "ZIP"
             rust-target: aarch64-pc-windows-msvc
             cmake-arch: ARM64
           - label: windows-x64
-            os: windows-2025
-            build-parallel: 4
+            os: blacksmith-8vcpu-windows-2025
+            build-parallel: 8
             qt-host: windows
             qt-arch: win64_msvc2022_64
             package-generator: "ZIP"
@@ -104,7 +104,7 @@ jobs:
             cmake-arch: ""
             linuxdeploy-arch: ""
           - label: macos-arm64
-            os: macos-15
+            os: blacksmith-6vcpu-macos-15
             build-parallel: 3
             qt-host: mac
             qt-arch: clang_64
@@ -114,7 +114,7 @@ jobs:
             macos-arch: arm64
             package-arch: arm64
           - label: macos-x64
-            os: macos-15
+            os: blacksmith-6vcpu-macos-15
             build-parallel: 3
             qt-host: mac
             qt-arch: clang_64
@@ -126,7 +126,7 @@ jobs:
 
     env:
       CARGO_TERM_COLOR: always
-      SDL_VERSION: release-3.2.20
+      SDL_VERSION: release-3.2.30
       OPENNOW_BUILD_VERSION: ${{ needs.metadata.outputs.version }}
       OPENNOW_UPDATE_PUBLIC_KEY: ${{ inputs.update_public_key }}
       MACOSX_DEPLOYMENT_TARGET: ${{ startsWith(matrix.label, 'macos-') && '13.0' || '' }}
@@ -614,7 +614,7 @@ jobs:
   artifact-inventory:
     name: Verify complete unsigned artifact set
     needs: [metadata, packages, flatpak]
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     env:
       RELEASE_VERSION: ${{ needs.metadata.outputs.version }}
       BUILD_CHANNEL: ${{ inputs.channel }}

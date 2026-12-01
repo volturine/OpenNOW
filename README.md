@@ -2,13 +2,13 @@
   <img src="opennow-qt/res/brand/opennow-mark.png" alt="OpenNOW cloud logo" width="96" height="52" />
 </p>
 
-<h1 align="center">OpenNOW (kripso fork)</h1>
+<h1 align="center">OpenNOW (volturine fork)</h1>
 
 <p align="center"><strong>An open-source GeForce NOW client for desktop and iOS.</strong><br />
 A maintained spin of <a href="https://github.com/OpenCloudGaming/OpenNOW">OpenCloudGaming/OpenNOW</a>.</p>
 
 <p align="center">
-  <a href="https://github.com/kripso/OpenNOW/releases">
+  <a href="https://github.com/volturine/OpenNOW/releases">
     <img src="https://img.shields.io/badge/Download-Desktop_builds-56E6A5?style=for-the-badge&logo=github&logoColor=white&labelColor=101916" alt="Download desktop builds" />
   </a>
   <a href="https://testflight.apple.com/join/sJpHCPZ7">
@@ -17,8 +17,8 @@ A maintained spin of <a href="https://github.com/OpenCloudGaming/OpenNOW">OpenCl
 </p>
 
 <p align="center">
-  <a href="https://github.com/kripso/OpenNOW/releases"><img src="https://img.shields.io/github/downloads/kripso/OpenNOW/total?style=for-the-badge&label=Downloads&color=56E6A5&labelColor=101916" alt="Total GitHub release downloads" /></a>
-  <a href="https://github.com/kripso/OpenNOW/stargazers"><img src="https://img.shields.io/github/stars/kripso/OpenNOW?style=for-the-badge&label=Stars&color=7FD4FF&labelColor=101916" alt="GitHub stars" /></a>
+  <a href="https://github.com/volturine/OpenNOW/releases"><img src="https://img.shields.io/github/downloads/volturine/OpenNOW/total?style=for-the-badge&label=Downloads&color=56E6A5&labelColor=101916" alt="Total GitHub release downloads" /></a>
+  <a href="https://github.com/volturine/OpenNOW/stargazers"><img src="https://img.shields.io/github/stars/volturine/OpenNOW?style=for-the-badge&label=Stars&color=7FD4FF&labelColor=101916" alt="GitHub stars" /></a>
 </p>
 
 <p align="center">
@@ -83,9 +83,9 @@ below. Problems that also happen in upstream builds are best reported upstream.
 ## Get OpenNOW
 
 Look for packages starting with `OpenNOW-Qt-` in
-[this fork's Releases](https://github.com/kripso/OpenNOW/releases).
+[this fork's Releases](https://github.com/volturine/OpenNOW/releases).
 If there's no published Qt nightly, sign in to GitHub and download the artifacts from a successful
-[`qt-ci` run on `main`](https://github.com/kripso/OpenNOW/actions/workflows/qt-ci.yml?query=branch%3Amain).
+[`qt-ci` run on `main`](https://github.com/volturine/OpenNOW/actions/workflows/qt-ci.yml?query=branch%3Amain).
 
 | Platform | Qt package | How to run it |
 | --- | --- | --- |
@@ -174,7 +174,7 @@ Linux also needs `pkg-config`, `libwayland-dev`, and `wayland-protocols`, even f
 X11 builds. Check the [build guide](opennow-qt/README.md#build) for platform-specific details.
 
 ```sh
-git clone https://github.com/kripso/OpenNOW.git
+git clone https://github.com/volturine/OpenNOW.git
 cd OpenNOW
 cmake -S opennow-qt -B build/opennow-qt -DCMAKE_BUILD_TYPE=Debug
 cmake --build build/opennow-qt
@@ -227,7 +227,7 @@ For code changes, read the [contributing guide](.github/CONTRIBUTING.md) and
 For translations, edit only `locales/en.json`; the other locale files are maintained
 translations and are not edited by hand.
 
-Found a bug in a fork build? Open a [GitHub issue](https://github.com/kripso/OpenNOW/issues)
+Found a bug in a fork build? Open a [GitHub issue](https://github.com/volturine/OpenNOW/issues)
 with your build, OS, GPU, and steps to reproduce it. For streaming bugs, include a
 diagnostic export. Check attachments for personal information before posting them.
 
