@@ -1,3 +1,4 @@
+use std::cell::UnsafeCell;
 use std::ffi::c_void;
 use std::mem;
 use std::ptr::{self, NonNull};
@@ -15,14 +16,16 @@ use objc2_audio_toolbox::{
     kAudioUnitScope_Input, kAudioUnitScope_Output, kAudioUnitSubType_DefaultOutput,
     kAudioUnitSubType_HALOutput, kAudioUnitType_Output,
 };
+use objc2_core_audio::AudioGetHostClockFrequency;
 use objc2_core_audio_types::{
-    AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, kAudioFormatFlagIsFloat,
-    kAudioFormatFlagIsPacked, kAudioFormatLinearPCM,
+    AudioBufferList, AudioStreamBasicDescription, AudioTimeStamp, AudioTimeStampFlags,
+    kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked, kAudioFormatLinearPCM,
 };
 use opus::{Channels, Decoder};
 
 use crate::failure::{BackendSubsystem, FailureReporter};
 use crate::format::AudioFormat;
+use crate::playout_level::{Playout, RenderTiming};
 use crate::queue::{BoundedQueue, PushResult};
 use crate::ring::PcmRing;
 
@@ -170,6 +173,11 @@ struct AudioCallbackContext {
     ring: Arc<PcmRing>,
     counters: Arc<Counters>,
     channels: usize,
+    /// Touched only by the render callback, which CoreAudio never runs concurrently with itself.
+    playout: UnsafeCell<Playout>,
+    /// Set when the output is paused or resumed; the next render forgets its timing and level
+    /// history so the time spent paused does not read as a stall.
+    reset_playout: AtomicBool,
 }
 
 struct AudioOutput {
@@ -232,6 +240,12 @@ impl AudioOutput {
                 ring,
                 counters,
                 channels: usize::from(format.channels),
+                playout: UnsafeCell::new(Playout::new(
+                    format.sample_rate,
+                    usize::from(format.channels),
+                    unsafe { AudioGetHostClockFrequency() },
+                )),
+                reset_playout: AtomicBool::new(false),
             }),
         };
         if let Some(device) = device {
@@ -313,6 +327,9 @@ impl AudioOutput {
     }
 
     fn set_paused(&mut self, paused: bool) -> Result<(), BackendError> {
+        self.callback_context
+            .reset_playout
+            .store(true, Ordering::Release);
         if paused && self.started {
             check_status("AudioOutputUnitStop", unsafe {
                 AudioOutputUnitStop(self.unit)
@@ -348,7 +365,7 @@ impl Drop for AudioOutput {
 unsafe extern "C-unwind" fn render_callback(
     context: NonNull<c_void>,
     mut action_flags: NonNull<AudioUnitRenderActionFlags>,
-    _timestamp: NonNull<AudioTimeStamp>,
+    timestamp: NonNull<AudioTimeStamp>,
     _bus_number: u32,
     frame_count: u32,
     buffers: *mut AudioBufferList,
@@ -369,7 +386,40 @@ unsafe extern "C-unwind" fn render_callback(
         return -50;
     };
     let output = unsafe { std::slice::from_raw_parts_mut(data.as_ptr(), sample_count) };
-    let read = context.ring.pop_into(output);
+    let timestamp = unsafe { timestamp.as_ref() };
+    let timing = RenderTiming {
+        sample_time: timestamp
+            .mFlags
+            .contains(AudioTimeStampFlags::SampleTimeValid)
+            .then_some(timestamp.mSampleTime),
+        host_time: timestamp
+            .mFlags
+            .contains(AudioTimeStampFlags::HostTimeValid)
+            .then_some(timestamp.mHostTime),
+    };
+    // CoreAudio serializes this unit's render callbacks, so this is the only access to `playout`.
+    let playout = unsafe { &mut *context.playout.get() };
+    if context.reset_playout.swap(false, Ordering::AcqRel) {
+        playout.reset();
+    }
+    let outcome = playout.render(&context.ring, output, timing);
+    let read = outcome.read;
+    if outcome.stalled {
+        context
+            .counters
+            .audio_output_stalls
+            .fetch_add(1, Ordering::Relaxed);
+        context
+            .counters
+            .pcm_stall_discarded_frames
+            .fetch_add(outcome.stall_discarded_frames as u64, Ordering::Relaxed);
+    }
+    if outcome.trimmed_frames > 0 {
+        context
+            .counters
+            .pcm_trimmed_frames
+            .fetch_add(outcome.trimmed_frames as u64, Ordering::Relaxed);
+    }
     if context.muted.load(Ordering::Acquire) {
         output.fill(0.0);
     }

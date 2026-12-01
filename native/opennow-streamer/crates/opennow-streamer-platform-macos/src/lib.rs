@@ -21,7 +21,9 @@
 //!   caller memory. Encoded access units and packets are copied before a submit call returns.
 //! - Every media queue is bounded. Video admission rejects new work at the configured in-flight
 //!   limit, decoded video and Opus queues drop their oldest item, and the PCM ring drops new
-//!   samples rather than blocking CoreAudio's real-time callback.
+//!   samples rather than blocking CoreAudio's real-time callback. That callback also removes PCM
+//!   backlog that no recent second needed as a cushion, and drops what queued up while the output
+//!   was stalled, without allocating or locking.
 //! - VideoToolbox callbacks retain immutable `CVPixelBuffer`s before enqueueing them. The Metal
 //!   presenter retains `CVMetalTexture`s until their command buffer has completed. Shutdown waits
 //!   for VideoToolbox callbacks and GPU work before releasing either callback context.
@@ -34,6 +36,7 @@ mod color;
 mod failure;
 mod format;
 mod lifecycle;
+mod playout_level;
 mod queue;
 mod ring;
 mod spatial;

@@ -172,6 +172,12 @@ pub struct BackendStats {
     pub opus_decode_errors: u64,
     pub pcm_samples_dropped: u64,
     pub pcm_underrun_frames: u64,
+    /// Frames removed from the PCM ring because no recent second needed them as a cushion.
+    pub pcm_trimmed_frames: u64,
+    /// Frames dropped from the PCM ring because they queued up while the output was stalled.
+    pub pcm_stall_discarded_frames: u64,
+    /// Renders that resumed after the output stopped asking for audio.
+    pub audio_output_stalls: u64,
 }
 
 #[derive(Default)]
@@ -194,6 +200,9 @@ pub(super) struct Counters {
     opus_decode_errors: AtomicU64,
     pcm_samples_dropped: AtomicU64,
     pcm_underrun_frames: AtomicU64,
+    pcm_trimmed_frames: AtomicU64,
+    pcm_stall_discarded_frames: AtomicU64,
+    audio_output_stalls: AtomicU64,
 }
 
 impl Counters {
@@ -217,6 +226,9 @@ impl Counters {
             opus_decode_errors: self.opus_decode_errors.load(Ordering::Relaxed),
             pcm_samples_dropped: self.pcm_samples_dropped.load(Ordering::Relaxed),
             pcm_underrun_frames: self.pcm_underrun_frames.load(Ordering::Relaxed),
+            pcm_trimmed_frames: self.pcm_trimmed_frames.load(Ordering::Relaxed),
+            pcm_stall_discarded_frames: self.pcm_stall_discarded_frames.load(Ordering::Relaxed),
+            audio_output_stalls: self.audio_output_stalls.load(Ordering::Relaxed),
         }
     }
 }
