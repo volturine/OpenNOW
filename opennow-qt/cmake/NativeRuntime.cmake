@@ -22,6 +22,7 @@ endif()
 add_custom_target(opennow-core ALL
     COMMAND "${CMAKE_COMMAND}" -E env
             "OPENNOW_UPDATE_ED25519_PUBLIC_KEY=${OPENNOW_UPDATE_ED25519_PUBLIC_KEY}"
+            "OPENNOW_REPORTS_API=${OPENNOW_REPORTS_API}"
             "OPENNOW_BUILD_VERSION=${OPENNOW_BUILD_VERSION}"
             "${CARGO_EXECUTABLE}" build
             --manifest-path "${CMAKE_CURRENT_SOURCE_DIR}/../native/opennow-core/Cargo.toml"

@@ -315,7 +315,7 @@ struct State {
 
 pub struct AnalyticsService {
     client: Client,
-    endpoint: String,
+    endpoint: Option<String>,
     spool_path: PathBuf,
     state: Mutex<State>,
     wake: Condvar,
@@ -323,14 +323,14 @@ pub struct AnalyticsService {
 }
 
 impl AnalyticsService {
-    pub fn new(base: &str, data_dir: &Path) -> Result<Self, String> {
+    pub fn new(base: Option<&str>, data_dir: &Path) -> Result<Self, String> {
         Ok(Self {
             client: Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(20))
                 .build()
                 .map_err(|error| error.to_string())?,
-            endpoint: format!("{base}/v1/events"),
+            endpoint: base.map(|base| format!("{base}/v1/events")),
             spool_path: data_dir.join("analytics").join("spool.jsonl"),
             state: Mutex::new(State {
                 queue: VecDeque::new(),
@@ -347,8 +347,17 @@ impl AnalyticsService {
         })
     }
 
+    pub fn configured(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
     pub fn start(self: &Arc<Self>) -> Result<mpsc::Receiver<()>, String> {
         let (done, finished) = mpsc::channel();
+        if !self.configured() {
+            // Without a service nothing is sent, so batches spooled by an earlier build go too.
+            let _ = fs::remove_file(&self.spool_path);
+            return Ok(finished);
+        }
         let service = Arc::clone(self);
         thread::Builder::new()
             .name("opennow-analytics".to_owned())
@@ -374,6 +383,9 @@ impl AnalyticsService {
         props: Map<String, Value>,
     ) -> u64 {
         let mut state = self.state.lock().expect("analytics poisoned");
+        if !self.configured() {
+            return state.dropped;
+        }
         let mut props = props;
         props.insert(
             "app_version".to_owned(),
@@ -503,6 +515,9 @@ impl AnalyticsService {
     }
 
     fn deliver(&self, batches: Vec<Value>, generation: u64, deadline: Option<Instant>) {
+        if !self.configured() {
+            return;
+        }
         let mut failed = Vec::new();
         for batch in batches {
             if !failed.is_empty() || self.post(&batch, deadline) == Delivery::Retry {
@@ -517,7 +532,10 @@ impl AnalyticsService {
     }
 
     fn post(&self, batch: &Value, deadline: Option<Instant>) -> Delivery {
-        let mut request = self.client.post(&self.endpoint).json(batch);
+        let Some(endpoint) = self.endpoint.as_deref() else {
+            return Delivery::Rejected;
+        };
+        let mut request = self.client.post(endpoint).json(batch);
         if let Some(deadline) = deadline {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -662,7 +680,7 @@ mod tests {
 
     fn service(base: &str) -> (tempfile::TempDir, AnalyticsService) {
         let directory = tempfile::tempdir().unwrap();
-        let service = AnalyticsService::new(base, directory.path()).unwrap();
+        let service = AnalyticsService::new(Some(base), directory.path()).unwrap();
         (directory, service)
     }
 
@@ -859,5 +877,25 @@ mod tests {
         assert!(!service.observe_sign_in("sub"));
         service.observe_sign_out();
         assert!(service.observe_sign_in("sub"));
+    }
+
+    #[test]
+    fn unconfigured_builds_neither_queue_nor_spool_nor_send() {
+        let directory = tempfile::tempdir().unwrap();
+        let service = Arc::new(AnalyticsService::new(None, directory.path()).unwrap());
+        assert!(!service.configured());
+        fs::create_dir_all(service.spool_path.parent().unwrap()).unwrap();
+        fs::write(&service.spool_path, "{\"events\":[]}\n").unwrap();
+        let finished = service.start().unwrap();
+        assert!(!service.spool_path.exists());
+        service.enqueue(INSTALL, Value::Null, "library_load_failed", Map::new());
+        assert!(service.state.lock().unwrap().queue.is_empty());
+        service.deliver(
+            vec![json!({"installId":INSTALL, "account":null, "events":[]})],
+            0,
+            None,
+        );
+        assert!(!service.spool_path.exists());
+        service.shutdown(&finished);
     }
 }

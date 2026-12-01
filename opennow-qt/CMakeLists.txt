@@ -54,6 +54,8 @@ endif()
 find_program(CARGO_EXECUTABLE cargo REQUIRED)
 set(OPENNOW_UPDATE_ED25519_PUBLIC_KEY "" CACHE STRING
     "Base64 Ed25519 public key pinned into release builds for update manifests")
+set(OPENNOW_REPORTS_API "" CACHE STRING
+    "Problem report and analytics service URL compiled into the core; empty disables both")
 set(OPENNOW_RUST_TARGET "" CACHE STRING
     "Optional Rust target triple for cross-architecture desktop packages")
 

@@ -6,19 +6,35 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const DEFAULT_REPORTS_API: &str = "https://opennow-reports-production.up.railway.app";
+/// Report and analytics service compiled into this build. Empty unless the build sets
+/// `OPENNOW_REPORTS_API`, in which case problem reports and analytics stay disabled.
+pub const DEFAULT_REPORTS_API: &str = match option_env!("OPENNOW_REPORTS_API") {
+    Some(value) => value,
+    None => "",
+};
+pub const NOT_CONFIGURED_MESSAGE: &str = "Problem reports are not configured in this build; \
+     export diagnostics from Settings to save the report locally instead.";
 const MAX_REPORT_JSON_BYTES: usize = 64 * 1024;
 const MAX_LOG_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_LOG_GZIP_BYTES: usize = 5 * 1024 * 1024;
 const MAX_PENDING_REPORTS: usize = 5;
 const MAX_PENDING_AGE_MS: u128 = 7 * 24 * 60 * 60 * 1000;
 
-pub fn api_base_from_env() -> String {
-    std::env::var("OPENNOW_REPORTS_API")
-        .ok()
-        .map(|value| value.trim().trim_end_matches('/').to_owned())
-        .filter(|value| value.starts_with("https://") || value.starts_with("http://"))
-        .unwrap_or_else(|| DEFAULT_REPORTS_API.to_owned())
+pub fn api_base_from_env() -> Option<String> {
+    api_base(
+        std::env::var("OPENNOW_REPORTS_API").ok().as_deref(),
+        DEFAULT_REPORTS_API,
+    )
+}
+
+fn api_base(runtime: Option<&str>, built_in: &str) -> Option<String> {
+    let normalized = |value: &str| {
+        let value = value.trim().trim_end_matches('/');
+        (value.starts_with("https://") || value.starts_with("http://")).then(|| value.to_owned())
+    };
+    runtime
+        .and_then(normalized)
+        .or_else(|| normalized(built_in))
 }
 
 pub fn valid_install_id(value: &str) -> bool {
@@ -101,24 +117,34 @@ pub fn gzip_log(path: &Path) -> Option<Vec<u8>> {
 
 pub struct ReportsClient {
     client: Client,
-    endpoint: String,
+    endpoint: Option<String>,
     pending: PathBuf,
 }
 
 impl ReportsClient {
-    pub fn new(base: &str, data_dir: &Path) -> Result<Self, String> {
+    pub fn new(base: Option<&str>, data_dir: &Path) -> Result<Self, String> {
         Ok(Self {
             client: Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(60))
                 .build()
                 .map_err(|error| error.to_string())?,
-            endpoint: format!("{base}/v1/reports"),
+            endpoint: base.map(|base| format!("{base}/v1/reports")),
             pending: data_dir.join("reports").join("pending"),
         })
     }
 
+    pub fn configured(&self) -> bool {
+        self.endpoint.is_some()
+    }
+
     pub fn submit(&self, report: &Value, log: Option<&[u8]>) -> Result<Accepted, Failure> {
+        let Some(endpoint) = self.endpoint.as_deref() else {
+            return Err(Failure {
+                message: NOT_CONFIGURED_MESSAGE.to_owned(),
+                retryable: false,
+            });
+        };
         let body = report.to_string();
         if body.len() > MAX_REPORT_JSON_BYTES {
             return Err(Failure {
@@ -149,7 +175,7 @@ impl ReportsClient {
         }
         let response = self
             .client
-            .post(&self.endpoint)
+            .post(endpoint)
             .multipart(form)
             .send()
             .map_err(|_| Failure {
@@ -204,6 +230,10 @@ impl ReportsClient {
     }
 
     pub fn retry_pending(&self, now_ms: u128) -> Vec<(Value, Accepted)> {
+        if !self.configured() {
+            self.clear_pending();
+            return Vec::new();
+        }
         let mut sent = Vec::new();
         for name in self.prune(now_ms) {
             let path = self.pending.join(format!("{name}.json"));
@@ -390,7 +420,7 @@ mod tests {
             json!({"reportId":"br-7F3A21", "issueId":"iss_1", "issueStatus":"investigating"}),
         )]);
         let directory = tempfile::tempdir().unwrap();
-        let client = ReportsClient::new(&base, directory.path()).unwrap();
+        let client = ReportsClient::new(Some(&base), directory.path()).unwrap();
         let log_path = directory.path().join("log.txt");
         fs::write(&log_path, "diagnostics line\n".repeat(64)).unwrap();
         let log = gzip_log(&log_path).unwrap();
@@ -438,7 +468,7 @@ mod tests {
             ),
         ]);
         let directory = tempfile::tempdir().unwrap();
-        let client = ReportsClient::new(&base, directory.path()).unwrap();
+        let client = ReportsClient::new(Some(&base), directory.path()).unwrap();
         assert_eq!(
             client.submit(&report(), None).unwrap_err(),
             Failure {
@@ -449,14 +479,14 @@ mod tests {
         assert!(client.submit(&report(), None).unwrap_err().retryable);
         assert!(client.submit(&report(), None).unwrap_err().retryable);
         worker.join().unwrap();
-        let unreachable = ReportsClient::new("http://127.0.0.1:9", directory.path()).unwrap();
+        let unreachable = ReportsClient::new(Some("http://127.0.0.1:9"), directory.path()).unwrap();
         assert!(unreachable.submit(&report(), None).unwrap_err().retryable);
     }
 
     #[test]
     fn pending_reports_keep_the_newest_five_within_seven_days() {
         let directory = tempfile::tempdir().unwrap();
-        let client = ReportsClient::new("http://127.0.0.1:9", directory.path()).unwrap();
+        let client = ReportsClient::new(Some("http://127.0.0.1:9"), directory.path()).unwrap();
         let day = 24 * 60 * 60 * 1000;
         let now = 100 * day;
         client
@@ -505,7 +535,7 @@ mod tests {
             ),
             (503, Value::Null),
         ]);
-        let client = ReportsClient::new(&base, directory.path()).unwrap();
+        let client = ReportsClient::new(Some(&base), directory.path()).unwrap();
         let now = 10_000_000;
         for index in 0..4 {
             client
@@ -525,5 +555,47 @@ mod tests {
                 .join(format!("{}.log.gz", remaining[0]))
                 .is_file()
         );
+    }
+
+    #[test]
+    fn the_report_service_comes_from_the_runtime_override_or_the_build() {
+        assert_eq!(api_base(None, ""), None);
+        assert_eq!(api_base(Some("  "), ""), None);
+        assert_eq!(api_base(Some("ftp://reports.example"), ""), None);
+        assert_eq!(
+            api_base(Some(" https://reports.example/ "), ""),
+            Some("https://reports.example".to_owned())
+        );
+        assert_eq!(
+            api_base(None, "https://built-in.example/"),
+            Some("https://built-in.example".to_owned())
+        );
+        assert_eq!(
+            api_base(Some("http://override.example"), "https://built-in.example"),
+            Some("http://override.example".to_owned())
+        );
+        assert_eq!(
+            api_base(Some("not-a-url"), "https://built-in.example"),
+            Some("https://built-in.example".to_owned())
+        );
+    }
+
+    #[test]
+    fn unconfigured_builds_refuse_reports_without_spooling_them() {
+        let directory = tempfile::tempdir().unwrap();
+        let client = ReportsClient::new(None, directory.path()).unwrap();
+        assert!(!client.configured());
+        assert_eq!(
+            client.submit(&report(), Some(b"log")).unwrap_err(),
+            Failure {
+                message: NOT_CONFIGURED_MESSAGE.to_owned(),
+                retryable: false
+            }
+        );
+        client
+            .spool(&json!({"n":0}), Some(b"log"), 10_000_000)
+            .unwrap();
+        assert!(client.retry_pending(10_000_001).is_empty());
+        assert!(!client.pending.exists());
     }
 }

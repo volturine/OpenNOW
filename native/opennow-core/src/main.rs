@@ -153,10 +153,10 @@ fn run() -> Result<(), String> {
         thanks: thanks::ThanksService::new()
             .map_err(|error| format!("Could not initialize acknowledgements: {error}"))?,
         discord: discord::DiscordService::new(),
-        reports: reports::ReportsClient::new(&reports_api, &data_dir)
+        reports: reports::ReportsClient::new(reports_api.as_deref(), &data_dir)
             .map_err(|error| format!("Could not initialize reporting services: {error}"))?,
         analytics: Arc::new(
-            analytics::AnalyticsService::new(&reports_api, &data_dir)
+            analytics::AnalyticsService::new(reports_api.as_deref(), &data_dir)
                 .map_err(|error| format!("Could not initialize analytics: {error}"))?,
         ),
         pending_reports_retried: AtomicBool::new(false),
@@ -1189,6 +1189,12 @@ fn dispatch(
             .map(|value| (value, None))
             .map_err(|message| ("discord_rpc_failed".to_owned(), message)),
         "feedback.submit" => {
+            if !core.reports.configured() {
+                return Err((
+                    "feedback_failed".to_owned(),
+                    reports::NOT_CONFIGURED_MESSAGE.to_owned(),
+                ));
+            }
             let install_id = ensure_install_id(core)?;
             let category = params["category"].as_str().unwrap_or("other");
             if !matches!(category, "bug" | "idea" | "other") {
@@ -1226,6 +1232,12 @@ fn dispatch(
             }
         }
         "bug_report.submit" => {
+            if !core.reports.configured() {
+                return Err((
+                    "bug_report_failed".to_owned(),
+                    reports::NOT_CONFIGURED_MESSAGE.to_owned(),
+                ));
+            }
             let install_id = ensure_install_id(core)?;
             let title = reports::required_text(&params["title"], 8, 120, "Bug report title")
                 .map_err(|message| ("bug_report_failed".to_owned(), message))?;
@@ -1349,6 +1361,9 @@ fn reporting_enabled(core: &AppCore) -> bool {
 }
 
 fn track(core: &AppCore, event: &str, props: Value) -> Value {
+    if !core.analytics.configured() {
+        return json!({"accepted":false,"reason":"not_configured"});
+    }
     if !reporting_enabled(core) {
         return json!({"accepted":false,"reason":"disabled"});
     }
@@ -1496,6 +1511,9 @@ fn submit_automatic_report(
     output: &mpsc::Sender<Value>,
     incident: bug_reports::Incident,
 ) -> Value {
+    if !core.reports.configured() {
+        return json!({"accepted":false,"reason":"not_configured"});
+    }
     if !reporting_enabled(core) {
         return json!({"accepted":false,"reason":"disabled"});
     }
