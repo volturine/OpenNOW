@@ -45,7 +45,10 @@ mod spatial;
 mod macos;
 
 pub use audio_device::AudioOutputDevice;
-pub use failure::{BackendFailure, BackendSubsystem, VideoDecodeLoss};
+pub use failure::{
+    BackendFailure, BackendSubsystem, VT_INVALID_SESSION_ERR, VideoDecodeLoss,
+    is_invalidated_session,
+};
 pub use format::{
     AudioFormat, Av1Format, BackendConfig, BorrowedNsView, BorrowedNsWindow, EmbeddedBackendConfig,
     FrameTiming, H264Format, H264Framing, H264ParameterSets, H265Format, H265ParameterSets,

@@ -420,6 +420,9 @@ impl StreamSink {
         }
         let previous = decoder.replace(replacement);
         drop(previous);
+        // Dropping the previous decoder waited for its callbacks, so its failures no longer
+        // count toward the replacement's repeated-failure streak.
+        self.shared.failures.video_decode_succeeded();
         let discarded = self.shared.video_output.clear();
         self.shared
             .counters

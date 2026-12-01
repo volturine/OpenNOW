@@ -5,6 +5,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const DECODE_LOSS_CAPACITY: usize = 4;
 const REPEATED_FAILURE_THRESHOLD: usize = 3;
 
+/// `kVTInvalidSessionErr`: VideoToolbox invalidated the decompression session, for example after
+/// a GPU switch, sleep/wake, or a media server reset. Every later frame fails until the session
+/// is rebuilt.
+pub const VT_INVALID_SESSION_ERR: i32 = -12_903;
+
+/// Whether a decode failure status means the decompression session must be rebuilt.
+pub const fn is_invalidated_session(status: Option<i32>) -> bool {
+    matches!(status, Some(VT_INVALID_SESSION_ERR))
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BackendSubsystem {
     VideoToolbox,
@@ -62,6 +72,11 @@ impl FailureReporter {
                 state.decode_losses.pop_front();
             }
             state.decode_losses.push_back(VideoDecodeLoss { status });
+        }
+        // Every frame still in flight on an invalidated session fails the same way. The stream
+        // loop rebuilds the session on the next keyframe, so these losses are not fatal.
+        if is_invalidated_session(status) {
+            return;
         }
         if increment_streak(&self.video_decode_streak) >= REPEATED_FAILURE_THRESHOLD {
             let detail = status.map_or_else(
@@ -204,6 +219,41 @@ mod tests {
             reporter.fatal_failure().unwrap().subsystem,
             BackendSubsystem::VideoToolbox
         );
+    }
+
+    #[test]
+    fn invalidated_session_failures_are_recorded_without_becoming_fatal() {
+        let reporter = FailureReporter::default();
+        for _ in 0..REPEATED_FAILURE_THRESHOLD {
+            reporter.video_decode_failed(Some(VT_INVALID_SESSION_ERR));
+        }
+        assert_eq!(reporter.fatal_failure(), None);
+        let statuses: Vec<_> = std::iter::from_fn(|| reporter.pop_video_decode_loss())
+            .map(|loss| loss.status)
+            .collect();
+        assert_eq!(
+            statuses,
+            vec![Some(VT_INVALID_SESSION_ERR); REPEATED_FAILURE_THRESHOLD]
+        );
+    }
+
+    #[test]
+    fn other_repeated_decode_failures_still_become_fatal() {
+        let reporter = FailureReporter::default();
+        for _ in 0..REPEATED_FAILURE_THRESHOLD {
+            reporter.video_decode_failed(Some(-12_909));
+        }
+        assert_eq!(
+            reporter.fatal_failure().unwrap().subsystem,
+            BackendSubsystem::VideoToolbox
+        );
+    }
+
+    #[test]
+    fn only_the_invalid_session_status_requires_a_rebuild() {
+        assert!(is_invalidated_session(Some(VT_INVALID_SESSION_ERR)));
+        assert!(!is_invalidated_session(Some(-12_909)));
+        assert!(!is_invalidated_session(None));
     }
 
     #[test]

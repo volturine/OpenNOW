@@ -4000,7 +4000,7 @@ fn run_macos_h264_video(
     use std::time::Duration;
 
     use opennow_streamer_platform_macos::{
-        FrameTiming, H264Format, SubmitOutcome, VideoColorSpace,
+        BackendError, FrameTiming, H264Format, SubmitOutcome, VideoColorSpace,
     };
 
     use crate::runtime::MacH264Configuration;
@@ -4015,10 +4015,19 @@ fn run_macos_h264_video(
         }
         if let Some(sink) = backend_sink.as_ref() {
             let mut decode_loss = None;
+            let mut session_invalidated = false;
             while let Some(loss) = sink.pop_video_decode_loss() {
+                session_invalidated |=
+                    forget_invalidated_macos_session(loss.status, &mut configured_parameter_sets);
                 decode_loss = Some(loss);
             }
-            if let Some(loss) = decode_loss {
+            if session_invalidated {
+                mark_macos_video_desynced(
+                    &shared,
+                    &frame.mid,
+                    "VideoToolbox invalidated the H.264 decode session",
+                );
+            } else if let Some(loss) = decode_loss {
                 let reason =
                     loss.status
                         .map_or("VideoToolbox produced no decoded pixel buffer", |status| {
@@ -4143,8 +4152,10 @@ fn run_macos_h264_video(
                 }
             }
         } else if let Some(ref parameter_sets) = parameter_sets
-            && (configured_parameter_sets.as_ref() != Some(parameter_sets)
-                || !frame.contiguous
+            && (macos_keyframe_requires_reconfigure(
+                configured_parameter_sets.as_ref(),
+                parameter_sets,
+            ) || !frame.contiguous
                 || shared.video_desynced.load(Ordering::Acquire))
             && frame.keyframe
         {
@@ -4203,6 +4214,9 @@ fn run_macos_h264_video(
                 );
             }
             Err(error) => {
+                if let BackendError::AppleApi { status, .. } = error {
+                    forget_invalidated_macos_session(Some(status), &mut configured_parameter_sets);
+                }
                 mark_macos_video_desynced(
                     &shared,
                     &frame.mid,
@@ -4229,7 +4243,7 @@ fn run_macos_h265_video(
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use opennow_streamer_platform_macos::{FrameTiming, SubmitOutcome};
+    use opennow_streamer_platform_macos::{BackendError, FrameTiming, SubmitOutcome};
 
     let mut tracker = crate::macos_backend::H265ParameterSetTracker::default();
     let mut configured_parameter_sets = None;
@@ -4241,10 +4255,19 @@ fn run_macos_h265_video(
         }
         if let Some(sink) = backend_sink.as_ref() {
             let mut decode_loss = None;
+            let mut session_invalidated = false;
             while let Some(loss) = sink.pop_video_decode_loss() {
+                session_invalidated |=
+                    forget_invalidated_macos_session(loss.status, &mut configured_parameter_sets);
                 decode_loss = Some(loss);
             }
-            if let Some(loss) = decode_loss {
+            if session_invalidated {
+                mark_macos_video_desynced(
+                    &shared,
+                    &frame.mid,
+                    "VideoToolbox invalidated the HEVC decode session",
+                );
+            } else if let Some(loss) = decode_loss {
                 let reason = loss.status.map_or(
                     "VideoToolbox produced no decoded HEVC pixel buffer",
                     |_| "VideoToolbox lost HEVC decoder synchronization",
@@ -4325,7 +4348,10 @@ fn run_macos_h265_video(
                 }
             }
         } else if let Some(ref parameter_sets) = parameter_sets
-            && configured_parameter_sets.as_ref() != Some(parameter_sets)
+            && macos_keyframe_requires_reconfigure(
+                configured_parameter_sets.as_ref(),
+                parameter_sets,
+            )
             && frame.keyframe
         {
             let format = shared.stream.macos_h265_format(parameter_sets.clone());
@@ -4383,6 +4409,9 @@ fn run_macos_h265_video(
                 );
             }
             Err(error) => {
+                if let BackendError::AppleApi { status, .. } = error {
+                    forget_invalidated_macos_session(Some(status), &mut configured_parameter_sets);
+                }
                 mark_macos_video_desynced(
                     &shared,
                     &frame.mid,
@@ -4409,7 +4438,7 @@ fn run_macos_av1_video(
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use opennow_streamer_platform_macos::{Av1Format, FrameTiming, SubmitOutcome};
+    use opennow_streamer_platform_macos::{Av1Format, BackendError, FrameTiming, SubmitOutcome};
 
     let mut configured_codec_configuration: Option<Vec<u8>> = None;
     let mut backend_sink: Option<opennow_streamer_platform_macos::StreamSink> = None;
@@ -4420,10 +4449,21 @@ fn run_macos_av1_video(
         }
         if let Some(sink) = backend_sink.as_ref() {
             let mut decode_loss = None;
+            let mut session_invalidated = false;
             while let Some(loss) = sink.pop_video_decode_loss() {
+                session_invalidated |= forget_invalidated_macos_session(
+                    loss.status,
+                    &mut configured_codec_configuration,
+                );
                 decode_loss = Some(loss);
             }
-            if let Some(loss) = decode_loss {
+            if session_invalidated {
+                mark_macos_video_desynced(
+                    &shared,
+                    &frame.mid,
+                    "VideoToolbox invalidated the AV1 decode session",
+                );
+            } else if let Some(loss) = decode_loss {
                 let reason = loss.status.map_or(
                     "VideoToolbox produced no decoded AV1 pixel buffer",
                     |_| "VideoToolbox lost AV1 decoder synchronization",
@@ -4515,7 +4555,10 @@ fn run_macos_av1_video(
                 }
             }
         } else if let Some(Ok(codec_configuration)) = candidate_configuration
-            && configured_codec_configuration.as_ref() != Some(&codec_configuration)
+            && macos_keyframe_requires_reconfigure(
+                configured_codec_configuration.as_ref(),
+                &codec_configuration,
+            )
         {
             let format = match Av1Format::new(
                 &codec_configuration,
@@ -4581,6 +4624,12 @@ fn run_macos_av1_video(
                 );
             }
             Err(error) => {
+                if let BackendError::AppleApi { status, .. } = error {
+                    forget_invalidated_macos_session(
+                        Some(status),
+                        &mut configured_codec_configuration,
+                    );
+                }
                 mark_macos_video_desynced(
                     &shared,
                     &frame.mid,
@@ -4677,6 +4726,27 @@ fn run_macos_audio(shared: Arc<SharedPipeline>) {
             }
         }
     }
+}
+
+/// Forgets the configured VideoToolbox format after VideoToolbox invalidated the decode session,
+/// so the next keyframe rebuilds the session even when its parameter sets are unchanged. Returns
+/// whether `status` reported an invalidated session.
+#[cfg(target_os = "macos")]
+fn forget_invalidated_macos_session<T>(status: Option<i32>, configured: &mut Option<T>) -> bool {
+    if !opennow_streamer_platform_macos::is_invalidated_session(status) {
+        return false;
+    }
+    *configured = None;
+    true
+}
+
+/// Whether a keyframe carrying `candidate` must reconfigure the VideoToolbox decoder.
+#[cfg(target_os = "macos")]
+fn macos_keyframe_requires_reconfigure<T: PartialEq>(
+    configured: Option<&T>,
+    candidate: &T,
+) -> bool {
+    configured != Some(candidate)
 }
 
 #[cfg(target_os = "macos")]
@@ -5429,6 +5499,33 @@ mod tests {
     use openh264::encoder::Encoder;
     use openh264::formats::{RgbSliceU8, YUVBuffer};
     use opus::{Application, Encoder as OpusEncoder};
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_invalidated_session_rebuilds_on_a_keyframe_with_unchanged_parameter_sets() {
+        use opennow_streamer_platform_macos::VT_INVALID_SESSION_ERR;
+        let parameter_sets = vec![0x67_u8, 0x42, 0x68, 0xce];
+
+        let mut configured = Some(parameter_sets.clone());
+        assert!(forget_invalidated_macos_session(
+            Some(VT_INVALID_SESSION_ERR),
+            &mut configured
+        ));
+        assert!(macos_keyframe_requires_reconfigure(
+            configured.as_ref(),
+            &parameter_sets
+        ));
+
+        // Ordinary decode losses keep the session and wait for a keyframe without rebuilding.
+        for status in [Some(-12_909), None] {
+            let mut configured = Some(parameter_sets.clone());
+            assert!(!forget_invalidated_macos_session(status, &mut configured));
+            assert!(!macos_keyframe_requires_reconfigure(
+                configured.as_ref(),
+                &parameter_sets
+            ));
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
