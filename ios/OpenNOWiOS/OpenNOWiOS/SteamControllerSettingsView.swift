@@ -234,15 +234,24 @@ struct SteamControllerSettingsView: View {
         }
         return Section {
             LabeledContent("Pressed", value: pressed.isEmpty ? String(localized: "Nothing") : pressed.map(\.title).joined(separator: ", "))
-            LabeledContent("Sticks", value: "\(point(report.leftStick))   \(point(report.rightStick))")
-            LabeledContent("Trackpads", value: "\(pad(report.leftPad, touched: report.buttons.contains(.leftPadTouch)))   \(pad(report.rightPad, touched: report.buttons.contains(.rightPadTouch)))")
-            LabeledContent("Triggers", value: "\(percent(report.leftTrigger))   \(percent(report.rightTrigger))")
+            LabeledContent("Sticks") { liveValue("\(point(report.leftStick))   \(point(report.rightStick))") }
+            LabeledContent("Trackpads") {
+                liveValue("\(pad(report.leftPad, touched: report.buttons.contains(.leftPadTouch)))   \(pad(report.rightPad, touched: report.buttons.contains(.rightPadTouch)))")
+            }
+            LabeledContent("Triggers") { liveValue("\(percent(report.leftTrigger))   \(percent(report.rightTrigger))") }
         } header: {
             OpenNOWSectionHeader("Live Input")
         } footer: {
             OpenNOWFormFooter("Press and move the controls to check that each one is seen.")
         }
         .monospacedDigit()
+    }
+
+    /// A live reading in `monoValue`, so the columns hold still while the numbers change.
+    private func liveValue(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.openNow.monoValue)
+            .foregroundStyle(theme.textMuted)
     }
 
     private func point(_ value: SteamControllerVector) -> String {
@@ -267,20 +276,20 @@ struct SteamControllerSettingsView: View {
 
     private var layoutSection: some View {
         Section {
-            Picker("Layout", selection: $settings.steamControllerActiveLayout) {
-                Text("Made in OpenNOW").tag("")
-                ForEach(library.entries) { entry in Text(entry.title).tag(entry.id) }
-            }
+            // The library changes as layouts are imported, so these open as menus (§2, step 4b).
+            OpenNOWSettingsPicker(String(localized: "Layout"), selection: $settings.steamControllerActiveLayout,
+                                  options: [OpenNOWOption(value: "", label: String(localized: "Made in OpenNOW"))]
+                                      + library.entries.map { OpenNOWOption(value: $0.id, label: $0.title) },
+                                  presentation: .menu)
             if let gameTitle {
                 let key = SteamLayoutLibrary.gameKey(gameTitle)
-                Picker("For \(gameTitle)", selection: Binding<String?>(
+                OpenNOWSettingsPicker(String(localized: "For \(gameTitle)"), selection: Binding<String?>(
                     get: { settings.steamControllerGameLayouts[key] },
                     set: { settings.steamControllerGameLayouts[key] = $0 }
-                )) {
-                    Text("Same as Other Games").tag(String?.none)
-                    Text("Made in OpenNOW").tag(String?.some(""))
-                    ForEach(library.entries) { entry in Text(entry.title).tag(String?.some(entry.id)) }
-                }
+                ), options: [OpenNOWOption(value: String?.none, label: String(localized: "Same as Other Games")),
+                             OpenNOWOption(value: String?.some(""), label: String(localized: "Made in OpenNOW"))]
+                    + library.entries.map { OpenNOWOption(value: String?.some($0.id), label: $0.title) },
+                presentation: .menu)
             }
         } header: {
             OpenNOWSectionHeader("Layout")
@@ -294,7 +303,8 @@ struct SteamControllerSettingsView: View {
             NavigationLink("Find Layouts for a Game") {
                 SteamLayoutSearchView(gameTitle: gameTitle) { finishImport($0) }
             }
-            TextField("Steam layout link or ID", text: $reference)
+            TextField("Steam layout link or ID", text: $reference,
+                      prompt: Text("Steam layout link or ID").foregroundColor(theme.textMuted))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.go)
@@ -424,12 +434,11 @@ struct SteamControllerSettingsView: View {
         Section {
             ForEach(SteamSurface.allCases) { surface in
                 let mode = settings.steamControllerLayout.mode(for: surface)
-                Picker(surface.title, selection: Binding(
+                OpenNOWSettingsPicker(surface.title, selection: Binding(
                     get: { settings.steamControllerLayout.mode(for: surface) },
                     set: { settings.steamControllerLayout.setMode($0, for: surface) }
-                )) {
-                    ForEach(ControllerSurfaceMode.allCases) { Text($0.title).tag($0) }
-                }
+                ), options: ControllerSurfaceMode.allCases.map { OpenNOWOption(value: $0, label: $0.title) },
+                presentation: .menu)
                 if mode.usesSensitivity(on: surface) {
                     sensitivitySlider(String(localized: "\(surface.title) Sensitivity"), key: surface.rawValue)
                 }
@@ -443,11 +452,11 @@ struct SteamControllerSettingsView: View {
 
     private var gyroSection: some View {
         Section {
-            Picker("Gyro", selection: $settings.steamControllerLayout.gyroMode) {
-                Text("Off").tag(ControllerGyroMode.off)
-                Text("Mouse").tag(ControllerGyroMode.mouse)
-                Text("Right Stick").tag(ControllerGyroMode.rightStick)
-            }
+            OpenNOWSettingsPicker(String(localized: "Gyro"), selection: $settings.steamControllerLayout.gyroMode,
+                                  options: [OpenNOWOption(value: ControllerGyroMode.off, label: String(localized: "Off")),
+                                            OpenNOWOption(value: .mouse, label: String(localized: "Mouse")),
+                                            OpenNOWOption(value: .rightStick, label: String(localized: "Right Stick"))],
+                                  presentation: .segmented)
             if settings.steamControllerLayout.gyroMode != .off {
                 Picker("Active", selection: $settings.steamControllerLayout.gyroActivator) {
                     Text("Always").tag(SteamControl?.none)
@@ -471,17 +480,22 @@ struct SteamControllerSettingsView: View {
             get: { Double(settings.steamControllerLayout.sensitivity(key)) },
             set: { settings.steamControllerLayout.setSensitivity(Int($0.rounded()), for: key) }
         )
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 12)
-                Text("\(Int(value.wrappedValue))%")
-                    .font(.openNow.monoValue)
-                    .foregroundStyle(theme.textMuted)
-            }
-            Slider(value: value, in: Double(range.lowerBound)...Double(range.upperBound), step: 10)
-                .accessibilityLabel(title)
+        return sliderRow(title, value: value, range: Double(range.lowerBound)...Double(range.upperBound), step: 10) {
+            "\(Int($0.rounded()))%"
         }
+    }
+
+    /// A slider row as Settings draws one: the title, then `OpenNOWSlider` with its value in
+    /// `monoValue`, stacked under the title on compact width.
+    private func sliderRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, step: Double,
+                           format: @escaping (Double) -> String) -> some View {
+        LabeledContent {
+            OpenNOWSlider(value: value, in: range, step: step, accessibilityLabel: title, format: format)
+                .frame(minWidth: 200)
+        } label: {
+            OpenNOWSettingLabel(title)
+        }
+        .settingsWideControlRow()
     }
 
     // MARK: Calibration
@@ -494,21 +508,11 @@ struct SteamControllerSettingsView: View {
             tuningSlider("Scroll Speed", value: $settings.steamControllerTuning.scroll)
             tuningSlider("Stick Dead Zone", value: $settings.steamControllerTuning.stickDeadZone,
                          range: SteamControllerTuning.stickDeadZoneRange, step: 1)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Flick Stick Full Turn")
-                    Spacer(minLength: 12)
-                    Text("\(settings.steamControllerTuning.flickTurn)")
-                        .font(.openNow.monoValue)
-                        .foregroundStyle(theme.textMuted)
-                }
-                Slider(value: Binding(
-                    get: { Double(settings.steamControllerTuning.flickTurn) },
-                    set: { settings.steamControllerTuning.flickTurn = Int($0.rounded()) }
-                ), in: Double(SteamControllerTuning.flickTurnRange.lowerBound)...Double(SteamControllerTuning.flickTurnRange.upperBound),
-                   step: 100)
-                    .accessibilityLabel("Flick Stick Full Turn")
-            }
+            sliderRow(String(localized: "Flick Stick Full Turn"), value: Binding(
+                get: { Double(settings.steamControllerTuning.flickTurn) },
+                set: { settings.steamControllerTuning.flickTurn = Int($0.rounded()) }
+            ), range: Double(SteamControllerTuning.flickTurnRange.lowerBound)...Double(SteamControllerTuning.flickTurnRange.upperBound),
+                      step: 100) { "\(Int($0.rounded()))" }
         } header: {
             OpenNOWSectionHeader("Calibration")
         } footer: {
@@ -516,21 +520,12 @@ struct SteamControllerSettingsView: View {
         }
     }
 
-    private func tuningSlider(_ title: LocalizedStringKey, value: Binding<Int>,
+    private func tuningSlider(_ title: String.LocalizationValue, value: Binding<Int>,
                               range: ClosedRange<Int> = SteamControllerTuning.percentRange,
                               step: Double = 10) -> some View {
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                Spacer(minLength: 12)
-                Text("\(value.wrappedValue)%")
-                    .font(.openNow.monoValue)
-                    .foregroundStyle(theme.textMuted)
-            }
-            Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
-                   in: Double(range.lowerBound)...Double(range.upperBound), step: step)
-                .accessibilityLabel(title)
-        }
+        sliderRow(String(localized: title),
+                  value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
+                  range: Double(range.lowerBound)...Double(range.upperBound), step: step) { "\(Int($0.rounded()))%" }
     }
 
     // MARK: Connection log

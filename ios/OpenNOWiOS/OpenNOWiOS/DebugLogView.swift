@@ -34,6 +34,14 @@ struct DebugLogView: View {
 
     var body: some View {
         List {
+            // The page's own search field (§2), on the page rather than in a form row.
+            Section {
+                OpenNOWSearchField(text: $query, prompt: "Filter by source, path or status")
+                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+            }
+
             Group {
                 if !failuresOnly && !visibleLifecycleEvents.isEmpty {
                     Section {
@@ -73,8 +81,11 @@ struct DebugLogView: View {
                         if !loaded {
                             HStack(spacing: 10) {
                                 ProgressView()
+                                    .tint(theme.focus)
+                                    .accessibilityHidden(true)
                                 Text("Reading log…").foregroundStyle(theme.textMuted)
                             }
+                            .accessibilityElement(children: .combine)
                         } else {
                             OpenNOWUnavailableView(
                                 entries.isEmpty ? "Nothing logged yet" : "No matching calls",
@@ -104,7 +115,6 @@ struct DebugLogView: View {
             .openNowFormRows()
         }
         .openNowFormChrome()
-        .searchable(text: $query, prompt: "Filter by source, path or status")
         .navigationTitle("Network Log")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await reload() }
@@ -113,10 +123,7 @@ struct DebugLogView: View {
 
     private func row(_ entry: DiagnosticsTraceEntry) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
-            Text(entry.statusCode > 0 ? "\(entry.statusCode)" : "—")
-                .font(OpenNOWFont.mono(12, relativeTo: .caption))
-                .foregroundStyle(entry.failed ? theme.dangerText : theme.focus)
-                .frame(minWidth: 34, alignment: .leading)
+            statusBadge(entry)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.shortPath)
@@ -141,6 +148,20 @@ struct DebugLogView: View {
         .accessibilityValue(
             "\(entry.failed ? "Failed, " : "")status \(entry.statusCode), \(entry.durationMs) milliseconds, from \(entry.source)"
         )
+    }
+
+    /// The status code as a mono badge on a wash of its colour: `dangerText` for a failure,
+    /// `successText` otherwise.
+    private func statusBadge(_ entry: DiagnosticsTraceEntry) -> some View {
+        let color = entry.failed ? theme.dangerText : theme.successText
+        return Text(entry.statusCode > 0 ? "\(entry.statusCode)" : "—")
+            .font(OpenNOWFont.mono(12, relativeTo: .caption))
+            .foregroundStyle(color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .frame(minWidth: 42)
+            .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: OpenNOWRadius.badge, style: .continuous))
+            .fixedSize()
     }
 
     private func reload() async {

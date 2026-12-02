@@ -25,7 +25,8 @@ struct SteamLayoutSearchView: View {
     var body: some View {
         OpenNOWForm {
             Section {
-                SecureField("Steam Web API Key", text: $key)
+                SecureField("Steam Web API Key", text: $key,
+                            prompt: Text("Steam Web API Key").foregroundColor(theme.textMuted))
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .onChange(of: key) { SteamLayoutSearch.apiKey = $0 }
@@ -35,19 +36,20 @@ struct SteamLayoutSearchView: View {
             }
 
             Section {
-                TextField("Game", text: $game)
+                TextField("Game", text: $game, prompt: Text("Game").foregroundColor(theme.textMuted))
                     .autocorrectionDisabled()
                     .submitLabel(.search)
                     .onSubmit(search)
-                TextField("Words in the Layout's Name (Optional)", text: $words)
+                TextField("Words in the Layout's Name (Optional)", text: $words,
+                          prompt: Text("Words in the Layout's Name (Optional)").foregroundColor(theme.textMuted))
                     .autocorrectionDisabled()
                     .submitLabel(.search)
                     .onSubmit(search)
-                Picker("Made For", selection: $controllerType) {
-                    Text("Any Controller").tag("")
-                    Text("Steam Controller").tag("controller_triton")
-                    Text("Steam Deck").tag("controller_neptune")
-                }
+                OpenNOWSettingsPicker(String(localized: "Made For"), selection: $controllerType,
+                                      options: [OpenNOWOption(value: "", label: String(localized: "Any Controller")),
+                                                OpenNOWOption(value: "controller_triton", label: String(localized: "Steam Controller")),
+                                                OpenNOWOption(value: "controller_neptune", label: String(localized: "Steam Deck"))],
+                                      presentation: .segmented)
                 Button(searching ? "Searching…" : "Search") { search() }
                     .disabled(searching || key.isEmpty || game.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let message {
@@ -67,8 +69,9 @@ struct SteamLayoutSearchView: View {
                 }
             } else if searched, !searching, message == nil {
                 Section {
-                    Text("No public layouts were found for that game.")
-                        .foregroundStyle(theme.textMuted)
+                    OpenNOWEmptyState(String(localized: "No layouts found"), systemImage: "magnifyingglass",
+                                      message: String(localized: "No public layouts were found for that game."))
+                        .listRowBackground(Color.clear)
                 }
             }
         }
@@ -94,7 +97,8 @@ struct SteamLayoutSearchView: View {
                         ProgressView()
                     } else if imported {
                         Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(theme.focus)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(theme.successText)
                             .accessibilityLabel("Imported")
                     }
                 }

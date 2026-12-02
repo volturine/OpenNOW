@@ -154,7 +154,11 @@ struct SteamLayoutDetailView: View {
                     }
                 }
             } else {
-                Text("This layout is no longer in the library.")
+                Section {
+                    OpenNOWEmptyState(String(localized: "Layout removed"), systemImage: "gamecontroller",
+                                      message: String(localized: "This layout is no longer in the library."))
+                        .listRowBackground(Color.clear)
+                }
             }
         }
         .navigationTitle(library.entries.first { $0.id == layoutID }?.title ?? "")

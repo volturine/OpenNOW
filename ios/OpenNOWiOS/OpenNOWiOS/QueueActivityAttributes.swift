@@ -31,6 +31,13 @@ struct QueueActivityAttributes: ActivityAttributes {
         /// a widget that guessed would draw a bar that jumps backwards when the estimate changes.
         var progress: Double?
 
+        /// The theme's `focus` colour for a dark surface (0xRRGGBB), which tints the progress.
+        ///
+        /// Carried in the state because the widget cannot read the app's settings, and updated
+        /// with every push so an accent change reaches a running activity. Nil (an activity
+        /// started by an older build) falls back to Nocturne.
+        var focusHex: UInt32?
+
         init(
             phase: Phase,
             headline: String,
@@ -38,7 +45,8 @@ struct QueueActivityAttributes: ActivityAttributes {
             queueLabel: String,
             queuePosition: Int?,
             progress: Double? = nil,
-            waitStartedAt: Date? = nil
+            waitStartedAt: Date? = nil,
+            focusHex: UInt32? = nil
         ) {
             self.phase = phase
             self.headline = headline
@@ -47,6 +55,7 @@ struct QueueActivityAttributes: ActivityAttributes {
             self.queuePosition = queuePosition
             self.progress = progress
             self.waitStartedAt = waitStartedAt
+            self.focusHex = focusHex
         }
     }
 
@@ -81,6 +90,13 @@ struct QueueActivityAttributes {
         var waitStartedAt: Date?
         var progress: Double?
 
+        /// The theme's `focus` colour for a dark surface (0xRRGGBB), which tints the progress.
+        ///
+        /// Carried in the state because the widget cannot read the app's settings, and updated
+        /// with every push so an accent change reaches a running activity. Nil (an activity
+        /// started by an older build) falls back to Nocturne.
+        var focusHex: UInt32?
+
         init(
             phase: Phase,
             headline: String,
@@ -88,7 +104,8 @@ struct QueueActivityAttributes {
             queueLabel: String,
             queuePosition: Int?,
             progress: Double? = nil,
-            waitStartedAt: Date? = nil
+            waitStartedAt: Date? = nil,
+            focusHex: UInt32? = nil
         ) {
             self.phase = phase
             self.headline = headline
@@ -97,6 +114,7 @@ struct QueueActivityAttributes {
             self.queuePosition = queuePosition
             self.progress = progress
             self.waitStartedAt = waitStartedAt
+            self.focusHex = focusHex
         }
     }
 
@@ -125,7 +143,16 @@ struct QueueActivityPresentation {
     let state: QueueActivityAttributes.ContentState
     let isStale: Bool
 
+    /// Nocturne's dark `focus`, for an activity that carries no colour of its own.
+    static let nocturneFocusHex: UInt32 = 0x7FD4FF
+
     var canResume: Bool { !isStale && state.phase == .ready }
+
+    /// The progress tint (§4d): the theme's `focus` as the app sent it, or Nocturne's.
+    var progressTintHex: UInt32 {
+        guard let hex = state.focusHex, hex <= 0xFFFFFF else { return Self.nocturneFocusHex }
+        return hex
+    }
 
     var queuePosition: Int? {
         guard !isStale, state.phase == .queued, let position = state.queuePosition, position > 0 else {

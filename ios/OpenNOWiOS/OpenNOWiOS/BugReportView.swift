@@ -80,7 +80,9 @@ struct BugReportView: View {
             }
 
             Section {
-                TextField("Title", text: $draft.title)
+                // The placeholder in `textMuted`, like the description's below (§7: never `textFaint`).
+                TextField("Title", text: $draft.title,
+                          prompt: Text("Title").foregroundColor(theme.textMuted))
                     .focused($focusedField, equals: .title)
                     .textInputAutocapitalization(.sentences)
                     .submitLabel(.next)
@@ -89,7 +91,8 @@ struct BugReportView: View {
                 ZStack(alignment: .topLeading) {
                     if draft.description.isEmpty {
                         Text("What happened, what you were doing, and what you expected instead.")
-                            .foregroundStyle(theme.textFaint)
+                            .foregroundStyle(theme.textMuted)
+                            .accessibilityHidden(true)
                             .padding(.top, 8)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
@@ -98,6 +101,8 @@ struct BugReportView: View {
                         .frame(minHeight: 140)
                         .focused($focusedField, equals: .description)
                         .scrollContentBackground(.hidden)
+                        .accessibilityLabel("Description")
+                        .accessibilityHint("What happened, what you were doing, and what you expected instead.")
                 }
                 .onChangeCompat(of: focusedField) { field in
                     // Validate after the first blur, not on every keystroke — a message that
@@ -111,29 +116,35 @@ struct BugReportView: View {
             }
 
             Section {
-                Button {
-                    requestSubmission()
-                } label: {
-                    HStack {
-                        if isSubmitting { ProgressView().padding(.trailing, 6) }
-                        Text(isSubmitting ? "Sending…" : "Send Report")
+                // The page's one action, as a primary capsule on the page rather than a form row.
+                VStack(alignment: .leading, spacing: OpenNOWSpacing.md) {
+                    Button {
+                        requestSubmission()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if isSubmitting {
+                                ProgressView()
+                                    .tint(theme.faceText)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(isSubmitting ? "Sending…" : "Send Report")
+                        }
+                        .frame(maxWidth: .infinity)
                     }
-                    .frame(maxWidth: .infinity)
-                }
-                .disabled(isSubmitting || blockingReason != nil)
+                    .buttonStyle(.openNowPrimary)
+                    .disabled(isSubmitting || blockingReason != nil)
 
-                if let blockingReason, !isSubmitting {
-                    // A disabled button always says why. Guessing is worse than being told.
-                    Label(blockingReason, systemImage: "info.circle")
-                        .font(.openNow.caption)
-                        .foregroundStyle(theme.textMuted)
-                }
+                    if let blockingReason, !isSubmitting {
+                        // A disabled button always says why. Guessing is worse than being told.
+                        statusLine(blockingReason, systemImage: "info.circle", color: theme.textMuted)
+                    }
 
-                if let failure {
-                    Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .font(.openNow.caption)
-                        .foregroundStyle(theme.dangerText)
+                    if let failure {
+                        statusLine(failure, systemImage: "exclamationmark.triangle.fill", color: theme.dangerText)
+                    }
                 }
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                .listRowBackground(Color.clear)
             } footer: {
                 Text("Reports are read by the developers of this build and may be quoted in a public issue. Don't include anything you would not post publicly.")
                     .font(.openNow.caption)
@@ -159,6 +170,20 @@ struct BugReportView: View {
         .font(.openNow.caption)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.label): \(item.value)")
+    }
+
+    private func statusLine(_ text: String, systemImage: String, color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.openNow.caption)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .combine)
     }
 
     private func isKnownIssue(_ item: BugReportPreflightItem) -> Bool {

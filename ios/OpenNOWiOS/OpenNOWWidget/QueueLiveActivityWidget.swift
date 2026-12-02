@@ -75,6 +75,16 @@ struct QueueLiveActivityWidget: Widget {
 private struct QueueActivityPalette {
     let presentation: QueueActivityPresentation
 
+    /// The app theme's `focus` (Nocturne when the activity carries none) for the progress ring
+    /// and bar, as desktop tints progress with its accent.
+    var progress: Color {
+        let hex = presentation.progressTintHex
+        return Color(.sRGB,
+                     red: Double((hex >> 16) & 0xFF) / 255,
+                     green: Double((hex >> 8) & 0xFF) / 255,
+                     blue: Double(hex & 0xFF) / 255)
+    }
+
     var accent: Color {
         if presentation.isStale { return Color(red: 1, green: 0.83, blue: 0.51) }
         switch presentation.state.phase {
@@ -181,6 +191,7 @@ private struct QueueStatusEmblem: View {
     let diameter: CGFloat
 
     private var accent: Color { QueueActivityPalette(presentation: presentation).accent }
+    private var tint: Color { QueueActivityPalette(presentation: presentation).progress }
 
     var body: some View {
         ZStack {
@@ -188,11 +199,11 @@ private struct QueueStatusEmblem: View {
                 Circle().fill(accent.opacity(0.12))
             }
             if let progress = presentation.progress, !presentation.canResume {
-                Circle().strokeBorder(accent.opacity(0.22), lineWidth: 2)
+                Circle().strokeBorder(tint.opacity(0.22), lineWidth: 2)
                 Circle()
                     .inset(by: 1)
                     .trim(from: 0, to: CGFloat(progress))
-                    .stroke(accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                    .stroke(tint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             Image(systemName: presentation.symbol)
@@ -208,7 +219,7 @@ private struct QueueStatusEmblem: View {
 private struct QueueProgressStatus: View {
     let presentation: QueueActivityPresentation
 
-    private var accent: Color { QueueActivityPalette(presentation: presentation).accent }
+    private var tint: Color { QueueActivityPalette(presentation: presentation).progress }
 
     var body: some View {
         Group {
@@ -221,13 +232,13 @@ private struct QueueProgressStatus: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(.white.opacity(0.18))
                         QueueProgressFill(fraction: CGFloat(progress))
-                            .fill(accent)
+                            .fill(tint)
                     }
                     .frame(height: 4)
                     Text(progress, format: .percent.precision(.fractionLength(0)))
                         .font(.caption2.weight(.semibold))
                         .monospacedDigit()
-                        .foregroundStyle(accent)
+                        .foregroundStyle(tint)
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(presentation.state.phase == .queued ? "Measured queue movement" : "Setup progress")

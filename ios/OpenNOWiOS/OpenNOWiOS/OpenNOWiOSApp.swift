@@ -91,7 +91,7 @@ struct OpenNOWiOSApp: App {
                 // One place applies the whole theme: tokens, accent tint and appearance.
                 // Views read `\.openNowTheme` rather than a global constant so a change in
                 // Settings propagates without a relaunch.
-                .openNowTheme(store.settings)
+                .openNowTheme(store.settings, darkSurfaceCovers: store.queueOverlayVisible)
                 .task {
                     store.handleScenePhase(scenePhase)
                 }

@@ -10,6 +10,7 @@ struct CodecDiagnosticsView: View {
     @Environment(\.openNowTheme) private var theme
 
     private let report = NativeStreamCodecProbe.report()
+    @State private var summaryCopied = false
 
     var body: some View {
         OpenNOWForm {
@@ -54,8 +55,11 @@ struct CodecDiagnosticsView: View {
                     #if canImport(UIKit)
                     UIPasteboard.general.string = report.summary
                     #endif
+                    summaryCopied = true
+                    Haptics.success()
                 } label: {
-                    Label("Copy Probe Summary", systemImage: "doc.on.doc")
+                    Label(summaryCopied ? "Copied" : "Copy Probe Summary",
+                          systemImage: summaryCopied ? "checkmark" : "doc.on.doc")
                 }
             } header: {
                 OpenNOWSectionHeader("Result")
@@ -72,14 +76,8 @@ struct CodecDiagnosticsView: View {
             Text("Usable for streaming")
                 .font(.openNow.rowTitle)
                 .foregroundStyle(theme.label)
-            Spacer()
-            Label(
-                capability.launchSafe ? "Yes" : "No",
-                systemImage: capability.launchSafe ? "checkmark.circle.fill" : "xmark.circle.fill"
-            )
-            .labelStyle(.titleAndIcon)
-            .font(.openNow.rowTitle)
-            .foregroundStyle(capability.launchSafe ? theme.focus : theme.dangerText)
+            Spacer(minLength: OpenNOWSpacing.md)
+            verdictBadge(capability.launchSafe)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(capability.codec.rawValue.uppercased()) usable for streaming")
@@ -90,7 +88,7 @@ struct CodecDiagnosticsView: View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Image(systemName: passed ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(passed ? theme.focus : theme.textMuted)
+                .foregroundStyle(passed ? theme.successText : theme.textMuted)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -104,6 +102,24 @@ struct CodecDiagnosticsView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title): \(passed ? "passed" : "failed"). \(detail)")
+    }
+
+    /// Yes or No as a status badge: `successText` or `dangerText` on a 12 % wash of itself.
+    private func verdictBadge(_ usable: Bool) -> some View {
+        let color = usable ? theme.successText : theme.dangerText
+        return HStack(spacing: 6) {
+            Image(systemName: usable ? "checkmark" : "xmark")
+                .font(.system(size: 11, weight: .bold))
+                .accessibilityHidden(true)
+            Text(usable ? "Yes" : "No")
+                .openNowOverline(12)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(color.opacity(0.12), in: Capsule())
+        .overlay(Capsule().strokeBorder(color.opacity(0.32), lineWidth: 1))
+        .fixedSize()
     }
 
     private func explanation(for capability: NativeStreamCodecCapability) -> String {

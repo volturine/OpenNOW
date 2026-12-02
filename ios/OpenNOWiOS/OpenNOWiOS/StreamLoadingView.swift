@@ -28,7 +28,9 @@ struct StreamLoadingView: View {
 
   private var queueStatusText: String {
     if isPastQueue {
-      return store.activeSession?.status == 1 ? "Setting up your rig" : "Connecting stream"
+      // Past the queue the line names the launch step in progress, in its words, so the two
+      // never disagree (status 2 is still setting up the rig; only status 3 connects).
+      return QueueLaunchStep.current(for: store.activeSession).label(isDone: false)
     }
     if let position = visibleQueuePosition {
       return "Queue position \(position)"

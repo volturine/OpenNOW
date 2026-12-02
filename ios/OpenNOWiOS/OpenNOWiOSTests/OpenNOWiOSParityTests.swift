@@ -1484,6 +1484,29 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertEqual(QueueActivityProgress.barFraction(0, phase: .queued), 0)
     }
 
+    func testLiveActivityProgressTintUsesThemeFocusAndFallsBackToNocturne() throws {
+        var state = QueueActivityAttributes.ContentState(phase: .queued, headline: "In queue", detail: "Queue #4",
+                                                         queueLabel: "Q4", queuePosition: 4, progress: 0.5)
+        XCTAssertEqual(QueueActivityPresentation(state: state, isStale: false).progressTintHex, 0x7FD4FF)
+
+        // An activity started by an older build has no colour in its state.
+        let legacy = #"{"phase":"queued","headline":"In queue","detail":"Queue #4","queueLabel":"Q4","queuePosition":4}"#
+        let decoded = try JSONDecoder().decode(QueueActivityAttributes.ContentState.self, from: Data(legacy.utf8))
+        XCTAssertNil(decoded.focusHex)
+        XCTAssertEqual(QueueActivityPresentation(state: decoded, isStale: false).progressTintHex, 0x7FD4FF)
+
+        var settings = AppSettings.default
+        settings.themeAccentOverride = true
+        settings.themeAccent = .violet
+        state.focusHex = OpenNOWTheme(settings: settings).dark.focus.hex
+        let roundTripped = try JSONDecoder().decode(QueueActivityAttributes.ContentState.self,
+                                                    from: JSONEncoder().encode(state))
+        XCTAssertEqual(QueueActivityPresentation(state: roundTripped, isStale: false).progressTintHex, 0xA78BFA)
+
+        state.focusHex = 0x1_000_000
+        XCTAssertEqual(QueueActivityPresentation(state: state, isStale: false).progressTintHex, 0x7FD4FF)
+    }
+
     func testCloudSessionTerminalStatesMatchAndroidAndCleanupIsNotTerminal() throws {
         for status in [4, 5, 7, 8, 100] {
             XCTAssertTrue(SessionLifecyclePolicy.isTerminal(status))
@@ -1709,15 +1732,17 @@ final class OpenNOWiOSParityTests: XCTestCase {
         try await capture("Library-Large-Text", LibraryView().environmentObject(store)
             .environmentObject(CatalogControllerShortcutCoordinator())
             .environment(\.dynamicTypeSize, .accessibility2).openNowTheme(store.settings))
-        for (name, phase, stale) in [
-            ("Queued", QueueActivityAttributes.ContentState.Phase.queued, false),
-            ("Setup", .waiting, false), ("Ready", .ready, false), ("Stale", .ready, true)
+        // Queued-Rose carries a theme focus colour, which tints the progress ring and bar.
+        for (name, phase, stale, focusHex) in [
+            ("Queued", QueueActivityAttributes.ContentState.Phase.queued, false, UInt32?.none),
+            ("Queued-Rose", .queued, false, 0xFF8A9A),
+            ("Setup", .waiting, false, nil), ("Ready", .ready, false, nil), ("Stale", .ready, true, nil)
         ] {
             let state = QueueActivityAttributes.ContentState(phase: phase,
                 headline: phase == .ready ? "Ready to play" : phase == .waiting ? "Preparing your rig" : "In queue",
                 detail: phase == .ready ? "Your cloud rig is ready" : "Waiting for a cloud rig",
                 queueLabel: "Queue", queuePosition: phase == .queued ? 24 : nil,
-                progress: phase == .queued ? 0.4 : nil)
+                progress: phase == .queued ? 0.4 : nil, focusHex: focusHex)
             let card = LockScreenQueueLiveActivityView(
                 attributes: QueueActivityAttributes(sessionId: "snapshot", gameTitle: "Cyberpunk 2077", storeName: "Steam"),
                 presentation: QueueActivityPresentation(state: state, isStale: stale))

@@ -637,6 +637,11 @@ extension EnvironmentValues {
 
 private struct OpenNOWThemeModifier: ViewModifier {
     let settings: AppSettings
+    let darkSurfaceCovers: Bool
+
+    /// Set once a covering dark surface has faded in, so the content under it does not visibly
+    /// turn dark while the surface is still transparent. Cleared as soon as it starts to leave.
+    @State private var darkSurfaceSettled = false
 
     /// `--opennow-theme-pack` in debug builds; the stored settings otherwise.
     private var themeSettings: AppSettings {
@@ -660,8 +665,19 @@ private struct OpenNOWThemeModifier: ViewModifier {
         content
             .environment(\.openNowTheme, theme)
             .tint(theme.focus)
-            .preferredColorScheme(appearance.colorScheme)
+            // The status bar follows the window's appearance, not a subtree's forced
+            // `.colorScheme(.dark)`, so a dark surface covering the app needs the window dark too
+            // or the clock is drawn dark on dark.
+            .preferredColorScheme(darkSurfaceCovers && darkSurfaceSettled ? .dark : appearance.colorScheme)
             .modifier(OpenNOWDebugDynamicTypeModifier())
+            .task(id: darkSurfaceCovers) {
+                guard darkSurfaceCovers else {
+                    darkSurfaceSettled = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                if !Task.isCancelled { darkSurfaceSettled = true }
+            }
     }
 }
 
@@ -682,9 +698,11 @@ private struct OpenNOWDebugDynamicTypeModifier: ViewModifier {
 
 extension View {
     /// Applies the whole theme in one place: the token environment, the accent tint for system
-    /// controls, and the appearance (nil follows the system).
-    func openNowTheme(_ settings: AppSettings) -> some View {
-        modifier(OpenNOWThemeModifier(settings: settings))
+    /// controls, and the appearance (nil follows the system). `darkSurfaceCovers` is true while
+    /// an always-dark surface (the queue) covers the whole window: the window turns dark under
+    /// it, so the status bar is drawn light.
+    func openNowTheme(_ settings: AppSettings, darkSurfaceCovers: Bool = false) -> some View {
+        modifier(OpenNOWThemeModifier(settings: settings, darkSurfaceCovers: darkSurfaceCovers))
     }
 }
 

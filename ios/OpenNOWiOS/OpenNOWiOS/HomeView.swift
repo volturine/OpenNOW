@@ -1403,19 +1403,21 @@ struct ErrorBannerView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
+                .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(theme.warningText)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(message)
-                    .font(.footnote)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.label)
                     .fixedSize(horizontal: false, vertical: true)
                 if let code = failure?.code {
                     // Selectable so it can be pasted into a report, small so it never competes
                     // with the sentence above it.
                     Text(code)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.tertiary)
+                        .font(OpenNOWFont.mono(11, bold: false, relativeTo: .caption2))
+                        .foregroundStyle(theme.textMuted)
                         .textSelection(.enabled)
                 }
             }
@@ -1424,7 +1426,8 @@ struct ErrorBannerView: View {
 
             if let failure, let label = failure.recovery.label, let onRecover {
                 Button(label) { onRecover(failure.recovery) }
-                    .font(.footnote.weight(.semibold))
+                    .font(OpenNOWFont.nunito(13, .extraBold, relativeTo: .footnote))
+                    .foregroundStyle(theme.focus)
                     .buttonStyle(.borderless)
                     .minimumHitTarget()
             } else if let onDismiss {
@@ -1432,17 +1435,18 @@ struct ErrorBannerView: View {
                     onDismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold))
+                        .font(.system(size: 11, weight: .bold))
                         .minimumHitTarget()
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textMuted)
                 .accessibilityLabel("Dismiss")
             }
         }
         .padding(isPlain ? 0 : 12)
-        .background(isPlain ? Color.clear : theme.warningText.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(isPlain ? Color.clear : theme.warningText.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 
@@ -2731,8 +2735,9 @@ struct GameArtworkLoadingPlaceholder: View {
     /// 26-point queue thumbnail and a 54-point detail hero both get proportionate lettering.
     private var monogram: some View {
         VStack(spacing: 3) {
+            // Fixed sizes: the lettering is drawn to the card, which does not grow with Dynamic Type.
             Text(initials)
-                .font(.system(size: max(17, iconSize * 0.62), weight: .semibold, design: .rounded))
+                .font(.custom(NunitoWeight.black.rawValue, fixedSize: max(17, iconSize * 0.62)))
                 .foregroundStyle(theme.mediaForeground.opacity(0.32))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)

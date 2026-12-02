@@ -153,9 +153,6 @@
     "%lld users" : {
 
     },
-    "%lld%%" : {
-
-    },
     "%lldm" : {
 
     },
@@ -603,6 +600,9 @@
     "Decoders, network logs, and problem reports" : {
 
     },
+    "Description" : {
+
+    },
     "Details" : {
 
     },
@@ -761,9 +761,6 @@
 
     },
     "Filter and sort: %@" : {
-
-    },
-    "Filter by source, path or status" : {
 
     },
     "Find Game" : {
@@ -1059,6 +1056,9 @@
     "Layout" : {
 
     },
+    "Layout removed" : {
+
+    },
     "Learn Button" : {
 
     },
@@ -1266,6 +1266,9 @@
 
     },
     "No Usage Analytics" : {
+
+    },
+    "No layouts found" : {
 
     },
     "No other resumable sessions found." : {

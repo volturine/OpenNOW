@@ -7246,7 +7246,8 @@ final class OpenNOWStore: ObservableObject {
                     headline: "In queue",
                     detail: position == 1 ? "A cloud rig is nearly ready" : "Queue #\(max(1, position))",
                     queueLabel: position == 1 ? "Soon" : "Q\(max(1, position))",
-                    queuePosition: max(1, position)
+                    queuePosition: max(1, position),
+                    focusHex: queueActivityFocusHex
                 )
             )
         }
@@ -10482,6 +10483,12 @@ final class OpenNOWStore: ObservableObject {
         syncTrackedSessionSurface()
     }
 
+    /// The Live Activity's progress tint: the theme's `focus` for a dark surface, because the
+    /// activity draws its own dark panel in either appearance.
+    private var queueActivityFocusHex: UInt32 {
+        OpenNOWTheme(settings: settings).dark.focus.hex
+    }
+
     private func syncTrackedSessionSurface() {
         let active = activeSession
         updateQueueTrend(for: active)
@@ -10494,7 +10501,8 @@ final class OpenNOWStore: ObservableObject {
         }
         persistActiveSession(active)
         persistActiveStreamSettings(active == nil ? nil : activeStreamSettings)
-        let state = settings.queueLiveActivitiesEnabled ? active.flatMap(queueActivityState(for:)) : nil
+        var state = settings.queueLiveActivitiesEnabled ? active.flatMap(queueActivityState(for:)) : nil
+        state?.focusHex = queueActivityFocusHex
         Task {
             await QueueLiveActivityManager.shared.sync(
                 sessionId: active?.id,
