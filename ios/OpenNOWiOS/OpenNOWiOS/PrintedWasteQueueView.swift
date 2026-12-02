@@ -174,7 +174,7 @@ func printedWasteRegionalURL(zoneId: String, title: String?, regions: [StreamReg
 struct PrintedWasteQueueView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var store: OpenNOWStore
 
     let game: CloudGame
@@ -511,7 +511,7 @@ struct PrintedWasteQueueView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
-            .tint(accent.color)
+            .tint(theme.focus)
             .disabled(selectedZoneUrl == nil)
 
             providerDefaultButton
@@ -736,7 +736,7 @@ struct PrintedWasteQueueView: View {
 
 private struct ZoneRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     let zone: PrintedWasteZone
     let title: String
     let alternateCount: Int
@@ -778,7 +778,7 @@ private struct ZoneRow: View {
 
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(isSelected ? accent.color : Color.secondary.opacity(0.35))
+                .foregroundStyle(isSelected ? theme.focus : Color.secondary.opacity(0.35))
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 6)

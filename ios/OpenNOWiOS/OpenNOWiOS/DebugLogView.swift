@@ -12,7 +12,7 @@ import UIKit
 /// `DiagnosticsSanitizer` before it is stored, so nothing sensitive can reach the screen either.
 struct DebugLogView: View {
     @EnvironmentObject private var store: OpenNOWStore
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     @State private var entries: [DiagnosticsTraceEntry] = []
     @State private var lifecycleEvents: [DebugLifecycleEvent] = []
     @State private var query = ""
@@ -41,7 +41,7 @@ struct DebugLogView: View {
                             HStack {
                                 Text(event.category.uppercased())
                                     .font(.caption2.weight(.bold))
-                                    .foregroundStyle(accent.color)
+                                    .foregroundStyle(theme.focus)
                                 Spacer()
                                 Text(event.timestamp, style: .time)
                                     .font(.caption2.monospacedDigit())
@@ -106,7 +106,7 @@ struct DebugLogView: View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Text(entry.statusCode > 0 ? "\(entry.statusCode)" : "—")
                 .font(.caption.monospaced().weight(.semibold))
-                .foregroundStyle(entry.failed ? OpenNOWPalette.statusPoor : accent.color)
+                .foregroundStyle(entry.failed ? OpenNOWPalette.statusPoor : theme.focus)
                 .frame(width: 34, alignment: .leading)
 
             VStack(alignment: .leading, spacing: 1) {

@@ -1105,7 +1105,8 @@ struct AppSettings: Codable, Equatable {
     var consoleHomeEnabled: Bool = false
     var compactGameCards: Bool = true
     var showGameStoreLabels: Bool = true
-    var catalogWallpaperEnabled: Bool = false
+    /// The custom background photo, used when `background` is `.custom`. Managed by
+    /// `CatalogWallpaperStorage`; the name predates the background setting.
     var catalogWallpaperFilename: String? = nil
     var streamTutorialCompleted: Bool = false
     var controllerTouchPromptDismissed: Bool = false
@@ -1130,10 +1131,31 @@ struct AppSettings: Codable, Equatable {
     // (`android/app/src/main/java/com/opencloudgaming/opennow/Models.kt`). Each one decodes with a
     // default so existing installs migrate without touching stored JSON.
 
-    // Appearance
-    var uiAccent: UIAccent = .openNow
-    var expressiveUI: Bool = true
-    var liveSelectedOutlines: Bool = true
+    // Appearance (desktop `appTheme`, `themePack`, `appAccentColor`, `themeAccentOverride`,
+    // `translucentUI`, `desktopBackground`, `desktopBackgroundOpacity`).
+    var appTheme: AppThemeMode = .auto
+    var themePack: String = ThemePack.nocturne.id
+    var themeAccent: ThemeAccent = .blue
+    /// False uses the theme pack's own accent; true uses `themeAccent`.
+    var themeAccentOverride: Bool = false
+    var translucentUI: Bool = false
+    var background: AppBackgroundStyle = .art
+    /// 0…1. Desktop stores 0…100 and defaults to 30.
+    var backgroundImageOpacity: Double = 0.30
+
+    /// What the accent pickers show and set.
+    var accentChoice: ThemeAccentChoice {
+        get { themeAccentOverride ? .accent(themeAccent) : .theme }
+        set {
+            switch newValue {
+            case .theme:
+                themeAccentOverride = false
+            case .accent(let accent):
+                themeAccent = accent
+                themeAccentOverride = true
+            }
+        }
+    }
 
     // Catalog presentation
     var showCardTitles: Bool = false
@@ -1141,7 +1163,6 @@ struct AppSettings: Codable, Equatable {
     /// the grid: the heart then appears only on games already favourited or on the focused card,
     /// and the long-press menu still reaches the toggle either way.
     var showFavoriteIconOnGameCards: Bool = false
-    var catalogWallpaperPreset: CatalogWallpaperPreset = .colorfulAbstract
 
     // Stream HUD
     /// Apple's own Metal performance HUD, drawn by the OS over the video layer. Off by default:
@@ -1236,7 +1257,6 @@ struct AppSettings: Codable, Equatable {
         case consoleHomeEnabled
         case compactGameCards
         case showGameStoreLabels
-        case catalogWallpaperEnabled
         case catalogWallpaperFilename
         case streamTutorialCompleted
         case controllerTouchPromptDismissed
@@ -1254,12 +1274,15 @@ struct AppSettings: Codable, Equatable {
         case favoriteGameIds
         case dismissedContinuePlaying
         case defaultGameVariantIds
-        case uiAccent
-        case expressiveUI
-        case liveSelectedOutlines
+        case appTheme
+        case themePack
+        case themeAccent
+        case themeAccentOverride
+        case translucentUI
+        case background
+        case backgroundImageOpacity
         case showCardTitles
         case showFavoriteIconOnGameCards
-        case catalogWallpaperPreset
         case streamStatsMetrics
         case hideStreamButtons
         case streamKeyboardButtonPosition
@@ -1287,6 +1310,15 @@ struct AppSettings: Codable, Equatable {
         case analyticsOptOut
         case analyticsConsentAsked
         case appLanguage
+    }
+
+    /// Keys this type no longer writes. They are read once, to migrate installs that stored them.
+    private enum LegacyKeys: String, CodingKey {
+        case uiAccent
+        case expressiveUI
+        case liveSelectedOutlines
+        case catalogWallpaperEnabled
+        case catalogWallpaperPreset
     }
 
     init(
@@ -1369,7 +1401,6 @@ struct AppSettings: Codable, Equatable {
         consoleHomeEnabled = try container.decodeIfPresent(Bool.self, forKey: .consoleHomeEnabled) ?? false
         compactGameCards = try container.decodeIfPresent(Bool.self, forKey: .compactGameCards) ?? true
         showGameStoreLabels = try container.decodeIfPresent(Bool.self, forKey: .showGameStoreLabels) ?? true
-        catalogWallpaperEnabled = try container.decodeIfPresent(Bool.self, forKey: .catalogWallpaperEnabled) ?? false
         catalogWallpaperFilename = try container.decodeIfPresent(String.self, forKey: .catalogWallpaperFilename)
         streamTutorialCompleted = try container.decodeIfPresent(Bool.self, forKey: .streamTutorialCompleted) ?? false
         controllerTouchPromptDismissed = try container.decodeIfPresent(Bool.self, forKey: .controllerTouchPromptDismissed) ?? false
@@ -1391,12 +1422,32 @@ struct AppSettings: Codable, Equatable {
         dismissedContinuePlaying = try container.decodeIfPresent([String: String].self, forKey: .dismissedContinuePlaying) ?? [:]
         defaultGameVariantIds = try container.decodeIfPresent([String: String].self, forKey: .defaultGameVariantIds) ?? [:]
 
-        uiAccent = try container.decodeIfPresent(UIAccent.self, forKey: .uiAccent) ?? .openNow
-        expressiveUI = try container.decodeIfPresent(Bool.self, forKey: .expressiveUI) ?? true
-        liveSelectedOutlines = try container.decodeIfPresent(Bool.self, forKey: .liveSelectedOutlines) ?? true
+        let legacy = try decoder.container(keyedBy: LegacyKeys.self)
+        appTheme = (try? container.decodeIfPresent(AppThemeMode.self, forKey: .appTheme)) ?? .auto
+        themePack = (try? container.decodeIfPresent(String.self, forKey: .themePack)) ?? ThemePack.nocturne.id
+        translucentUI = (try? container.decodeIfPresent(Bool.self, forKey: .translucentUI)) ?? false
+        if container.contains(.themeAccentOverride) || container.contains(.themeAccent) {
+            themeAccent = (try? container.decodeIfPresent(ThemeAccent.self, forKey: .themeAccent)) ?? .blue
+            themeAccentOverride = (try? container.decodeIfPresent(Bool.self, forKey: .themeAccentOverride)) ?? false
+        } else if let migrated = Self.migratedAccent(
+            legacyAccent: try? legacy.decodeIfPresent(String.self, forKey: .uiAccent)
+        ) {
+            themeAccent = migrated
+            themeAccentOverride = true
+        }
+        if container.contains(.background) {
+            background = (try? container.decodeIfPresent(AppBackgroundStyle.self, forKey: .background)) ?? .art
+        } else {
+            background = Self.migratedBackground(
+                wallpaperEnabled: (try? legacy.decodeIfPresent(Bool.self, forKey: .catalogWallpaperEnabled)) ?? false,
+                filename: catalogWallpaperFilename,
+                preset: try? legacy.decodeIfPresent(String.self, forKey: .catalogWallpaperPreset)
+            )
+        }
+        backgroundImageOpacity = min(max(
+            (try? container.decodeIfPresent(Double.self, forKey: .backgroundImageOpacity)) ?? 0.30, 0), 1)
         showCardTitles = try container.decodeIfPresent(Bool.self, forKey: .showCardTitles) ?? false
         showFavoriteIconOnGameCards = try container.decodeIfPresent(Bool.self, forKey: .showFavoriteIconOnGameCards) ?? false
-        catalogWallpaperPreset = try container.decodeIfPresent(CatalogWallpaperPreset.self, forKey: .catalogWallpaperPreset) ?? .colorfulAbstract
         streamStatsMetrics = try container.decodeIfPresent(StreamStatsMetrics.self, forKey: .streamStatsMetrics) ?? .default
         hideStreamButtons = try container.decodeIfPresent(Bool.self, forKey: .hideStreamButtons) ?? false
         streamKeyboardButtonPosition = try container.decodeIfPresent(NormalizedPoint.self, forKey: .streamKeyboardButtonPosition) ?? .trailingCenter
@@ -1461,6 +1512,29 @@ struct AppSettings: Codable, Equatable {
         streamerPreferences: .default,
         favoriteGameIds: []
     )
+
+    /// The accent an install chose before theme accents existed. Nil keeps the theme's own
+    /// accent: the old default (`openNow`), or a value this build does not know.
+    static func migratedAccent(legacyAccent: String?) -> ThemeAccent? {
+        switch legacyAccent {
+        case "pixel": return .blue
+        case "hotPink": return .rose
+        case "lime": return .green
+        case "coral": return .coral
+        case "violet": return .violet
+        // The olive iOS shipped with first (`#75B800`). Green is the nearest accent.
+        case "classic": return .green
+        default: return nil
+        }
+    }
+
+    /// The background an install had before the background setting existed: the catalog
+    /// wallpaper switch, its preset and the custom photo.
+    static func migratedBackground(wallpaperEnabled: Bool, filename: String?, preset: String?) -> AppBackgroundStyle {
+        guard wallpaperEnabled else { return .art }
+        if filename != nil { return .custom }
+        return preset == "absolute-cinema" ? .solid : .gradient
+    }
 
     func isContinuePlayingDismissed(_ game: CloudGame) -> Bool {
         guard let lastPlayed = game.lastPlayedDate else { return false }

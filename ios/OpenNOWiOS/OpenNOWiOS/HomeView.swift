@@ -633,42 +633,52 @@ struct CachedRemoteImage<Content: View, Placeholder: View, Failure: View>: View 
     }
 }
 
+/// The background behind the catalog pages, per `AppSettings.background`. Game art arrives with
+/// the redesign's screen background; until then it shows the plain shell, as "off" did before.
 struct CatalogWallpaperBackdrop: View {
-    let isEnabled: Bool
+    let background: AppBackgroundStyle
     let managedFilename: String?
-    /// Ignored when a custom image is set — a chosen photo always wins over a preset.
-    var preset: CatalogWallpaperPreset = .colorfulAbstract
+    let imageOpacity: Double
 
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var image: UIImage?
+
+    init(settings: AppSettings) {
+        background = settings.background
+        managedFilename = settings.catalogWallpaperFilename
+        imageOpacity = settings.backgroundImageOpacity
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let targetPixelSize = imageTargetPixelSize(for: proxy.size)
-            let loadID = "\(isEnabled)-\(managedFilename ?? "gradient")-\((targetPixelSize + 159) / 160)"
-            Group {
-                if isEnabled {
-                    ZStack {
-                        if let image {
-                            Image(uiImage: image)
-                                .resizable()
-                                .scaledToFill()
-                                .transition(.opacity)
-                        } else {
-                            presetGradient
-                        }
-
-                        LinearGradient(
-                            colors: [
-                                Color(uiColor: .systemBackground).opacity(0.34),
-                                Color(uiColor: .systemBackground).opacity(0.72)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
+            let loadID = "\(background.rawValue)-\(managedFilename ?? "none")-\((targetPixelSize + 159) / 160)"
+            ZStack {
+                theme.shell
+                switch background {
+                case .art, .solid:
+                    EmptyView()
+                case .gradient:
+                    // `DesktopBackdrop.qml`: the accent at 22 % fading out by 40 % of the height.
+                    LinearGradient(
+                        stops: [
+                            .init(color: theme.focus.opacity(0.22), location: 0),
+                            .init(color: theme.focus.opacity(0), location: 0.4)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                case .custom:
+                    if let image {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .opacity(reduceTransparency ? imageOpacity / 2 : imageOpacity)
+                            .transition(.opacity)
                     }
-                    .clipped()
-                } else {
-                    Color(uiColor: .systemBackground)
                 }
             }
             .task(id: loadID) {
@@ -679,35 +689,9 @@ struct CatalogWallpaperBackdrop: View {
         .allowsHitTesting(false)
     }
 
-    /// Three built-in backdrops. They sit behind box art the whole time, so all of them stay
-    /// dark and low-contrast — a wallpaper that competes with the artwork is a wallpaper that
-    /// makes the catalog harder to scan.
-    private var presetGradient: LinearGradient {
-        switch preset {
-        case .colorfulAbstract:
-            return LinearGradient(
-                colors: [
-                    UIAccent.openNow.onDarkColor.opacity(0.55),
-                    Color(hex: 0x1B3A6B).opacity(0.75),
-                    Color(hex: 0x0A0E14)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        case .original:
-            return brandGradient
-        case .absoluteCinema:
-            return LinearGradient(
-                colors: [Color(hex: 0x101215), Color(hex: 0x05070A)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-    }
-
     @MainActor
     private func loadManagedWallpaper(targetPixelSize: Int) async {
-        guard isEnabled,
+        guard background == .custom,
               let url = CatalogWallpaperStorage.wallpaperURL(for: managedFilename) else {
             image = nil
             return
@@ -736,6 +720,7 @@ extension CatalogGameSort {
 }
 
 struct HomeView: View {
+    @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var store: OpenNOWStore
     @State private var pendingLaunchRequest: GameLaunchRequest?
     @State private var selectedGameForDetails: CloudGame?
@@ -771,11 +756,7 @@ struct HomeView: View {
             .navigationTitle("Store")
             .navigationBarTitleDisplayMode(.inline)
             .background {
-                CatalogWallpaperBackdrop(
-                    isEnabled: store.settings.catalogWallpaperEnabled,
-                    managedFilename: store.settings.catalogWallpaperFilename,
-                    preset: store.settings.catalogWallpaperPreset
-                )
+                CatalogWallpaperBackdrop(settings: store.settings)
             }
         }
         .presentGameDetailsSheet(selectedGame: $selectedGameForDetails, store: store) { game, option in
@@ -815,7 +796,7 @@ struct HomeView: View {
                     touchControlsOnly = false
                 }
                 .buttonStyle(.borderedProminent)
-                .tint(brandAccent)
+                .tint(theme.focus)
             }
         }
     }
@@ -1477,6 +1458,7 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
 }
 
 private struct GameCatalogGridCard: View {
+    @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var controllerShortcuts: CatalogControllerShortcutCoordinator
     @Environment(\.gameDetailsTransition) private var detailsTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1632,7 +1614,7 @@ private struct GameCatalogGridCard: View {
                         .foregroundStyle(Color.white)
                         .artworkControlChip(
                             diameter: controlSize,
-                            fill: brandAccent.opacity(canLaunch ? 0.96 : 0.45)
+                            fill: theme.focus.opacity(canLaunch ? 0.96 : 0.45)
                         )
                         .minimumHitTarget()
                 }
@@ -1714,6 +1696,7 @@ private struct CatalogControllerShortcutHint: View {
 }
 
 private struct GameCatalogPosterContent: View {
+    @Environment(\.openNowTheme) private var theme
     let game: CloudGame
     let subtitle: String?
     let badgeSystemImage: String?
@@ -1742,7 +1725,7 @@ private struct GameCatalogPosterContent: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(
-                    isFocused ? brandAccent : Color.white.opacity(0.10),
+                    isFocused ? theme.focus : Color.white.opacity(0.10),
                     lineWidth: isFocused ? 2 : 1
                 )
         )
@@ -1752,7 +1735,7 @@ private struct GameCatalogPosterContent: View {
     }
 
     private var badgeBackgroundColor: Color {
-        badgeSystemImage == "heart.fill" ? .red : brandAccent
+        badgeSystemImage == "heart.fill" ? .red : theme.focus
     }
 }
 
@@ -1905,6 +1888,7 @@ struct GameBannerButton: View {
 }
 
 struct GameVerticalBannerCard: View {
+    @Environment(\.openNowTheme) private var theme
     let game: CloudGame
     let subtitle: String?
     let badgeSystemImage: String?
@@ -1961,7 +1945,7 @@ struct GameVerticalBannerCard: View {
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .stroke(
-                    isFocused ? brandAccent : Color.white.opacity(0.10),
+                    isFocused ? theme.focus : Color.white.opacity(0.10),
                     lineWidth: isFocused ? 2 : 1
                 )
         )
@@ -1970,11 +1954,12 @@ struct GameVerticalBannerCard: View {
     }
 
     private var badgeBackgroundColor: Color {
-        badgeSystemImage == "heart.fill" ? .red : brandAccent
+        badgeSystemImage == "heart.fill" ? .red : theme.focus
     }
 }
 
 private struct GameLaunchDetailsArtworkCard: View {
+    @Environment(\.openNowTheme) private var theme
     let game: CloudGame
     let subtitle: String?
     let badgeSystemImage: String?
@@ -2030,7 +2015,7 @@ private struct GameLaunchDetailsArtworkCard: View {
     }
 
     private var badgeBackgroundColor: Color {
-        badgeSystemImage == "heart.fill" ? .red : brandAccent
+        badgeSystemImage == "heart.fill" ? .red : theme.focus
     }
 }
 
@@ -2563,6 +2548,7 @@ private struct ComingNextCarousel: View {
 }
 
 private struct ComingNextHeroCard: View {
+    @Environment(\.openNowTheme) private var theme
     @Environment(\.gameDetailsTransition) private var detailsTransition
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var detailsSourceID = UUID()
@@ -2628,7 +2614,7 @@ private struct ComingNextHeroCard: View {
         .frame(height: 210)
         .clipShape(shape)
         .overlay(
-            shape.stroke(isVisuallyFocused ? brandAccent : Color.white.opacity(0.12), lineWidth: isVisuallyFocused ? 2 : 1)
+            shape.stroke(isVisuallyFocused ? theme.focus : Color.white.opacity(0.12), lineWidth: isVisuallyFocused ? 2 : 1)
         )
         .scaleEffect(isVisuallyFocused && !reduceMotion ? 1.012 : 1)
         .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isVisuallyFocused)
@@ -2891,6 +2877,7 @@ struct GameCardView: View {
 }
 
 struct GameLaunchDetailsSheet: View {
+    @Environment(\.openNowTheme) private var theme
     let game: CloudGame
     let onLaunch: (GameLaunchOption?) -> Void
     @EnvironmentObject private var store: OpenNOWStore
@@ -3178,7 +3165,7 @@ struct GameLaunchDetailsSheet: View {
                                 }
                             }
                             .padding(10)
-                            .background(option.id == selectedOption?.id ? brandAccent.opacity(0.10) : Color.secondary.opacity(0.06),
+                            .background(option.id == selectedOption?.id ? theme.focus.opacity(0.10) : Color.secondary.opacity(0.06),
                                 in: RoundedRectangle(cornerRadius: 12))
                         }
                         .buttonStyle(.plain)
@@ -3234,7 +3221,7 @@ struct GameLaunchDetailsSheet: View {
                     .frame(minWidth: 46, minHeight: 46)
             }
             .gameDetailsActionStyle()
-            .tint(store.isFavorite(game) ? .red : brandAccent)
+            .tint(store.isFavorite(game) ? .red : theme.focus)
             .accessibilityLabel(store.isFavorite(game) ? "Remove from favorites" : "Add to favorites")
 
             Button(action: primaryPlay) {
@@ -3245,7 +3232,7 @@ struct GameLaunchDetailsSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .gameDetailsActionStyle(prominent: true)
-            .tint(brandAccent)
+            .tint(theme.focus)
             .disabled(launchUnavailableMessage != nil)
 
             if launcherOptions.count > 1 {
@@ -3339,6 +3326,7 @@ struct GameLaunchDetailsSheet: View {
 }
 
 struct GameLauncherSelectionSheet: View {
+    @Environment(\.openNowTheme) private var theme
     let game: CloudGame
     let onLaunch: (GameLaunchOption) -> Void
 
@@ -3430,7 +3418,7 @@ struct GameLauncherSelectionSheet: View {
                             .padding(.vertical, 12)
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(brandAccent)
+                    .tint(theme.focus)
                     .disabled(selectedOption == nil)
                     .padding(.horizontal, 20)
                     .padding(.top, 12)
@@ -3449,6 +3437,7 @@ struct GameLauncherSelectionSheet: View {
 }
 
 private struct LauncherOptionRow: View {
+    @Environment(\.openNowTheme) private var theme
     let option: GameLaunchOption
     let selected: Bool
     let savedDefault: Bool
@@ -3478,7 +3467,7 @@ private struct LauncherOptionRow: View {
             if selected {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.title3)
-                    .foregroundStyle(brandAccent)
+                    .foregroundStyle(theme.focus)
             }
         }
         .padding(.vertical, 4)

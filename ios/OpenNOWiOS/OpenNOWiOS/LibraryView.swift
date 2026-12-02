@@ -48,11 +48,7 @@ struct LibraryView: View {
                 }
             }
             .background {
-                CatalogWallpaperBackdrop(
-                    isEnabled: store.settings.catalogWallpaperEnabled,
-                    managedFilename: store.settings.catalogWallpaperFilename,
-                    preset: store.settings.catalogWallpaperPreset
-                )
+                CatalogWallpaperBackdrop(settings: store.settings)
             }
             .sheet(isPresented: $showingAddGame) { AddLibraryGameSheet().environmentObject(store) }
             .sheet(isPresented: $showingFilters) { filterSheet }
@@ -658,7 +654,7 @@ private final class LibraryPresentationModel: ObservableObject {
 private struct LibraryGameTile: View, Equatable {
     @EnvironmentObject private var shortcuts: CatalogControllerShortcutCoordinator
     @Environment(\.gameDetailsTransition) private var transition
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focused: Bool
     @State private var legacyFocused = false
@@ -738,7 +734,7 @@ private struct LibraryGameTile: View, Equatable {
             }
             .overlay {
                 RoundedRectangle(cornerRadius: OpenNOWRadius.md, style: .continuous)
-                    .strokeBorder(isFocused ? accent.color : OpenNOWPalette.hairline, lineWidth: isFocused ? 2 : 0.5)
+                    .strokeBorder(isFocused ? theme.focus : OpenNOWPalette.hairline, lineWidth: isFocused ? 2 : 0.5)
             }
             .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isFocused)
     }

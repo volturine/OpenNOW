@@ -180,6 +180,14 @@
 		F8B5E56A5B93D3AE73D6EFB6 /* NVST/Rtsp/NvstCapturedAnnounce.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A0B13D14AF4D1040EF93B3C /* NVST/Rtsp/NvstCapturedAnnounce.swift */; };
 		F964DD4FE2590801E3472915 /* NVST/BifrostFree/NvstBundleIceProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBCA5BA8106302557EEF25E /* NVST/BifrostFree/NvstBundleIceProbe.swift */; };
 		F9A9C3EE21AAF5CCA115D442 /* NVST/BifrostFree/NvstGamepadPacket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FE573C98A2F7AD2DB1B7DB8 /* NVST/BifrostFree/NvstGamepadPacket.swift */; };
+		FA1700000000000000000001 /* Nunito-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000011 /* Nunito-SemiBold.ttf */; };
+		FA1700000000000000000002 /* Nunito-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000012 /* Nunito-Bold.ttf */; };
+		FA1700000000000000000003 /* Nunito-ExtraBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000013 /* Nunito-ExtraBold.ttf */; };
+		FA1700000000000000000004 /* Nunito-Black.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000014 /* Nunito-Black.ttf */; };
+		FA1700000000000000000005 /* IBMPlexMono-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000015 /* IBMPlexMono-Medium.ttf */; };
+		FA1700000000000000000006 /* IBMPlexMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000016 /* IBMPlexMono-Bold.ttf */; };
+		FA1700000000000000000007 /* OFL-Nunito.txt in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000017 /* OFL-Nunito.txt */; };
+		FA1700000000000000000008 /* OFL-IBMPlexMono.txt in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000018 /* OFL-IBMPlexMono.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -398,6 +406,14 @@
 		F1B8223C29C059220609FCB2 /* NVST/BifrostFree/NvstInboundCounters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVST/BifrostFree/NvstInboundCounters.swift; sourceTree = "<group>"; };
 		F4E213C546018D253281F041 /* NVST/Native/NvstAudioSendPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVST/Native/NvstAudioSendPipeline.swift; sourceTree = "<group>"; };
 		F8DDDAAAA76FF39164F42DD9 /* NVST/Native/NvstAudioJitterBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVST/Native/NvstAudioJitterBuffer.swift; sourceTree = "<group>"; };
+		FA1700000000000000000011 /* Nunito-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Nunito-SemiBold.ttf; sourceTree = "<group>"; };
+		FA1700000000000000000012 /* Nunito-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Nunito-Bold.ttf; sourceTree = "<group>"; };
+		FA1700000000000000000013 /* Nunito-ExtraBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Nunito-ExtraBold.ttf; sourceTree = "<group>"; };
+		FA1700000000000000000014 /* Nunito-Black.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = Nunito-Black.ttf; sourceTree = "<group>"; };
+		FA1700000000000000000015 /* IBMPlexMono-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = IBMPlexMono-Medium.ttf; sourceTree = "<group>"; };
+		FA1700000000000000000016 /* IBMPlexMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = IBMPlexMono-Bold.ttf; sourceTree = "<group>"; };
+		FA1700000000000000000017 /* OFL-Nunito.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL-Nunito.txt; sourceTree = "<group>"; };
+		FA1700000000000000000018 /* OFL-IBMPlexMono.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL-IBMPlexMono.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -586,6 +602,7 @@
 				DE000000000000000000001A /* Localizable.xcstrings */,
 				0A1B2C3D4E5F6A7B8C9D2004 /* Assets.xcassets */,
 				AC5BF1AD228C4856A3DA4ECD /* AppIcon.icon */,
+				FA1700000000000000000020 /* Fonts */,
 			);
 			path = OpenNOWiOS;
 			sourceTree = "<group>";
@@ -643,6 +660,21 @@
 				A184D3000000000000000002 /* SessionLimitTests.swift */,
 			);
 			path = OpenNOWiOSTests;
+			sourceTree = "<group>";
+		};
+		FA1700000000000000000020 /* Fonts */ = {
+			isa = PBXGroup;
+			children = (
+				FA1700000000000000000011 /* Nunito-SemiBold.ttf */,
+				FA1700000000000000000012 /* Nunito-Bold.ttf */,
+				FA1700000000000000000013 /* Nunito-ExtraBold.ttf */,
+				FA1700000000000000000014 /* Nunito-Black.ttf */,
+				FA1700000000000000000015 /* IBMPlexMono-Medium.ttf */,
+				FA1700000000000000000016 /* IBMPlexMono-Bold.ttf */,
+				FA1700000000000000000017 /* OFL-Nunito.txt */,
+				FA1700000000000000000018 /* OFL-IBMPlexMono.txt */,
+			);
+			path = Fonts;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -754,6 +786,14 @@
 				AC5BF1AD228C4856A3DA4ECC /* AppIcon.icon in Resources */,
 				EE0000000000000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 				DE000000000000000000000A /* Localizable.xcstrings in Resources */,
+				FA1700000000000000000001 /* Nunito-SemiBold.ttf in Resources */,
+				FA1700000000000000000002 /* Nunito-Bold.ttf in Resources */,
+				FA1700000000000000000003 /* Nunito-ExtraBold.ttf in Resources */,
+				FA1700000000000000000004 /* Nunito-Black.ttf in Resources */,
+				FA1700000000000000000005 /* IBMPlexMono-Medium.ttf in Resources */,
+				FA1700000000000000000006 /* IBMPlexMono-Bold.ttf in Resources */,
+				FA1700000000000000000007 /* OFL-Nunito.txt in Resources */,
+				FA1700000000000000000008 /* OFL-IBMPlexMono.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

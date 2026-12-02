@@ -4,6 +4,26 @@ import SwiftUI
 import UIKit
 #endif
 
+#if DEBUG
+/// Launch arguments that change how the whole app renders, for screenshots and checks.
+/// `--opennow-appearance=light|dark` overrides `appTheme` for the run without saving it;
+/// `--opennow-dynamic-type=<DynamicTypeSize case>` (for example `accessibility3`) fixes the
+/// text size. Both are applied by `openNowTheme(_:)`.
+enum OpenNOWDebugLaunchOptions {
+    static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
+
+    static let dynamicTypeSize: DynamicTypeSize? = value(for: "--opennow-dynamic-type").flatMap { name in
+        DynamicTypeSize.allCases.first { String(describing: $0) == name }
+    }
+
+    private static func value(for name: String) -> String? {
+        ProcessInfo.processInfo.arguments
+            .first { $0.hasPrefix(name + "=") }
+            .map { String($0.dropFirst(name.count + 1)) }
+    }
+}
+#endif
+
 struct ContentView: View {
     @EnvironmentObject private var store: OpenNOWStore
     @AppStorage("OpenNOW.iOS.setupCompletedVersion") private var setupCompletedVersion = 0
@@ -111,7 +131,7 @@ struct ContentView: View {
 private struct IntroSetupView: View {
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     @State private var step = Step.welcome
     let onFinish: () -> Void
 
@@ -155,11 +175,7 @@ private struct IntroSetupView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                CatalogWallpaperBackdrop(
-                    isEnabled: store.settings.catalogWallpaperEnabled,
-                    managedFilename: store.settings.catalogWallpaperFilename,
-                    preset: store.settings.catalogWallpaperPreset
-                )
+                CatalogWallpaperBackdrop(settings: store.settings)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 26) {
                         header
@@ -195,7 +211,7 @@ private struct IntroSetupView: View {
             HStack(spacing: 5) {
                 ForEach(Step.allCases, id: \.rawValue) { candidate in
                     Capsule()
-                        .fill(candidate.rawValue <= step.rawValue ? accent.color : Color.secondary.opacity(0.2))
+                        .fill(candidate.rawValue <= step.rawValue ? theme.focus : Color.secondary.opacity(0.2))
                         .frame(height: 4)
                 }
             }
@@ -204,7 +220,7 @@ private struct IntroSetupView: View {
                     .font(.system(size: 25, weight: .semibold))
                     .foregroundStyle(.tint)
                     .frame(width: 56, height: 56)
-                    .background(accent.color.opacity(0.13), in: RoundedRectangle(cornerRadius: 17))
+                    .background(theme.focus.opacity(0.13), in: RoundedRectangle(cornerRadius: 17))
                 VStack(alignment: .leading, spacing: 5) {
                     Text(step.title).font(.system(.largeTitle, design: .rounded, weight: .bold))
                     Text(step.subtitle).font(.subheadline).foregroundStyle(.secondary)
@@ -228,21 +244,23 @@ private struct IntroSetupView: View {
         case .appearance:
             introCard {
                 Text("Accent").font(.headline)
-                Picker("Accent", selection: $store.settings.uiAccent) {
-                    ForEach(UIAccent.allCases) { accent in
-                        Text(accent.label).tag(accent)
+                Picker("Accent", selection: $store.settings.accentChoice) {
+                    ForEach(ThemeAccentChoice.allCases) { choice in
+                        Text(choice.label).tag(choice)
                     }
                 }
                 .pickerStyle(.menu)
-                Toggle("Catalog wallpaper", isOn: $store.settings.catalogWallpaperEnabled)
-                if store.settings.catalogWallpaperEnabled {
-                    Picker("Wallpaper", selection: $store.settings.catalogWallpaperPreset) {
-                        ForEach(CatalogWallpaperPreset.allCases) { preset in
-                            Text(preset.label).tag(preset)
-                        }
+                Text("Background").font(.headline)
+                Picker("Background", selection: $store.settings.background) {
+                    // A custom photo is chosen in Settings; offer it here only once one exists.
+                    ForEach(AppBackgroundStyle.allCases.filter {
+                        $0 != .custom || store.settings.background == .custom
+                            || store.settings.catalogWallpaperFilename != nil
+                    }) { style in
+                        Text(style.label).tag(style)
                     }
-                    .pickerStyle(.menu)
                 }
+                .pickerStyle(.menu)
             }
         case .streaming:
             introCard {
@@ -267,7 +285,7 @@ private struct IntroSetupView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
-                        .background(accent.color.opacity(store.settings.streamPreset == preset ? 0.12 : 0.04),
+                        .background(theme.focus.opacity(store.settings.streamPreset == preset ? 0.12 : 0.04),
                                     in: RoundedRectangle(cornerRadius: 12))
                     }
                     .buttonStyle(.plain)
@@ -285,7 +303,7 @@ private struct IntroSetupView: View {
             }
         case .ready:
             introCard {
-                summaryRow("Appearance", value: store.settings.uiAccent.label)
+                summaryRow("Appearance", value: store.settings.accentChoice.label)
                 summaryRow("Streaming", value: store.settings.streamPreset.label)
                 summaryRow("Touch", value: store.settings.fingerMouseEnabled ? "Finger mouse" : "Off")
                 summaryRow("Stream status", value: store.settings.showStatsOverlay ? "Visible" : "Hidden")
@@ -361,9 +379,11 @@ private struct IntroSetupView: View {
 }
 
 private struct SplashView: View {
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         ZStack {
-            appBackground
+            theme.shell
             VStack(spacing: 16) {
                 BrandLogoView(size: 88)
                 Text("OpenNOW")
@@ -377,6 +397,7 @@ private struct SplashView: View {
 }
 
 struct MainTabView: View {
+    @Environment(\.openNowTheme) private var theme
     private enum Tab: String, CaseIterable, Hashable {
         case home
         case browse
@@ -628,7 +649,7 @@ struct MainTabView: View {
                     .tag(tab)
             }
         }
-        .tint(brandAccent)
+        .tint(theme.focus)
     }
 
     private var sidebarSurface: some View {
@@ -665,7 +686,7 @@ struct MainTabView: View {
                 .id(selectedTab)
         }
         .navigationSplitViewStyle(.balanced)
-        .tint(brandAccent)
+        .tint(theme.focus)
     }
 
     @ViewBuilder
@@ -1067,40 +1088,6 @@ extension View {
     func numericQueueTransition(value: Int) -> some View {
         numericTextTransition(value: value)
     }
-}
-
-/// The default accent, and the fallback for views that have not yet been migrated to
-/// `@Environment(\.openNowAccent)`. Now matches the Android build's default (`#6AF0A0`); the
-/// previous olive is still available to users as the "Classic" accent in Settings → Interface.
-///
-/// New code should read the environment instead, so the user's choice is honoured. The root
-/// applies `.tint()` from the same value, which already carries most system controls.
-let brandAccent = UIAccent.openNow.color
-
-/// Gradient built from the accent so it tracks the user's choice where it is used dynamically.
-func brandGradient(for accent: UIAccent) -> LinearGradient {
-    LinearGradient(
-        colors: [accent.color, accent.color.opacity(0.55)],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-}
-
-let brandGradient = LinearGradient(
-    colors: [UIAccent.openNow.color, Color(hex: 0x00B78C)],
-    startPoint: .topLeading,
-    endPoint: .bottomTrailing
-)
-
-var appBackground: some View {
-    ZStack {
-        #if os(tvOS)
-        Color.black
-        #else
-        Color(.systemBackground)
-        #endif
-    }
-    .ignoresSafeArea()
 }
 
 #Preview {

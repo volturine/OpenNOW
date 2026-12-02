@@ -7,7 +7,7 @@ import VideoToolbox
 /// switching to H.265 and I don't know why" into a screen that answers the question — and gives a
 /// bug report something concrete to quote.
 struct CodecDiagnosticsView: View {
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
 
     private let report = NativeStreamCodecProbe.report()
 
@@ -76,7 +76,7 @@ struct CodecDiagnosticsView: View {
             )
             .labelStyle(.titleAndIcon)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(capability.launchSafe ? accent.color : OpenNOWPalette.statusPoor)
+            .foregroundStyle(capability.launchSafe ? theme.focus : OpenNOWPalette.statusPoor)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(capability.codec.rawValue.uppercased()) usable for streaming")
@@ -87,7 +87,7 @@ struct CodecDiagnosticsView: View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Image(systemName: passed ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .font(.footnote)
-                .foregroundStyle(passed ? accent.color : OpenNOWPalette.textMuted)
+                .foregroundStyle(passed ? theme.focus : OpenNOWPalette.textMuted)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)

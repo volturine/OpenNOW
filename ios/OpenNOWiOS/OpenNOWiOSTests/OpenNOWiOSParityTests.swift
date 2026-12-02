@@ -1577,7 +1577,6 @@ final class OpenNOWiOSParityTests: XCTestCase {
         }
         let store = OpenNOWStore()
         store.installDebugQueuePreview(position: 24)
-        store.settings.expressiveUI = false
 
         func capture<V: View>(_ name: String, _ view: V) async throws {
             window.rootViewController = UIHostingController(rootView: view)
@@ -4007,7 +4006,7 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertTrue(settings.showGameStoreLabels)
         XCTAssertTrue(settings.sessionCounterEnabled)
         XCTAssertFalse(settings.nerdMode)
-        XCTAssertFalse(settings.catalogWallpaperEnabled)
+        XCTAssertEqual(settings.background, .art)
         XCTAssertNil(settings.catalogWallpaperFilename)
         XCTAssertFalse(settings.streamTutorialCompleted)
         XCTAssertFalse(settings.controllerTouchPromptDismissed)
@@ -7313,5 +7312,187 @@ private final class RecordingNativeStreamInputSink: NativeStreamInputSink {
 
     func logInputEvent(_ message: String) {
         logMessages.append(message)
+    }
+}
+
+// MARK: - Redesign step 1a: theme, fonts and appearance migration
+
+extension OpenNOWiOSParityTests {
+    func testFontsAreRegistered() throws {
+        let names = ["Nunito-SemiBold", "Nunito-Bold", "Nunito-ExtraBold", "Nunito-Black",
+                     "IBMPlexMono-Medium", "IBMPlexMono-Bold"]
+        XCTAssertEqual(OpenNOWFont.bundledFaces, names)
+        for name in names {
+            XCTAssertNotNil(UIFont(name: name, size: 16), "\(name) is not registered")
+        }
+        let black = try XCTUnwrap(UIFont(name: NunitoWeight.black.rawValue, size: 16))
+        let traits = try XCTUnwrap(black.fontDescriptor.object(forKey: .traits) as? [UIFontDescriptor.TraitKey: Any])
+        let weight = try XCTUnwrap(traits[.weight] as? CGFloat)
+        XCTAssertGreaterThanOrEqual(weight, 0.5)
+    }
+
+    func testThemeTokensMatchDesktop() {
+        func assertColor(_ color: OpenNOWThemeColor, _ hex: UInt32, alpha: Double = 1,
+                         _ message: String, line: UInt = #line) {
+            XCTAssertEqual(color.hex, hex, "\(message) hex", line: line)
+            XCTAssertEqual(color.alpha, alpha, accuracy: 0.002, "\(message) alpha", line: line)
+        }
+
+        let theme = OpenNOWTheme()
+        let dark = theme.tokens(for: .dark)
+        let light = theme.tokens(for: .light)
+        XCTAssertFalse(dark.isLight)
+        XCTAssertTrue(light.isLight)
+
+        // Theme.qml / DesktopTokens.qml, Nocturne.
+        assertColor(dark.shell, 0x0B0F1A, "dark shell")
+        assertColor(light.shell, 0xEEF3FA, "light shell")
+        assertColor(dark.panel, 0x151B27, "dark panel")
+        assertColor(light.panel, 0xF7F9FC, "light panel")
+        assertColor(dark.face, 0xFFFFFF, "dark face")
+        assertColor(light.face, 0x111827, "light face")
+        assertColor(dark.faceText, 0x111827, "dark faceText")
+        assertColor(light.faceText, 0xFFFFFF, "light faceText")
+        assertColor(dark.seam, 0xFFFFFF, alpha: 0.14, "dark seam")
+        assertColor(light.seam, 0x0A0F1A, alpha: 0.14, "light seam")
+        assertColor(dark.textMuted, 0xFFFFFF, alpha: 0.64, "dark textMuted")
+        assertColor(light.textMuted, 0x0A0F1A, alpha: 0.64, "light textMuted")
+        assertColor(dark.raised, 0xFFFFFF, alpha: 0.078, "dark raised")
+        assertColor(light.raisedStrong, 0x0A0F1A, alpha: 0.12, "light raisedStrong")
+        assertColor(dark.glass, 0x0B0F1A, alpha: 0.72, "dark glass")
+        assertColor(light.glassStrong, 0xEEF3FA, alpha: 0.94, "light glassStrong")
+        assertColor(dark.focus, 0x7FD4FF, "dark focus")
+        assertColor(light.focus, 0x12638C, "light focus")
+        assertColor(dark.focusText, 0x111827, "dark focusText")
+        assertColor(light.focusText, 0xFFFFFF, "light focusText")
+
+        let translucent = OpenNOWTheme(translucent: true)
+        assertColor(translucent.dark.glass, 0x0B0F1A, alpha: 0.52, "translucent glass")
+        assertColor(translucent.dark.glassStrong, 0x0B0F1A, alpha: 0.74, "translucent glassStrong")
+
+        let accents: [(ThemeAccent, UInt32, UInt32)] = [
+            (.green, 0x6EE7B7, 0x126B4E), (.blue, 0x7FD4FF, 0x12638C), (.violet, 0xA78BFA, 0x7042BA),
+            (.rose, 0xFF8A9A, 0xAA285B), (.coral, 0xFF8A80, 0xA9362C), (.amber, 0xFFD166, 0x806017),
+            (.white, 0xFFFFFF, 0x374151)
+        ]
+        XCTAssertEqual(accents.map(\.0), ThemeAccent.allCases)
+        for (accent, darkHex, lightHex) in accents {
+            let overridden = OpenNOWTheme(accentOverride: accent)
+            assertColor(overridden.dark.focus, darkHex, "\(accent) dark")
+            assertColor(overridden.light.focus, lightHex, "\(accent) light")
+            // contrastText: every dark accent takes dark ink, every light accent takes white.
+            assertColor(overridden.dark.focusText, 0x111827, "\(accent) dark focusText")
+            assertColor(overridden.light.focusText, 0xFFFFFF, "\(accent) light focusText")
+        }
+
+        // Settings drive the theme: no override means the pack accent.
+        var settings = AppSettings.default
+        settings.themeAccent = .coral
+        XCTAssertEqual(OpenNOWTheme(settings: settings).dark.focus.hex, 0x7FD4FF)
+        settings.themeAccentOverride = true
+        XCTAssertEqual(OpenNOWTheme(settings: settings).dark.focus.hex, 0xFF8A80)
+        settings.themePack = "unknown-pack"
+        XCTAssertEqual(OpenNOWTheme(settings: settings).pack, .nocturne)
+    }
+
+    func testAccentMigrationMapsLegacyValues() throws {
+        func decode(_ json: String) throws -> AppSettings {
+            try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        }
+
+        let openNow = try decode(#"{"uiAccent":"openNow"}"#)
+        XCTAssertFalse(openNow.themeAccentOverride)
+        XCTAssertEqual(openNow.accentChoice, .theme)
+
+        let expected: [(String, ThemeAccent)] = [
+            ("pixel", .blue), ("hotPink", .rose), ("lime", .green), ("coral", .coral),
+            ("violet", .violet), ("classic", .green)
+        ]
+        for (legacy, accent) in expected {
+            let settings = try decode(#"{"uiAccent":"\#(legacy)"}"#)
+            XCTAssertTrue(settings.themeAccentOverride, legacy)
+            XCTAssertEqual(settings.themeAccent, accent, legacy)
+            XCTAssertEqual(settings.accentChoice, .accent(accent), legacy)
+        }
+
+        // Runs once: a stored new value wins over a leftover legacy key.
+        let alreadyMigrated = try decode(#"{"uiAccent":"hotPink","themeAccentOverride":false,"themeAccent":"amber"}"#)
+        XCTAssertFalse(alreadyMigrated.themeAccentOverride)
+        XCTAssertEqual(alreadyMigrated.themeAccent, .amber)
+
+        let fresh = try decode("{}")
+        XCTAssertEqual(fresh.appTheme, .auto)
+        XCTAssertEqual(fresh.themePack, "nocturne")
+        XCTAssertEqual(fresh.themeAccent, .blue)
+        XCTAssertFalse(fresh.themeAccentOverride)
+        XCTAssertFalse(fresh.translucentUI)
+    }
+
+    func testBackgroundMigration() throws {
+        func decode(_ json: String) throws -> AppSettings {
+            try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        }
+
+        let off = try decode(#"{"catalogWallpaperEnabled":false,"catalogWallpaperFilename":"a.jpg"}"#)
+        XCTAssertEqual(off.background, .art)
+        XCTAssertEqual(off.catalogWallpaperFilename, "a.jpg")
+
+        let custom = try decode(#"{"catalogWallpaperEnabled":true,"catalogWallpaperFilename":"a.jpg","catalogWallpaperPreset":"absolute-cinema"}"#)
+        XCTAssertEqual(custom.background, .custom)
+        XCTAssertEqual(custom.catalogWallpaperFilename, "a.jpg")
+        XCTAssertEqual(custom.backgroundImageOpacity, 0.30, accuracy: 0.0001)
+
+        let cinema = try decode(#"{"catalogWallpaperEnabled":true,"catalogWallpaperPreset":"absolute-cinema"}"#)
+        XCTAssertEqual(cinema.background, .solid)
+
+        let abstract = try decode(#"{"catalogWallpaperEnabled":true,"catalogWallpaperPreset":"colorful-abstract"}"#)
+        XCTAssertEqual(abstract.background, .gradient)
+
+        let original = try decode(#"{"catalogWallpaperEnabled":true,"catalogWallpaperPreset":"original"}"#)
+        XCTAssertEqual(original.background, .gradient)
+
+        let alreadyMigrated = try decode(#"{"catalogWallpaperEnabled":true,"background":"solid"}"#)
+        XCTAssertEqual(alreadyMigrated.background, .solid)
+    }
+
+    func testNewFieldsRoundTrip() throws {
+        var settings = AppSettings.default
+        settings.appTheme = .light
+        settings.themePack = "nocturne"
+        settings.accentChoice = .accent(.violet)
+        settings.translucentUI = true
+        settings.background = .custom
+        settings.backgroundImageOpacity = 0.45
+        settings.catalogWallpaperFilename = "custom.jpg"
+
+        let data = try JSONEncoder().encode(settings)
+        let restored = try JSONDecoder().decode(AppSettings.self, from: data)
+        // Decoding normalises unrelated fields, so compare the appearance fields themselves.
+        XCTAssertEqual(restored.appTheme, .light)
+        XCTAssertEqual(restored.themePack, "nocturne")
+        XCTAssertEqual(restored.accentChoice, .accent(.violet))
+        XCTAssertTrue(restored.translucentUI)
+        XCTAssertEqual(restored.background, .custom)
+        XCTAssertEqual(restored.backgroundImageOpacity, 0.45, accuracy: 0.0001)
+        XCTAssertEqual(restored.catalogWallpaperFilename, "custom.jpg")
+
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for legacyKey in ["uiAccent", "expressiveUI", "liveSelectedOutlines", "catalogWallpaperEnabled", "catalogWallpaperPreset"] {
+            XCTAssertNil(object[legacyKey], "\(legacyKey) is still encoded")
+        }
+        XCTAssertEqual(object["background"] as? String, "custom")
+        XCTAssertEqual(object["appTheme"] as? String, "light")
+
+        // Values from a newer build do not throw away the rest of the settings.
+        let unknown = try JSONDecoder().decode(AppSettings.self, from: Data(
+            #"{"appTheme":"sepia","themeAccent":"teal","background":"video","favoriteGameIds":["g"]}"#.utf8))
+        XCTAssertEqual(unknown.appTheme, .auto)
+        XCTAssertEqual(unknown.themeAccent, .blue)
+        XCTAssertEqual(unknown.background, .art)
+        XCTAssertEqual(unknown.favoriteGameIds, ["g"])
+
+        settings.accentChoice = .theme
+        XCTAssertFalse(settings.themeAccentOverride)
+        XCTAssertEqual(settings.themeAccent, .violet, "choosing Theme keeps the last override for later")
     }
 }

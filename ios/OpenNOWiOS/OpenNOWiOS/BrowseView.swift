@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct BrowseView: View {
+    @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var store: OpenNOWStore
     @State private var selectedGenre: String?
     @State private var selectedPlatform: String?
@@ -34,18 +35,14 @@ struct BrowseView: View {
                         clearFilters()
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(brandAccent)
+                    .tint(theme.focus)
                 }
             }
             .navigationTitle("Browse")
             .searchable(text: $store.searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search games")
             .refreshable { await store.refreshCatalog() }
             .background {
-                CatalogWallpaperBackdrop(
-                    isEnabled: store.settings.catalogWallpaperEnabled,
-                    managedFilename: store.settings.catalogWallpaperFilename,
-                    preset: store.settings.catalogWallpaperPreset
-                )
+                CatalogWallpaperBackdrop(settings: store.settings)
             }
         }
         .presentGameDetailsSheet(selectedGame: $selectedGameForDetails, store: store) { game, option in

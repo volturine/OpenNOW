@@ -6,8 +6,7 @@ import UIKit
 
 // MARK: - Colour primitives
 
-/// Hex helper so the token table below reads the same as the Android palette it mirrors
-/// (`android/app/src/main/java/com/opencloudgaming/opennow/ui/theme/Color.kt`).
+/// Hex helper so token tables read the same as the desktop QML they mirror.
 extension Color {
     init(hex: UInt32, opacity: Double = 1) {
         self.init(
@@ -20,167 +19,365 @@ extension Color {
     }
 }
 
-#if canImport(UIKit)
-private func dynamicColor(dark: UInt32, light: UInt32, opacity: Double = 1) -> Color {
-    Color(uiColor: UIColor { traits in
-        let hex = traits.userInterfaceStyle == .light ? light : dark
-        return UIColor(
+// MARK: - Theme
+
+/// One sRGB colour plus alpha, kept as numbers so the token table can be compared with the
+/// desktop's `Theme.qml` and `DesktopTokens.qml` in tests.
+struct OpenNOWThemeColor: Equatable, Hashable {
+    /// 0xRRGGBB.
+    let hex: UInt32
+    let alpha: Double
+
+    init(_ hex: UInt32, alpha: Double = 1) {
+        self.hex = hex
+        self.alpha = alpha
+    }
+
+    /// The same colour at another alpha (Qt's `Qt.rgba(c.r, c.g, c.b, alpha)`).
+    func opacity(_ alpha: Double) -> OpenNOWThemeColor {
+        OpenNOWThemeColor(hex, alpha: alpha)
+    }
+
+    var color: Color { Color(hex: hex, opacity: alpha) }
+
+    #if canImport(UIKit)
+    var uiColor: UIColor {
+        UIColor(
             red: CGFloat((hex >> 16) & 0xFF) / 255,
             green: CGFloat((hex >> 8) & 0xFF) / 255,
             blue: CGFloat(hex & 0xFF) / 255,
-            alpha: CGFloat(opacity)
+            alpha: CGFloat(alpha)
         )
-    })
+    }
+    #endif
+
+    /// WCAG relative luminance, as `Theme.qml`'s `contrastText` computes it.
+    var relativeLuminance: Double {
+        func linear(_ channel: UInt32) -> Double {
+            let value = Double(channel & 0xFF) / 255
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        return linear(hex >> 16) * 0.2126 + linear(hex >> 8) * 0.7152 + linear(hex) * 0.0722
+    }
+
+    /// Port of `Theme.qml` `contrastText`: dark ink when it out-contrasts white, else white.
+    static func contrastText(on background: OpenNOWThemeColor) -> OpenNOWThemeColor {
+        let luminance = background.relativeLuminance
+        return (luminance + 0.05) / 0.0592 > 1.05 / (luminance + 0.05) ? OpenNOWThemeColor(0x111827) : .white
+    }
+
+    static let white = OpenNOWThemeColor(0xFFFFFF)
+    static let black = OpenNOWThemeColor(0x000000)
+    /// Qt `rgba(0.04, 0.06, 0.10)`, the ink the light tokens are mixed from.
+    static let ink = OpenNOWThemeColor(0x0A0F1A)
 }
 
-private func dynamicColor(dark: Color, light: Color) -> Color {
-    Color(uiColor: UIColor { traits in
-        UIColor(traits.userInterfaceStyle == .light ? light : dark)
-    })
-}
-#else
-private func dynamicColor(dark: UInt32, light: UInt32, opacity: Double = 1) -> Color {
-    Color(hex: dark, opacity: opacity)
-}
-
-private func dynamicColor(dark: Color, light: Color) -> Color { dark }
-#endif
-
-// MARK: - Accent
-
-/// The six accents Android ships (`UiAccent` in `Models.kt`), plus the olive the iOS build has
-/// used since its first release so nobody's existing look is taken away.
-///
-/// Each case carries a separate light-appearance value. The dark values are tuned for a near-black
-/// ground and every one of them fails 4.5 : 1 against white, so a light-mode variant is not
-/// optional — it is the difference between a readable tint and an invisible one.
-enum UIAccent: String, Codable, CaseIterable, Identifiable {
-    case openNow
-    case pixel
-    case hotPink
-    case lime
-    case coral
+/// The accent choices of desktop `Theme.qml` (`accentChoices`, `accentColor`).
+enum ThemeAccent: String, Codable, CaseIterable, Identifiable {
+    case green
+    case blue
     case violet
-    case classic
+    case rose
+    case coral
+    case amber
+    case white
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .openNow: return "OpenNOW"
-        case .pixel: return "Pixel"
-        case .hotPink: return "Hot Pink"
-        case .lime: return "Lime"
-        case .coral: return "Coral"
+        case .green: return "Green"
+        case .blue: return "Blue"
         case .violet: return "Violet"
-        case .classic: return "Classic"
+        case .rose: return "Rose"
+        case .coral: return "Coral"
+        case .amber: return "Amber"
+        case .white: return "White"
         }
     }
 
-    /// Value used on dark surfaces. Matches `OpenNowPalette` on Android one-for-one.
-    var darkHex: UInt32 {
+    var dark: OpenNOWThemeColor {
         switch self {
-        case .openNow: return 0x6AF0A0
-        case .pixel: return 0x8AB4F8
-        case .hotPink: return 0xFF4FB8
-        case .lime: return 0xC7EF6B
-        case .coral: return 0xFF8D7A
-        case .violet: return 0xC7A4FF
-        case .classic: return 0x75B800
+        case .green: return OpenNOWThemeColor(0x6EE7B7)
+        case .blue: return OpenNOWThemeColor(0x7FD4FF)
+        case .violet: return OpenNOWThemeColor(0xA78BFA)
+        case .rose: return OpenNOWThemeColor(0xFF8A9A)
+        case .coral: return OpenNOWThemeColor(0xFF8A80)
+        case .amber: return OpenNOWThemeColor(0xFFD166)
+        case .white: return OpenNOWThemeColor(0xFFFFFF)
         }
     }
 
-    /// Darkened for light appearance. Every value below measures at least 5 : 1 on white.
-    var lightHex: UInt32 {
+    var light: OpenNOWThemeColor {
         switch self {
-        case .openNow: return 0x0E7A57
-        case .pixel: return 0x1A5FBF
-        case .hotPink: return 0xB4147C
-        case .lime: return 0x4F6B0C
-        case .coral: return 0xB03A22
-        case .violet: return 0x5B45A6
-        case .classic: return 0x4A7300
+        case .green: return OpenNOWThemeColor(0x126B4E)
+        case .blue: return OpenNOWThemeColor(0x12638C)
+        case .violet: return OpenNOWThemeColor(0x7042BA)
+        case .rose: return OpenNOWThemeColor(0xAA285B)
+        case .coral: return OpenNOWThemeColor(0xA9362C)
+        case .amber: return OpenNOWThemeColor(0x806017)
+        case .white: return OpenNOWThemeColor(0x374151)
         }
     }
 
-    /// Resolves per appearance.
-    var color: Color { dynamicColor(dark: darkHex, light: lightHex) }
-
-    /// Fixed dark-surface value, for chrome that stays dark in both appearances
-    /// (the catalog backdrop, anything over live video).
-    var onDarkColor: Color { Color(hex: darkHex) }
-
-    /// Legible label colour on a filled accent. Near-black over the bright dark-mode accents,
-    /// white over the darkened light-mode ones.
-    var onAccent: Color { dynamicColor(dark: Color(hex: 0x08090C), light: .white) }
+    /// Resolves per appearance, for swatches.
+    var color: Color { dynamicColor(dark: dark, light: light) }
 }
+
+/// What the accent pickers offer: the theme pack's own accent, or one of the overrides.
+enum ThemeAccentChoice: Hashable, Identifiable, CaseIterable {
+    case theme
+    case accent(ThemeAccent)
+
+    static var allCases: [ThemeAccentChoice] { [.theme] + ThemeAccent.allCases.map { .accent($0) } }
+
+    var id: String {
+        switch self {
+        case .theme: return "theme"
+        case .accent(let accent): return accent.rawValue
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .theme: return "Theme"
+        case .accent(let accent): return accent.label
+        }
+    }
+
+    /// The swatch for this choice under a given pack.
+    func color(pack: ThemePack = .nocturne) -> Color {
+        switch self {
+        case .theme: return dynamicColor(dark: pack.accent(light: false), light: pack.accent(light: true))
+        case .accent(let accent): return accent.color
+        }
+    }
+}
+
+/// A desktop theme pack (`Theme.qml` `packs`). Adding a pack is adding a row to `all`.
+struct ThemePack: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let category: String
+    let bg: OpenNOWThemeColor
+    var lightBg: OpenNOWThemeColor? = nil
+    var darkBg: OpenNOWThemeColor? = nil
+    let accentColor: OpenNOWThemeColor
+    var lightAccent: OpenNOWThemeColor? = nil
+    var darkAccent: OpenNOWThemeColor? = nil
+
+    /// `Theme.qml` `shell`.
+    func shell(light: Bool) -> OpenNOWThemeColor {
+        light ? (lightBg ?? bg) : (darkBg ?? bg)
+    }
+
+    /// `Theme.qml` `packAccent`.
+    func accent(light: Bool) -> OpenNOWThemeColor {
+        light ? (lightAccent ?? accentColor) : (darkAccent ?? accentColor)
+    }
+
+    static let nocturne = ThemePack(
+        id: "nocturne",
+        name: "Nocturne",
+        category: "Dark",
+        bg: OpenNOWThemeColor(0x0B0F1A),
+        lightBg: OpenNOWThemeColor(0xEEF3FA),
+        accentColor: OpenNOWThemeColor(0x7FD4FF),
+        lightAccent: OpenNOWThemeColor(0x12638C)
+    )
+
+    /// Every pack the app ships. The first is the fallback for unknown ids, as on desktop.
+    static let all: [ThemePack] = [.nocturne]
+
+    static func pack(id: String) -> ThemePack {
+        all.first { $0.id == id } ?? all[0]
+    }
+}
+
+/// Every colour token for one appearance. Built by `OpenNOWTheme`; read through the theme's
+/// dynamic members (`theme.shell`), which resolve per colour scheme.
+struct OpenNOWThemeTokens: Equatable {
+    let isLight: Bool
+
+    let shell: OpenNOWThemeColor
+    let panel: OpenNOWThemeColor
+    /// Selected pill and primary button fill.
+    let face: OpenNOWThemeColor
+    let faceText: OpenNOWThemeColor
+    let label: OpenNOWThemeColor
+    let textMuted: OpenNOWThemeColor
+    /// Decorative only. Never carries information.
+    let textFaint: OpenNOWThemeColor
+    let seam: OpenNOWThemeColor
+    let seamSoft: OpenNOWThemeColor
+    let raised: OpenNOWThemeColor
+    let raisedStrong: OpenNOWThemeColor
+    let glass: OpenNOWThemeColor
+    let glassStrong: OpenNOWThemeColor
+    let topBar: OpenNOWThemeColor
+    let fieldFill: OpenNOWThemeColor
+    let controlTrack: OpenNOWThemeColor
+    let focus: OpenNOWThemeColor
+    let focusText: OpenNOWThemeColor
+    let mediaForeground: OpenNOWThemeColor
+    let mediaMuted: OpenNOWThemeColor
+    let successText: OpenNOWThemeColor
+    let warningText: OpenNOWThemeColor
+    let dangerText: OpenNOWThemeColor
+
+    // Constants, the same in both appearances.
+    let mint = OpenNOWThemeColor(0x6EE7B7)
+    let violet = OpenNOWThemeColor(0xA78BFA)
+    let yellow = OpenNOWThemeColor(0xFFD166)
+    let coral = OpenNOWThemeColor(0xFF8A80)
+    /// The owned dot.
+    let green = OpenNOWThemeColor(0x1DB954)
+    let ledAmber = OpenNOWThemeColor(0xF5A623)
+    let cartSteam = OpenNOWThemeColor(0x26364A)
+    let cartEpic = OpenNOWThemeColor(0x1B1B1F)
+    let cartUbisoft = OpenNOWThemeColor(0x3A5BD9)
+    let cartXbox = OpenNOWThemeColor(0x107C41)
+    let cartGog = OpenNOWThemeColor(0x7B3FE4)
+    let cartBattlenet = OpenNOWThemeColor(0x2E7CB8)
+    let cartOther = OpenNOWThemeColor(0x252A35)
+    let modalScrim = OpenNOWThemeColor(0x040D10, alpha: 0.78)
+    let sheetScrim = OpenNOWThemeColor(0x05070C, alpha: 0.58)
+
+    init(pack: ThemePack, accentOverride: ThemeAccent?, translucent: Bool, light: Bool) {
+        let ink = OpenNOWThemeColor.ink
+        let white = OpenNOWThemeColor.white
+        let shell = pack.shell(light: light)
+        let focus = accentOverride.map { light ? $0.light : $0.dark } ?? pack.accent(light: light)
+
+        isLight = light
+        self.shell = shell
+        panel = light ? OpenNOWThemeColor(0xF7F9FC) : OpenNOWThemeColor(0x151B27)
+        face = light ? OpenNOWThemeColor(0x111827) : white
+        faceText = light ? white : OpenNOWThemeColor(0x111827)
+        label = light ? OpenNOWThemeColor(0x111827) : white
+        textMuted = light ? ink.opacity(0.64) : white.opacity(0.64)
+        textFaint = light ? ink.opacity(0.32) : white.opacity(Double(0x52) / 255)
+        seam = light ? ink.opacity(0.14) : white.opacity(0.14)
+        seamSoft = light ? ink.opacity(0.06) : white.opacity(Double(0x0F) / 255)
+        raised = light ? ink.opacity(0.08) : white.opacity(Double(0x14) / 255)
+        raisedStrong = light ? ink.opacity(0.12) : white.opacity(Double(0x1F) / 255)
+        glass = shell.opacity(translucent ? 0.52 : 0.72)
+        glassStrong = shell.opacity(translucent ? 0.74 : 0.94)
+        topBar = shell.opacity(0.66)
+        fieldFill = light ? raised : OpenNOWThemeColor.black.opacity(0.35)
+        controlTrack = OpenNOWThemeColor.black.opacity(light ? 0.04 : 0.35)
+        self.focus = focus
+        focusText = OpenNOWThemeColor.contrastText(on: focus)
+        mediaForeground = white
+        mediaMuted = white.opacity(0.64)
+        successText = light ? OpenNOWThemeColor(0x126B4E) : OpenNOWThemeColor(0x1DB954)
+        warningText = light ? OpenNOWThemeColor(0x806017) : OpenNOWThemeColor(0xFFD166)
+        dangerText = light ? OpenNOWThemeColor(0x9F1239) : OpenNOWThemeColor(0xFFB4AE)
+    }
+}
+
+/// The resolved theme: desktop Nocturne tokens for both appearances, the chosen accent and the
+/// translucency switch. Injected once at the root as `\.openNowTheme`.
+///
+/// `theme.focus` (any token name) is a `Color` that resolves per colour scheme, so it stays
+/// correct under a subtree's forced `.colorScheme(.dark)` such as the stream and queue.
+@dynamicMemberLookup
+struct OpenNOWTheme: Equatable {
+    let pack: ThemePack
+    let accentOverride: ThemeAccent?
+    let translucent: Bool
+    let dark: OpenNOWThemeTokens
+    let light: OpenNOWThemeTokens
+
+    init(pack: ThemePack = .nocturne, accentOverride: ThemeAccent? = nil, translucent: Bool = false) {
+        self.pack = pack
+        self.accentOverride = accentOverride
+        self.translucent = translucent
+        dark = OpenNOWThemeTokens(pack: pack, accentOverride: accentOverride, translucent: translucent, light: false)
+        light = OpenNOWThemeTokens(pack: pack, accentOverride: accentOverride, translucent: translucent, light: true)
+    }
+
+    init(settings: AppSettings) {
+        self.init(
+            pack: ThemePack.pack(id: settings.themePack),
+            accentOverride: settings.themeAccentOverride ? settings.themeAccent : nil,
+            translucent: settings.translucentUI
+        )
+    }
+
+    func tokens(for colorScheme: ColorScheme) -> OpenNOWThemeTokens {
+        colorScheme == .light ? light : dark
+    }
+
+    subscript(dynamicMember keyPath: KeyPath<OpenNOWThemeTokens, OpenNOWThemeColor>) -> Color {
+        dynamicColor(dark: dark[keyPath: keyPath], light: light[keyPath: keyPath])
+    }
+
+    static let standard = OpenNOWTheme()
+}
+
+#if canImport(UIKit)
+private func dynamicColor(dark: OpenNOWThemeColor, light: OpenNOWThemeColor) -> Color {
+    let darkColor = dark.uiColor
+    let lightColor = light.uiColor
+    return Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .light ? lightColor : darkColor
+    })
+}
+#else
+private func dynamicColor(dark: OpenNOWThemeColor, light: OpenNOWThemeColor) -> Color { dark.color }
+#endif
 
 // MARK: - Palette
 
-/// Single source of truth for colour. Mirrors `OpenNowPalette` on Android; anything that appears
-/// more than once belongs here rather than inline at a call site.
+/// The colours views used before `OpenNOWTheme`, re-pointed at the Nocturne tokens.
+///
+/// Deprecated: new code reads `@Environment(\.openNowTheme)`. The remaining uses move to theme
+/// tokens and this enum is deleted in redesign step 2e. Not marked `@available(deprecated)` so
+/// the 70-odd remaining call sites don't bury real warnings until then.
 enum OpenNOWPalette {
+    private static let nocturne = OpenNOWTheme.standard
 
-    // Surfaces that follow the system appearance.
-    static let surfaceBase = dynamicColor(dark: Color(hex: 0x090B0D), light: Color(uiColor: .systemBackground))
-    static let surfaceRaised = dynamicColor(dark: Color(hex: 0x11161A), light: Color(uiColor: .secondarySystemGroupedBackground))
-    static let surfaceInset = dynamicColor(dark: Color(hex: 0x171D22), light: Color(uiColor: .tertiarySystemFill))
-    static let surfaceGrouped = dynamicColor(dark: Color(hex: 0x090B0D), light: Color(uiColor: .systemGroupedBackground))
-
-    // Surfaces that stay dark in both appearances. Box art and live video need a dark surround,
-    // and a white catalog behind a dark game reads as two different applications.
-    static let catalogBackdrop = Color(hex: 0x090B0D)
-    static let wallpaperBackdrop = Color(hex: 0x07100B)
-    static let imagePlaceholder = Color(hex: 0x0E1317)
-    static let shimmerBase = Color(hex: 0x0D1216)
+    static let surfaceRaised = nocturne.panel
+    static let surfaceInset = nocturne.raised
+    static let imagePlaceholder = nocturne.dark.panel.color
 
     // Text
-    static let textPrimary = dynamicColor(dark: Color(hex: 0xEEF3F5), light: Color(uiColor: .label))
-    static let textMuted = dynamicColor(dark: Color(hex: 0x98A4AA), light: Color(uiColor: .secondaryLabel))
-    static let textFaint = dynamicColor(dark: Color(hex: 0x74838A), light: Color(uiColor: .tertiaryLabel))
+    static let textPrimary = nocturne.label
+    static let textMuted = nocturne.textMuted
+    static let textFaint = nocturne.textFaint
 
     /// Fixed light text for chrome that stays dark regardless of appearance.
-    static let textOnDark = Color(hex: 0xEEF3F5)
-    static let textMutedOnDark = Color(hex: 0x98A4AA)
-
-    // Feedback
-    static let errorContainer = dynamicColor(dark: Color(hex: 0x33181C), light: Color(hex: 0xFDECEC))
-    static let onErrorContainer = dynamicColor(dark: Color(hex: 0xFFB8BF), light: Color(hex: 0x8C1D2A))
+    static let textOnDark = nocturne.mediaForeground
+    static let textMutedOnDark = nocturne.mediaMuted
 
     /// The quality ladder, shared by the in-stream stats HUD and the post-session report so the
     /// two never disagree about what "bad" looks like.
     ///
     /// `statusGood` is deliberately absent: a good reading renders in `textPrimary`. Tinting the
     /// normal case is what makes the abnormal one hard to spot.
-    static let statusFair = dynamicColor(dark: Color(hex: 0xFFC95A), light: Color(hex: 0x8A5A08))
-    static let statusPoor = dynamicColor(dark: Color(hex: 0xFF8D7A), light: Color(hex: 0xA93A26))
+    static let statusFair = nocturne.warningText
+    static let statusPoor = nocturne.dangerText
 
     /// Advisory notices that are neither an error nor a quality reading — privacy disclosures,
     /// plan gates, "this applies next session".
-    static let statusNotice = dynamicColor(dark: Color(hex: 0xFFC266), light: Color(hex: 0x8A5308))
+    static let statusNotice = nocturne.warningText
 
     // Chrome over live video. All fixed — there is no light appearance on top of a game.
 
-    /// Panel fill. Deliberately not opaque; the point of the control panel is to be usable without
-    /// leaving the game. But not below 96 % either — `textMutedOnDark` drops under 4.5 : 1 over a
-    /// bright frame at the 93 % the first draft used.
-    static let panelOverVideo = Color(hex: 0x11161A, opacity: 0.96)
+    /// Panel fill. Not opaque, so the game stays visible, but not below 96 % either, so muted
+    /// text keeps 4.5 : 1 over a bright frame.
+    static let panelOverVideo = nocturne.dark.panel.opacity(0.96).color
 
-    /// Row fills inside a panel over video. Opaque tones rather than translucent white, which
-    /// composites differently against every frame of the game behind it.
-    static let rowOverVideoRest = Color(hex: 0x1B2228)
-    static let rowOverVideoFocused = Color(hex: 0x28323A)
+    /// Row fills inside a panel over video: `raised` and `raisedStrong` flattened onto the dark
+    /// panel, because translucent white composites differently against every frame.
+    static let rowOverVideoRest = Color(hex: 0x272D38)
+    static let rowOverVideoFocused = Color(hex: 0x323743)
 
     /// Hairline that keeps an overlay's edge visible against a bright frame.
-    static let hairlineOverVideo = Color.white.opacity(0.08)
+    static let hairlineOverVideo = nocturne.dark.raised.color
 
-    /// Full-screen wash behind a stream overlay.
-    static let streamScrim = Color.black.opacity(0.55)
-
-    /// Heavier wash for Reduce Transparency.
-    static let streamScrimOpaque = Color.black.opacity(0.8)
-
-    static let hairline = dynamicColor(dark: Color(hex: 0x222B31), light: Color(uiColor: .separator))
+    static let hairline = nocturne.seam
 }
 
 // MARK: - Quality ladder
@@ -251,7 +448,30 @@ enum OpenNOWSpacing {
     static let hitTargetInStream: CGFloat = 48
 }
 
-/// Six radii, matching Android's set exactly.
+extension OpenNOWSpacing {
+    // Redesign scale (desktop `DesktopTokens.qml`, scaled to points).
+
+    /// Distance from content to the screen edge: 16 on iPhone, 24 at regular width.
+    static func gutter(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        sizeClass == .regular ? 24 : 16
+    }
+
+    static func shelfGap(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        sizeClass == .regular ? 14 : 12
+    }
+
+    static func rowInsetH(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        sizeClass == .regular ? 20 : 16
+    }
+
+    static func rowInsetV(_ sizeClass: UserInterfaceSizeClass?) -> CGFloat {
+        sizeClass == .regular ? 16 : 14
+    }
+
+    static let rowMinHeight: CGFloat = 60
+}
+
+/// Corner radii. `xs`…`xl` are the original scale; the named ones are the redesign's.
 enum OpenNOWRadius {
     static let xs: CGFloat = 4
     static let sm: CGFloat = 8
@@ -259,8 +479,22 @@ enum OpenNOWRadius {
     static let lg: CGFloat = 16
     static let xl: CGFloat = 24
 
-    /// Cards, panels, the standard container radius.
-    static let card: CGFloat = 12
+    static let badge: CGFloat = 7
+    static let control: CGFloat = 10
+    static let chip: CGFloat = 11
+    static let tile: CGFloat = 12
+    static let panel: CGFloat = 14
+    static let card: CGFloat = 16
+    static let drawer: CGFloat = 20
+    static let modal: CGFloat = 24
+    static let glass: CGFloat = 28
+
+    /// Console-only square tile: 18 on iPad, 14 on iPhone, 3 more when focused.
+    static func squareTile(isPad: Bool, focused: Bool) -> CGFloat {
+        (isPad ? 18 : 14) + (focused ? 3 : 0)
+    }
+
+    static let icon32: CGFloat = 11
 }
 
 /// Duration and easing tokens, replacing values picked independently across the UI.
@@ -282,25 +516,112 @@ enum OpenNOWMotion {
     static let bannerDismissSeconds: Double = 3.2
 }
 
+/// Redesign motion tokens (desktop durations, out-cubic). Every one is zero under Reduce Motion,
+/// so `animation(reduceMotion:)` returns nil there.
+enum OpenNOWMotionToken: Double, CaseIterable {
+    case focus = 0.14
+    case tileScale = 0.09
+    case quick = 0.12
+    case sheetIn = 0.2
+    case sheetOut = 0.16
+    case pageEnter = 0.17
+    case artFade = 0.26
+    case toggle = 0.15
+
+    var duration: Double { rawValue }
+
+    func duration(reduceMotion: Bool) -> Double { reduceMotion ? 0 : rawValue }
+
+    func animation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .timingCurve(0.33, 1, 0.68, 1, duration: rawValue)
+    }
+}
+
 // MARK: - Typography
 
-/// Semantic styles only. Every one is a `Font.TextStyle` so Dynamic Type works without
-/// intervention; the two fixed sizes in the app (queue numeral, score ring) use `@ScaledMetric`
-/// with a cap instead.
+/// The bundled faces, by PostScript name (`Fonts/`, registered in `Info.plist` `UIAppFonts`).
+enum NunitoWeight: String, CaseIterable {
+    case semiBold = "Nunito-SemiBold"
+    case bold = "Nunito-Bold"
+    case extraBold = "Nunito-ExtraBold"
+    case black = "Nunito-Black"
+}
+
 enum OpenNOWFont {
-    static let screenTitle = Font.largeTitle.bold()
+    static let monoMedium = "IBMPlexMono-Medium"
+    static let monoBold = "IBMPlexMono-Bold"
+
+    /// Every bundled PostScript name.
+    static let bundledFaces = NunitoWeight.allCases.map(\.rawValue) + [monoMedium, monoBold]
+
+    /// Nunito at a design size that scales with Dynamic Type like `relativeTo`.
+    static func nunito(_ size: CGFloat, _ weight: NunitoWeight, relativeTo: Font.TextStyle) -> Font {
+        .custom(weight.rawValue, size: size, relativeTo: relativeTo)
+    }
+
+    /// IBM Plex Mono. Qt's DemiBold maps to Bold, because only Medium and Bold are bundled.
+    static func mono(_ size: CGFloat, bold: Bool = true, relativeTo: Font.TextStyle) -> Font {
+        .custom(bold ? monoBold : monoMedium, size: size, relativeTo: relativeTo)
+    }
+
+    // System styles used before the bundled faces. They move to the ramp in redesign step 1i.
     static let sectionHead = Font.title3.weight(.semibold)
-    static let cardTitle = Font.subheadline.weight(.semibold)
-    static let body = Font.body
-    static let rowLabel = Font.body
     static let rowFootnote = Font.footnote
     static let overline = Font.caption2.weight(.semibold)
+}
 
-    /// Anything that ticks in place. Proportional digits make a 60 fps counter visibly jitter
-    /// thirty times a second, which reads as instability in the stream itself.
-    static let telemetry = Font.system(.footnote, design: .monospaced)
-    static let telemetryCompact = Font.system(.caption2, design: .monospaced)
-    static let telemetryLarge = Font.system(.callout, design: .monospaced)
+/// The touch-mode type ramp, as `Font.openNow.pageTitle`. Body text is never below 15 pt and no
+/// text is below 11 pt; every token scales with Dynamic Type through its `relativeTo` style.
+struct OpenNOWTypeRamp {
+    let pageTitle = OpenNOWFont.nunito(28, .black, relativeTo: .title)
+    let heroTitle = OpenNOWFont.nunito(34, .black, relativeTo: .largeTitle)
+    let sheetTitle = OpenNOWFont.nunito(24, .black, relativeTo: .title2)
+    let shelfHeading = OpenNOWFont.nunito(19, .black, relativeTo: .title3)
+    let rowTitle = OpenNOWFont.nunito(16, .extraBold, relativeTo: .body)
+    let body = OpenNOWFont.nunito(16, .bold, relativeTo: .body)
+    let button = OpenNOWFont.nunito(16, .extraBold, relativeTo: .headline)
+    let primaryButton = OpenNOWFont.nunito(16, .black, relativeTo: .headline)
+    let caption = OpenNOWFont.nunito(13, .semiBold, relativeTo: .footnote)
+    let small = OpenNOWFont.nunito(12, .bold, relativeTo: .caption)
+    let posterTitle = OpenNOWFont.nunito(13, .black, relativeTo: .footnote)
+    let monoSubtitle = OpenNOWFont.mono(12, relativeTo: .caption)
+    let overline = OpenNOWFont.mono(11, relativeTo: .caption2)
+    let monoValue = OpenNOWFont.mono(14, relativeTo: .subheadline)
+    /// Uppercased, in `textMuted`.
+    let sectionHeader = OpenNOWFont.nunito(12, .extraBold, relativeTo: .caption)
+}
+
+/// Letter spacing that goes with the ramp tokens that have any.
+enum OpenNOWTracking {
+    static let pageTitle: CGFloat = -0.56
+    static let heroTitle: CGFloat = -0.68
+    static let sheetTitle: CGFloat = -0.5
+    static let monoSubtitle: CGFloat = 0.45
+    static let sectionHeader: CGFloat = 1.2
+}
+
+extension Font {
+    static let openNow = OpenNOWTypeRamp()
+}
+
+private struct OpenNOWOverlineModifier: ViewModifier {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let size: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .font(OpenNOWFont.mono(size, relativeTo: .caption2))
+            .textCase(.uppercase)
+            .tracking(size * (dynamicTypeSize.isAccessibilitySize ? 0.04 : 0.12))
+            .lineLimit(1)
+    }
+}
+
+extension View {
+    /// Plex Bold capitals with wide tracking, narrowed at accessibility sizes.
+    func openNowOverline(_ size: CGFloat = 11) -> some View {
+        modifier(OpenNOWOverlineModifier(size: size))
+    }
 }
 
 extension View {
@@ -312,47 +633,56 @@ extension View {
 
 // MARK: - Environment
 
-private struct OpenNOWAccentKey: EnvironmentKey {
-    static let defaultValue: UIAccent = .openNow
-}
-
-private struct OpenNOWExpressiveKey: EnvironmentKey {
-    static let defaultValue = true
-}
-
-private struct OpenNOWLiveOutlinesKey: EnvironmentKey {
-    static let defaultValue = true
+private struct OpenNOWThemeKey: EnvironmentKey {
+    static let defaultValue = OpenNOWTheme.standard
 }
 
 extension EnvironmentValues {
-    /// The user's chosen accent. Read this rather than the `brandAccent` global in new code.
-    var openNowAccent: UIAccent {
-        get { self[OpenNOWAccentKey.self] }
-        set { self[OpenNOWAccentKey.self] = newValue }
+    /// The resolved theme. Read this rather than any fixed colour.
+    var openNowTheme: OpenNOWTheme {
+        get { self[OpenNOWThemeKey.self] }
+        set { self[OpenNOWThemeKey.self] = newValue }
     }
+}
 
-    /// Expressive UI: gradients, ambient washes, the softer card treatment. Off gives a flatter,
-    /// cheaper-to-render surface.
-    var openNowExpressive: Bool {
-        get { self[OpenNOWExpressiveKey.self] }
-        set { self[OpenNOWExpressiveKey.self] = newValue }
+private struct OpenNOWThemeModifier: ViewModifier {
+    let settings: AppSettings
+
+    func body(content: Content) -> some View {
+        let theme = OpenNOWTheme(settings: settings)
+        #if DEBUG
+        let appearance = OpenNOWDebugLaunchOptions.appearance ?? settings.appTheme
+        #else
+        let appearance = settings.appTheme
+        #endif
+        content
+            .environment(\.openNowTheme, theme)
+            .tint(theme.focus)
+            .preferredColorScheme(appearance.colorScheme)
+            .modifier(OpenNOWDebugDynamicTypeModifier())
     }
+}
 
-    /// Animated active-state frames on navigation, game details, server choice and theme pickers.
-    var openNowLiveOutlines: Bool {
-        get { self[OpenNOWLiveOutlinesKey.self] }
-        set { self[OpenNOWLiveOutlinesKey.self] = newValue }
+/// Applies `--opennow-dynamic-type` in debug builds; does nothing otherwise.
+private struct OpenNOWDebugDynamicTypeModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        #if DEBUG
+        if let size = OpenNOWDebugLaunchOptions.dynamicTypeSize {
+            content.dynamicTypeSize(size)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
     }
 }
 
 extension View {
-    /// Applies the whole theme in one place: accent tint plus the two appearance switches.
+    /// Applies the whole theme in one place: the token environment, the accent tint for system
+    /// controls, and the appearance (nil follows the system).
     func openNowTheme(_ settings: AppSettings) -> some View {
-        self
-            .environment(\.openNowAccent, settings.uiAccent)
-            .environment(\.openNowExpressive, settings.expressiveUI)
-            .environment(\.openNowLiveOutlines, settings.liveSelectedOutlines)
-            .tint(settings.uiAccent.color)
+        modifier(OpenNOWThemeModifier(settings: settings))
     }
 }
 
@@ -370,7 +700,7 @@ extension View {
     /// Standard card container: raised surface, 12 pt continuous radius, hairline edge.
     func openNowCard(
         fill: Color = OpenNOWPalette.surfaceRaised,
-        radius: CGFloat = OpenNOWRadius.card,
+        radius: CGFloat = OpenNOWRadius.md,
         bordered: Bool = false
     ) -> some View {
         self
@@ -389,7 +719,7 @@ extension View {
     func openNowFocusRing(
         _ focused: Bool,
         accent: Color,
-        radius: CGFloat = OpenNOWRadius.card,
+        radius: CGFloat = OpenNOWRadius.md,
         scale: CGFloat = 1.04
     ) -> some View {
         self

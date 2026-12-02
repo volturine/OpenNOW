@@ -34,7 +34,6 @@ struct SessionSetupProgressView: View {
 struct QueueAmbientBackdrop: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openNowExpressive) private var expressive
 
     let accent: Color
 
@@ -59,7 +58,7 @@ struct QueueAmbientBackdrop: View {
                 )
 
                 TimelineView(.animation(minimumInterval: 1.0 / 10.0,
-                                        paused: reduceMotion || !expressive || scenePhase != .active)) { context in
+                                        paused: reduceMotion || scenePhase != .active)) { context in
                     let drift = driftPhase(at: context.date)
 
                     ZStack {
@@ -75,7 +74,6 @@ struct QueueAmbientBackdrop: View {
                         .position(x: size.width * 0.72, y: size.height * 0.68)
                         .offset(x: -travel * 1.2 * drift, y: -travel * drift)
                     }
-                    .opacity(expressive ? 1 : 0)
                 }
                 // Decoration whose position already comes from the clock. Without this, an
                 // implicit animation anywhere up the tree — the queue numeral's spring, say —
@@ -119,7 +117,7 @@ struct QueueAmbientBackdrop: View {
 }
 
 struct AndroidQueueStatusText: View {
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let text: String
     let position: Int?
@@ -144,7 +142,7 @@ struct AndroidQueueStatusText: View {
                 }
             } else {
                 Text(text)
-                    .foregroundStyle(text.localizedCaseInsensitiveCompare("Starting session") == .orderedSame ? accent.color : .secondary)
+                    .foregroundStyle(text.localizedCaseInsensitiveCompare("Starting session") == .orderedSame ? theme.focus : .secondary)
             }
         }
         .font((compact ? Font.body : .title3).weight(.regular))
@@ -206,7 +204,7 @@ struct AndroidQueueStatusText: View {
 struct OscillatingQueueProgressView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
 
     private let cycle: TimeInterval = 1.15
     private let barHeight: CGFloat = 8
@@ -230,9 +228,9 @@ struct OscillatingQueueProgressView: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    accent.color.opacity(0.35),
-                                    accent.color,
-                                    accent.color.opacity(0.35)
+                                    theme.focus.opacity(0.35),
+                                    theme.focus,
+                                    theme.focus.opacity(0.35)
                                 ],
                                 startPoint: .leading,
                                 endPoint: .trailing

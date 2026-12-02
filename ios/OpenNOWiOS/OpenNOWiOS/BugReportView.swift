@@ -11,7 +11,7 @@ struct BugReportView: View {
     let onSubmit: (BugReportDraft) async -> Result<String, Error>
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
 
     @State private var draft = BugReportDraft()
     @State private var descriptionTouched = false
@@ -145,7 +145,7 @@ struct BugReportView: View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Image(systemName: isKnownIssue(item) ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                 .font(.caption)
-                .foregroundStyle(isKnownIssue(item) ? OpenNOWPalette.statusFair : accent.color)
+                .foregroundStyle(isKnownIssue(item) ? OpenNOWPalette.statusFair : theme.focus)
                 .accessibilityHidden(true)
             Text(item.label)
                 .foregroundStyle(.secondary)
@@ -174,7 +174,7 @@ struct BugReportView: View {
                 .monospacedDigit()
         } else {
             Label("Looks good", systemImage: "checkmark.circle")
-                .foregroundStyle(accent.color)
+                .foregroundStyle(theme.focus)
         }
     }
 
@@ -220,7 +220,7 @@ struct BugReportView: View {
             Spacer()
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 52))
-                .foregroundStyle(accent.color)
+                .foregroundStyle(theme.focus)
                 .accessibilityHidden(true)
             Text("Report sent")
                 .font(.title2.bold())

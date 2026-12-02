@@ -75,7 +75,7 @@ private enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
         case .input:
             return ["input", "mouse", "sensitivity", "acceleration", "scroll", "pointer", "keyboard", "layout", "language", "clipboard", "paste", "touch", "native touch", "joystick", "stick", "dead zone", "aim", "controller", "rumble", "haptics", "steam", "trackpad", "gyro", "back buttons", "tutorial", "guide", "replay"]
         case .interface:
-            return ["interface", "ui", "accent", "color", "theme", "expressive", "outline", "cards", "titles", "favorites", "favourites", "store labels", "card size", "launch page", "stats", "hud", "metrics", "position", "afk", "idle", "keep awake", "server selector", "queue", "live activities", "sound", "chime", "ready", "catalog", "wallpaper", "console", "home", "background", "photo", "session report", "counter"]
+            return ["interface", "ui", "accent", "color", "theme", "appearance", "dark mode", "light mode", "cards", "titles", "favorites", "favourites", "store labels", "card size", "launch page", "stats", "hud", "metrics", "position", "afk", "idle", "keep awake", "server selector", "queue", "live activities", "sound", "chime", "ready", "catalog", "wallpaper", "console", "home", "background", "photo", "session report", "counter"]
         case .advanced:
             return ["advanced", "experimental", "l4s", "diagnostics", "debug", "logs", "codec", "probe", "decoder", "decoders", "hardware", "native", "h264", "h265", "hevc", "av1"]
         case .account:
@@ -1577,30 +1577,82 @@ struct SettingsView: View {
     // MARK: Interface
 
     private var interfaceAppearanceSection: some View {
-        Section {
-            Picker("Accent", selection: $store.settings.uiAccent) {
-                ForEach(UIAccent.allCases) { accent in
+        let hasCustomBackground = store.settings.catalogWallpaperFilename != nil
+        return Section {
+            Picker("Appearance", selection: $store.settings.appTheme) {
+                ForEach(AppThemeMode.allCases) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            Picker("Accent", selection: $store.settings.accentChoice) {
+                ForEach(ThemeAccentChoice.allCases) { choice in
                     Label {
-                        Text(accent.label)
+                        Text(choice.label)
                     } icon: {
-                        Circle().fill(accent.color)
+                        Circle().fill(choice.color(pack: ThemePack.pack(id: store.settings.themePack)))
                     }
-                    .tag(accent)
+                    .tag(choice)
                 }
             }
 
-            Toggle("Expressive Surfaces", isOn: $store.settings.expressiveUI)
-            Toggle("Animated Selection", isOn: $store.settings.liveSelectedOutlines)
+            Picker("Background", selection: $store.settings.background) {
+                ForEach(AppBackgroundStyle.allCases) { style in
+                    Text(style.label).tag(style)
+                }
+            }
+
+            #if os(iOS)
+            if store.settings.background == .custom {
+                PhotosPicker(selection: $selectedCatalogWallpaperItem, matching: .images) {
+                    Label(
+                        hasCustomBackground ? "Replace Image" : "Choose Image",
+                        systemImage: "photo.on.rectangle"
+                    )
+                }
+                .disabled(catalogWallpaperImportInProgress)
+                .onChangeCompat(of: selectedCatalogWallpaperItem) { item in
+                    guard let item else { return }
+                    Task { await importCatalogWallpaper(item) }
+                }
+
+                if catalogWallpaperImportInProgress {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Preparing image…").foregroundStyle(.secondary)
+                    }
+                }
+
+                if hasCustomBackground {
+                    settingsSlider(
+                        "Image Opacity",
+                        value: $store.settings.backgroundImageOpacity,
+                        range: 0...1,
+                        step: 0.05,
+                        format: { String(format: "%.0f%%", $0 * 100) }
+                    )
+                    Button("Remove Image") {
+                        resetCatalogWallpaperImage()
+                    }
+                }
+
+                if let catalogWallpaperImportError {
+                    Text(catalogWallpaperImportError)
+                        .font(.footnote)
+                        .foregroundStyle(OpenNOWPalette.statusPoor)
+                }
+            }
+            #endif
         } header: {
             SettingsPageHeader("Appearance")
         } footer: {
-            Text("Expressive surfaces add the gradient washes and softer cards. Turning both off gives a flatter interface that costs less to draw.")
+            Text("Auto follows the system's light or dark setting. Theme uses the accent that comes with the theme.")
         }
     }
 
     private var interfaceCatalogSection: some View {
-        let hasCustomCatalogWallpaper = store.settings.catalogWallpaperFilename != nil
-        return Section {
+        Section {
             Picker("Open App To", selection: $store.settings.launchPage) {
                 ForEach(AppLaunchPage.allCases) { page in
                     Text(page.label).tag(page)
@@ -1618,51 +1670,6 @@ struct SettingsView: View {
                 step: 0.05,
                 format: { String(format: "%.0f%%", $0 * 100) }
             )
-            #if os(iOS)
-            Toggle("Catalog Wallpaper", isOn: $store.settings.catalogWallpaperEnabled)
-            if store.settings.catalogWallpaperEnabled {
-                if !hasCustomCatalogWallpaper {
-                    Picker("Wallpaper", selection: $store.settings.catalogWallpaperPreset) {
-                        ForEach(CatalogWallpaperPreset.allCases) { preset in
-                            Text(preset.label).tag(preset)
-                        }
-                    }
-                } else {
-                    LabeledContent("Wallpaper", value: "Custom image")
-                }
-
-                PhotosPicker(selection: $selectedCatalogWallpaperItem, matching: .images) {
-                    Label(
-                        hasCustomCatalogWallpaper ? "Replace Image" : "Choose Image",
-                        systemImage: "photo.on.rectangle"
-                    )
-                }
-                .disabled(catalogWallpaperImportInProgress)
-                .onChangeCompat(of: selectedCatalogWallpaperItem) { item in
-                    guard let item else { return }
-                    Task { await importCatalogWallpaper(item) }
-                }
-
-                if catalogWallpaperImportInProgress {
-                    HStack(spacing: 10) {
-                        ProgressView()
-                        Text("Preparing wallpaper…").foregroundStyle(.secondary)
-                    }
-                }
-
-                if hasCustomCatalogWallpaper {
-                    Button("Use a Built-in Wallpaper") {
-                        resetCatalogWallpaperImage()
-                    }
-                }
-
-                if let catalogWallpaperImportError {
-                    Text(catalogWallpaperImportError)
-                        .font(.footnote)
-                        .foregroundStyle(OpenNOWPalette.statusPoor)
-                }
-            }
-            #endif
         } header: {
             SettingsPageHeader("Catalog")
         } footer: {
@@ -2267,10 +2274,6 @@ struct SettingsView: View {
     }
 
     #if os(iOS)
-    private var catalogWallpaperDescription: String {
-        store.settings.catalogWallpaperFilename == nil ? "OpenNOW Gradient" : "Custom Image"
-    }
-
     @MainActor
     private func importCatalogWallpaper(_ item: PhotosPickerItem) async {
         catalogWallpaperImportInProgress = true
@@ -2288,7 +2291,7 @@ struct SettingsView: View {
                 try CatalogWallpaperStorage.storeSelectedImageData(data)
             }.value
             store.settings.catalogWallpaperFilename = filename
-            store.settings.catalogWallpaperEnabled = true
+            store.settings.background = .custom
             store.persistSettings()
             CatalogWallpaperStorage.pruneManagedWallpapers(keeping: filename)
         } catch is CancellationError {
@@ -2300,7 +2303,7 @@ struct SettingsView: View {
 
     private func resetCatalogWallpaperImage() {
         store.settings.catalogWallpaperFilename = nil
-        store.settings.catalogWallpaperEnabled = true
+        store.settings.background = .gradient
         store.persistSettings()
         CatalogWallpaperStorage.pruneManagedWallpapers(keeping: nil)
         catalogWallpaperImportError = nil
@@ -2548,6 +2551,7 @@ private struct SettingsCategoryLabel: View {
 }
 
 private struct SettingsAccountAvatar: View {
+    @Environment(\.openNowTheme) private var theme
     let initial: String
     let size: CGFloat
     let selected: Bool
@@ -2567,7 +2571,7 @@ private struct SettingsAccountAvatar: View {
                 )
             Circle()
                 .stroke(
-                    selected ? brandAccent.opacity(0.90) : Color.white.opacity(0.18),
+                    selected ? theme.focus.opacity(0.90) : Color.white.opacity(0.18),
                     lineWidth: selected ? 2 : 1
                 )
             Text(initial)

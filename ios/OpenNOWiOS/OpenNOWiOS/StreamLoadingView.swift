@@ -3,7 +3,7 @@ import SwiftUI
 
 struct StreamLoadingView: View {
   @EnvironmentObject private var store: OpenNOWStore
-  @Environment(\.openNowAccent) private var accent
+  @Environment(\.openNowTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   var coversBottomBar = false
@@ -51,7 +51,7 @@ struct StreamLoadingView: View {
       let isWide = proxy.size.width >= 600 && proxy.size.width > proxy.size.height
         && !dynamicTypeSize.isAccessibilitySize
       ZStack {
-        QueueAmbientBackdrop(accent: accent.color)
+        QueueAmbientBackdrop(accent: theme.focus)
           .ignoresSafeArea(edges: ignoredBackgroundEdges)
 
         ScrollView {
@@ -208,10 +208,10 @@ struct StreamLoadingView: View {
 }
 
 struct QueueActionButtonStyle: ButtonStyle {
-  @Environment(\.openNowAccent) private var accent
+  @Environment(\.openNowTheme) private var theme
 
   func makeBody(configuration: Configuration) -> some View {
-    let tint = configuration.role == .destructive ? Color.red : accent.color
+    let tint = configuration.role == .destructive ? Color.red : theme.focus
     configuration.label
       .font(.subheadline.weight(.medium))
       .foregroundStyle(tint)
@@ -227,7 +227,7 @@ struct QueueActionButtonStyle: ButtonStyle {
 private struct QueueTrendStrip: View {
   let trend: QueueTrendEstimator
 
-  @Environment(\.openNowAccent) private var accent
+  @Environment(\.openNowTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -252,7 +252,7 @@ private struct QueueTrendStrip: View {
 
   private func tint(now: Date) -> Color {
     switch trend.trend(now: now) {
-    case .moving: return accent.color
+    case .moving: return theme.focus
     case .holding: return OpenNOWPalette.statusFair
     case .slipped: return OpenNOWPalette.statusPoor
     case .unknown: return .secondary

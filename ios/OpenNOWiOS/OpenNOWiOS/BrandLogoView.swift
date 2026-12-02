@@ -50,7 +50,7 @@ struct BrandLogoView: View {
         } else {
             Image(systemName: "bolt.fill")
                 .font(.system(size: size * 0.6, weight: .bold))
-                .foregroundStyle(brandGradient)
+                .foregroundStyle(.tint)
         }
     }
 }

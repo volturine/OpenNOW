@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Foundation
 
 enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
@@ -44,8 +45,8 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .nativeTouch: return String(localized: "Native touch routing and tap stability")
         case .touchController: return String(localized: "Preset, sticks, size, and placement")
         case .controller: return String(localized: "Game input, vibration, and shortcuts")
-        case .appearance: return String(localized: "Accent, surfaces, and selection effects")
-        case .catalog: return String(localized: "Launch page, cards, and wallpaper")
+        case .appearance: return String(localized: "Light or dark, accent, and background")
+        case .catalog: return String(localized: "Launch page and cards")
         case .stats: return String(localized: "HUD style, position, metrics, and clock")
         case .streamControls: return String(localized: "Immersive mode and keep session awake")
         case .sessions: return String(localized: "Counter, report, ready chime, and Live Activities")
@@ -66,8 +67,8 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .nativeTouch: return "input native touch automatic never always scroll speed jitter tap stability 444 4:4:4"
         case .touchController: return "input touch virtual gamepad gamecontroller joystick sticks dead zone aim lock split touchpad style opacity scale buttons size edge bottom padding offset placement reset layout xbox geforce"
         case .controller: return "input physical bluetooth gamepad passthrough rumble haptics vibration phone shortcuts prompt"
-        case .appearance: return "interface ui theme accent color expressive surfaces animated selection reduce motion accessibility"
-        case .catalog: return "interface store library launch page console home compact cards titles favorite favourite badge size labels background wallpaper photo image"
+        case .appearance: return "interface ui theme appearance light dark mode auto accent color background wallpaper art gradient solid custom photo image opacity"
+        case .catalog: return "interface store library launch page console home compact cards titles favorite favourite badge size labels"
         case .stats: return "interface stream statistics hud overlay fps displayed ping latency decode bitrate packet loss renderer gpu codec resolution server battery network time clock metrics position"
         case .streamControls: return "interface stream buttons immersive hide controls afk idle keep awake"
         case .sessions: return "interface session counter timer clock report quality summary queue ready chime sound live activities notifications"
@@ -245,20 +246,50 @@ enum TouchControllerStyle: String, Codable, CaseIterable, Identifiable {
     var label: String { self == .solid ? "Solid" : "Outline" }
 }
 
-// MARK: - Catalog backdrop
+// MARK: - Appearance
 
-enum CatalogWallpaperPreset: String, Codable, CaseIterable, Identifiable {
-    case colorfulAbstract = "colorful-abstract"
-    case original
-    case absoluteCinema = "absolute-cinema"
+/// Desktop `appTheme`. Auto follows the system, which is what iOS did before the setting existed.
+enum AppThemeMode: String, Codable, CaseIterable, Identifiable {
+    case auto
+    case light
+    case dark
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .colorfulAbstract: return "Colorful Abstract"
-        case .original: return "Original"
-        case .absoluteCinema: return "Absolute Cinema"
+        case .auto: return "Auto"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+
+    /// Nil leaves the choice to the system.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .auto: return nil
+        case .light: return .light
+        case .dark: return .dark
+        }
+    }
+}
+
+/// Desktop `desktopBackground`: what sits behind the catalog pages.
+enum AppBackgroundStyle: String, Codable, CaseIterable, Identifiable {
+    case art
+    case gradient
+    case solid
+    /// The user's own photo (`catalogWallpaperFilename`), drawn at `backgroundImageOpacity`.
+    case custom
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .art: return "Game art"
+        case .gradient: return "Gradient"
+        case .solid: return "Solid"
+        case .custom: return "Custom"
         }
     }
 }

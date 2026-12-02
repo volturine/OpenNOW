@@ -3,6 +3,7 @@ import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 struct LoginView: View {
+    @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var store: OpenNOWStore
     @State private var signInTask: Task<Void, Never>?
     @State private var showingProviderChooser = false
@@ -123,7 +124,7 @@ struct LoginView: View {
             .navigationTitle("Sign In")
             .navigationBarTitleDisplayMode(.inline)
             .background {
-                RadialGradient(colors: [brandAccent.opacity(0.13), .clear], center: .topLeading,
+                RadialGradient(colors: [theme.focus.opacity(0.13), .clear], center: .topLeading,
                     startRadius: 20, endRadius: 520).ignoresSafeArea()
             }
             .sheet(isPresented: $showingProviderChooser) {

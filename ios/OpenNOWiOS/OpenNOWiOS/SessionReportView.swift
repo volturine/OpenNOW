@@ -13,7 +13,7 @@ struct SessionReportView: View {
     var onReportProblem: (() -> Void)? = nil
     let onDismiss: (Bool) -> Void
 
-    @Environment(\.openNowAccent) private var accent
+    @Environment(\.openNowTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dontShowAgain = false
     @State private var ringProgress: Double = 0
@@ -88,7 +88,7 @@ struct SessionReportView: View {
     }
 
     private var ringTint: Color {
-        report.rating.qualityLevel.tint ?? accent.color
+        report.rating.qualityLevel.tint ?? theme.focus
     }
 
     private var durationLabel: String {
@@ -125,7 +125,7 @@ struct SessionReportView: View {
                     )
                     .foregroundStyle(
                         LinearGradient(
-                            colors: [accent.color.opacity(0.28), accent.color.opacity(0.02)],
+                            colors: [theme.focus.opacity(0.28), theme.focus.opacity(0.02)],
                             startPoint: .top,
                             endPoint: .bottom
                         )
@@ -134,7 +134,7 @@ struct SessionReportView: View {
                         x: .value("Time", point.offsetSeconds),
                         y: .value("Latency", point.pingMs)
                     )
-                    .foregroundStyle(accent.color)
+                    .foregroundStyle(theme.focus)
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
                     .interpolationMethod(.monotone)
                 }
@@ -408,7 +408,7 @@ struct SessionReportView: View {
                     HStack(alignment: .top, spacing: OpenNOWSpacing.md) {
                         Image(systemName: finding.kind == .warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .font(.footnote)
-                            .foregroundStyle(finding.kind == .warning ? OpenNOWPalette.statusFair : accent.color)
+                            .foregroundStyle(finding.kind == .warning ? OpenNOWPalette.statusFair : theme.focus)
                             .padding(.top, 2)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(finding.title).font(.subheadline.weight(.semibold))
@@ -451,7 +451,7 @@ struct SessionReportView: View {
 
             Toggle("Don't show this after every session", isOn: $dontShowAgain)
                 .font(.footnote)
-                .tint(accent.color)
+                .tint(theme.focus)
         }
     }
 }

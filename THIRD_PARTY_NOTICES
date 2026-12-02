@@ -8,6 +8,31 @@ at :/qt/qml/OpenNOW/res/fonts/NotoSansKR-OFL.txt and retained in the source tree
 
 https://github.com/google/fonts/tree/main/ofl/notosanskr
 
+Nunito
+======
+
+The desktop shell and the iOS app use the Nunito typeface. Copyright 2014 The
+Nunito Project Authors (https://github.com/googlefonts/nunito). Nunito is
+distributed under the SIL Open Font License, Version 1.1, with no Reserved Font
+Name. The desktop bundles the variable font; the iOS app bundles static
+SemiBold, Bold, ExtraBold and Black instances generated from it by
+ios/OpenNOWiOS/BuildScripts/make-nunito-instances.sh. The complete license text
+ships with the iOS app as OFL-Nunito.txt and is retained in the source tree at
+ios/OpenNOWiOS/OpenNOWiOS/Fonts/OFL-Nunito.txt.
+
+https://github.com/googlefonts/nunito
+
+IBM Plex Mono
+=============
+
+The desktop shell and the iOS app use IBM Plex Mono, unmodified. Copyright 2017
+IBM Corp., with Reserved Font Name "Plex". IBM Plex is a trademark of IBM Corp.
+It is distributed under the SIL Open Font License, Version 1.1. The complete
+license text ships with the iOS app as OFL-IBMPlexMono.txt and is retained in
+the source tree at ios/OpenNOWiOS/OpenNOWiOS/Fonts/OFL-IBMPlexMono.txt.
+
+https://github.com/IBM/plex
+
 Kenney Input Prompts
 ===================
 
