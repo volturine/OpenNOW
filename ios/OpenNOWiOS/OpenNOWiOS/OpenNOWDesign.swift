@@ -607,20 +607,22 @@ extension Font {
 private struct OpenNOWOverlineModifier: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let size: CGFloat
+    let lineLimit: Int?
 
     func body(content: Content) -> some View {
         content
             .font(OpenNOWFont.mono(size, relativeTo: .caption2))
             .textCase(.uppercase)
             .tracking(size * (dynamicTypeSize.isAccessibilitySize ? 0.04 : 0.12))
-            .lineLimit(1)
+            .lineLimit(lineLimit)
     }
 }
 
 extension View {
     /// Plex Bold capitals with wide tracking, narrowed at accessibility sizes.
-    func openNowOverline(_ size: CGFloat = 11) -> some View {
-        modifier(OpenNOWOverlineModifier(size: size))
+    /// Pass `lineLimit: nil` for a heading that must wrap rather than cut at accessibility sizes.
+    func openNowOverline(_ size: CGFloat = 11, lineLimit: Int? = 1) -> some View {
+        modifier(OpenNOWOverlineModifier(size: size, lineLimit: lineLimit))
     }
 }
 

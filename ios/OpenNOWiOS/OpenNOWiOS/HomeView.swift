@@ -1943,11 +1943,9 @@ struct GameLaunchDetailsSheet: View {
     private var heading: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !overline.isEmpty {
-                // The overline style, allowed to wrap: at large sizes one line cuts the year.
+                // Allowed to wrap: at large sizes one line cuts the year.
                 Text(overline)
-                    .font(OpenNOWFont.mono(11, relativeTo: .caption2))
-                    .textCase(.uppercase)
-                    .tracking(dynamicTypeSize.isAccessibilitySize ? 0.44 : 1.32)
+                    .openNowOverline(lineLimit: nil)
                     .foregroundStyle(theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -2050,9 +2048,11 @@ struct GameLaunchDetailsSheet: View {
     }
 
     private var requestsTitle: some View {
+        // Allowed to wrap: at accessibility sizes the heading is wider than the panel.
         Text("NEXT LAUNCH REQUESTS")
-            .openNowOverline()
+            .openNowOverline(lineLimit: nil)
             .foregroundStyle(theme.textMuted)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -2119,7 +2119,9 @@ struct GameLaunchDetailsSheet: View {
     }
 
     private var detailsPanel: some View {
-        OpenNOWGlassPanel(radius: OpenNOWRadius.card, padding: 16) {
+        // Strong like the requests panel: in the horizontal layout both sit over the art,
+        // where the light glass turns grey and muted text drops below 4.5:1.
+        OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Details")
                     .openNowOverline()
