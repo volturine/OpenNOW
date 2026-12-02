@@ -351,6 +351,9 @@ private struct OpenNOWFadeIn<Content: View>: View {
 struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
     let title: String
     var subtitle: String?
+    /// A shorter subtitle, such as "3/6" for "3 of 6 games", kept when the subtitle does not fit
+    /// beside the trailing chips. The accessibility label always reads the full subtitle.
+    var compactSubtitle: String?
     /// The UIKit title, when it should differ from the one drawn (a wide Settings shows
     /// "Settings" while its stack title names the open category for the back button).
     var navigationTitle: String?
@@ -367,30 +370,47 @@ struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
             .foregroundStyle(theme.label)
     }
 
-    /// Title and chips laid out together, so the chips always keep their room: the subtitle
-    /// drops first, then the title shrinks. As separate bar items, the bar would instead fold
-    /// the chips into an overflow menu.
+    private func subtitleText(_ text: String) -> some View {
+        Text(text)
+            .font(.openNow.monoSubtitle)
+            .tracking(OpenNOWTracking.monoSubtitle)
+            .foregroundStyle(theme.textMuted)
+    }
+
+    /// One way of drawing the title. Each is its own header element with the full label, and
+    /// its identifier names the subtitle it draws, so tests can tell what is on screen.
+    private func titleRow(_ drawnSubtitle: String?, shrinksTitle: Bool = false) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            titleText
+                .minimumScaleFactor(shrinksTitle ? 0.6 : 1)
+            if let drawnSubtitle {
+                subtitleText(drawnSubtitle)
+                    .fixedSize()
+            }
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("OpenNOWPageHeader.subtitle=\(drawnSubtitle ?? "")")
+    }
+
+    /// Title and chips laid out together, so the chips always keep their room. When the title
+    /// and subtitle do not fit beside them, the compact subtitle replaces the subtitle, then
+    /// the title shrinks beside it. Without a compact subtitle the subtitle drops, then the title
+    /// shrinks. As separate bar items, the bar would instead fold the chips into an overflow menu.
     private var bar: some View {
         HStack(spacing: 12) {
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    titleText
-                    if let subtitle {
-                        Text(subtitle)
-                            .font(.openNow.monoSubtitle)
-                            .tracking(OpenNOWTracking.monoSubtitle)
-                            .foregroundStyle(theme.textMuted)
-                    }
+                titleRow(subtitle)
+                    .fixedSize()
+                if let compactSubtitle, compactSubtitle != subtitle {
+                    titleRow(compactSubtitle)
+                        .fixedSize()
                 }
-                .fixedSize()
-                titleText
-                    .minimumScaleFactor(0.6)
+                titleRow(compactSubtitle, shrinksTitle: true)
             }
-            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
-            .accessibilityAddTraits(.isHeader)
 
             HStack(spacing: 8) { trailing() }
                 .fixedSize()
@@ -497,10 +517,12 @@ extension View {
     func openNowPageHeader<Trailing: View>(
         _ title: String,
         subtitle: String? = nil,
+        compactSubtitle: String? = nil,
         navigationTitle: String? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) -> some View {
-        modifier(OpenNOWPageHeader(title: title, subtitle: subtitle, navigationTitle: navigationTitle, trailing: trailing))
+        modifier(OpenNOWPageHeader(title: title, subtitle: subtitle, compactSubtitle: compactSubtitle,
+                                   navigationTitle: navigationTitle, trailing: trailing))
     }
 
     func openNowPageHeader(_ title: String, subtitle: String? = nil, navigationTitle: String? = nil) -> some View {

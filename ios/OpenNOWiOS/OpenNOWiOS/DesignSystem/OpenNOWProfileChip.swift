@@ -141,19 +141,20 @@ extension View {
     func openNowRootPageHeader<Leading: View>(
         _ title: String,
         subtitle: String? = nil,
+        compactSubtitle: String? = nil,
         navigationTitle: String? = nil,
         showsSessionChip: Bool = true,
         @ViewBuilder actions: @escaping () -> Leading
     ) -> some View {
-        openNowPageHeader(title, subtitle: subtitle, navigationTitle: navigationTitle) {
+        openNowPageHeader(title, subtitle: subtitle, compactSubtitle: compactSubtitle, navigationTitle: navigationTitle) {
             actions()
             OpenNOWRootHeaderChips(showsSessionChip: showsSessionChip)
         }
     }
 
-    func openNowRootPageHeader(_ title: String, subtitle: String? = nil, navigationTitle: String? = nil,
-                               showsSessionChip: Bool = true) -> some View {
-        openNowRootPageHeader(title, subtitle: subtitle, navigationTitle: navigationTitle,
+    func openNowRootPageHeader(_ title: String, subtitle: String? = nil, compactSubtitle: String? = nil,
+                               navigationTitle: String? = nil, showsSessionChip: Bool = true) -> some View {
+        openNowRootPageHeader(title, subtitle: subtitle, compactSubtitle: compactSubtitle, navigationTitle: navigationTitle,
                               showsSessionChip: showsSessionChip) { EmptyView() }
     }
 }

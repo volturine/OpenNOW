@@ -64,7 +64,8 @@ struct LibraryView: View {
                 .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
                 .onChangeCompat(of: searchRequest) { _ in focusSearch(proxy) }
             }
-            .openNowRootPageHeader("Library", subtitle: store.user == nil ? nil : presentation.headerSubtitle)
+            .openNowRootPageHeader("Library", subtitle: store.user == nil ? nil : presentation.headerSubtitle,
+                                   compactSubtitle: store.user == nil ? nil : presentation.headerCompactSubtitle)
             .refreshable { await store.refreshCatalog() }
             .background {
                 CatalogWallpaperBackdrop(settings: store.settings)
@@ -569,6 +570,12 @@ private final class LibraryPresentationModel: ObservableObject {
         if isUpdating && totalCount == 0 { return nil }
         if isNarrowed { return "\(items.count) of \(totalCount) \(totalCount == 1 ? "game" : "games")" }
         return items.count == 1 ? "1 game" : "\(items.count) games"
+    }
+
+    /// The same count for a header with a session chip beside the profile chip: "N/M" or "N".
+    var headerCompactSubtitle: String? {
+        if isUpdating && totalCount == 0 { return nil }
+        return isNarrowed ? "\(items.count)/\(totalCount)" : "\(items.count)"
     }
 
     func update(games: [CloudGame], sourceRevision: UUID, accountID: String?, favoriteIDs: [String], criteria: LibraryScreenCriteria) {

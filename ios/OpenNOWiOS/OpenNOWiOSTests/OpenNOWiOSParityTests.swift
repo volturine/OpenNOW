@@ -8072,6 +8072,63 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(searched.chips["Favourites"], 1, "Night Drive is the pinned preview game")
     }
 
+    /// The header draws the count, not only its accessibility label, while the session chip and
+    /// the profile chip share the bar: phone widths, the widest chip label and the header's
+    /// Dynamic Type cap, each with the library whole and narrowed.
+    @MainActor
+    func testLibraryHeaderDrawsTheCountBesideTheSessionChip() async throws {
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        store.installDebugActiveSessionPreview(ready: false)
+        let identifierPrefix = "OpenNOWPageHeader.subtitle="
+        func numbers(_ text: String) -> [Int] { text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
+
+        var epic = LibraryScreenCriteria()
+        epic.storefront = "EPIC"
+        var action = LibraryScreenCriteria()
+        action.genre = "Action"
+        var searched = LibraryScreenCriteria()
+        searched.query = "Ni"
+        var favourites = LibraryScreenCriteria()
+        favourites.favoritesOnly = true
+        favourites.query = "no such game"
+        let cases: [(String, LibraryScreenCriteria)] = [("all", LibraryScreenCriteria()), ("Epic", epic),
+                                                        ("Action", action), ("search", searched),
+                                                        ("empty Favourites", favourites)]
+
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            for width in [375.0, 393.0, 402.0] {
+                for (name, criteria) in cases {
+                    let view = LibraryView(initialCriteria: criteria).environmentObject(store)
+                        .environmentObject(CatalogControllerShortcutCoordinator())
+                        .environment(\.dynamicTypeSize, size)
+                        .openNowTheme(store.settings)
+                    let (window, host) = try hostInWindow(view, size: CGSize(width: width, height: 900))
+                    defer { window.isHidden = true; window.rootViewController = nil }
+                    try await Task.sleep(nanoseconds: 700_000_000)
+                    host.view.layoutIfNeeded()
+
+                    let context = "\(name) at \(Int(width)) pt, \(size)"
+                    let elements = accessibilityElements(in: host.view)
+                    XCTAssertTrue(elements.contains { $0.accessibilityLabel?.hasPrefix("Session, ") == true },
+                                  "\(context): the session chip is in the header")
+                    let header = try XCTUnwrap(elements.first {
+                        $0.accessibilityTraits.contains(.header) && $0.accessibilityLabel?.hasPrefix("Library, ") == true
+                    }, context)
+                    // SwiftUI's accessibility nodes answer the identifier through key-value coding.
+                    let identifier = header.value(forKey: "accessibilityIdentifier") as? String ?? ""
+                    XCTAssertTrue(identifier.hasPrefix(identifierPrefix), "\(context): \(identifier)")
+                    let drawn = String(identifier.dropFirst(identifierPrefix.count))
+                    let announced = numbers(header.accessibilityLabel ?? "")
+                    XCTAssertFalse(drawn.isEmpty, "\(context): the header draws no count (says \(header.accessibilityLabel ?? ""))")
+                    XCTAssertEqual(numbers(drawn), announced, "\(context): drawn \"\(drawn)\"")
+                    XCTAssertEqual(announced.count, name == "all" ? 1 : 2, "\(context): \(header.accessibilityLabel ?? "")")
+                    XCTAssertLessThanOrEqual(header.accessibilityFrame.maxX, width, context)
+                }
+            }
+        }
+    }
+
     @MainActor
     func testLibraryHasOneFilterEntryPointAndListsAtAccessibilitySizes() async throws {
         let store = OpenNOWStore()
