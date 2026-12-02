@@ -324,7 +324,7 @@ struct OpenNOWScreenBackground: View {
 }
 
 /// Fades its content in once when it first appears.
-private struct OpenNOWFadeIn<Content: View>: View {
+struct OpenNOWFadeIn<Content: View>: View {
     let duration: Double
     @ViewBuilder let content: () -> Content
     @State private var visible = false

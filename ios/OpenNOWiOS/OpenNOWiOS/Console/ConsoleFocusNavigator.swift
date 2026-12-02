@@ -337,6 +337,7 @@ extension EnvironmentValues {
 private struct ConsoleFocusable: ViewModifier {
     let id: String
     let region: ConsoleFocusRegion
+    var enabled = true
     let onActivate: () -> Void
     let onContext: (() -> Void)?
     let onSecondary: (() -> Void)?
@@ -348,7 +349,8 @@ private struct ConsoleFocusable: ViewModifier {
         content
             .id(id)
             .anchorPreference(key: ConsoleFocusAnchorKey.self, value: .bounds) {
-                [ConsoleFocusAnchor(id: id, region: region, anchor: $0)]
+                // A disabled item is no stop: focus passes over it, as desktop's disabled buttons.
+                enabled ? [ConsoleFocusAnchor(id: id, region: region, anchor: $0)] : []
             }
             .onAppear {
                 token = navigator?.register(id, onActivate: onActivate, onContext: onContext,
@@ -394,12 +396,12 @@ extension View {
     /// Makes this view a stop for console focus (§5.3): A calls `onActivate`, X (and Menu, on the
     /// pages that bind it) calls `onContext`, Y calls `onSecondary`. The view's id is `id`, so a
     /// `ScrollViewReader` can bring it into view. Read the drawn state from
-    /// `ConsoleFocusNavigator.focus(of:)`.
-    func consoleFocusable(id: String, region: ConsoleFocusRegion = .page,
+    /// `ConsoleFocusNavigator.focus(of:)`. While `enabled` is false the view is no stop.
+    func consoleFocusable(id: String, region: ConsoleFocusRegion = .page, enabled: Bool = true,
                           onActivate: @escaping () -> Void, onContext: (() -> Void)? = nil,
                           onSecondary: (() -> Void)? = nil) -> some View {
-        modifier(ConsoleFocusable(id: id, region: region, onActivate: onActivate, onContext: onContext,
-                                  onSecondary: onSecondary))
+        modifier(ConsoleFocusable(id: id, region: region, enabled: enabled, onActivate: onActivate,
+                                  onContext: onContext, onSecondary: onSecondary))
     }
 
     /// Resolves the console focusables below this view and hands their frames to `navigator`.

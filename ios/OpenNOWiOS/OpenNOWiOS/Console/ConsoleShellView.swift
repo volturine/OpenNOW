@@ -91,7 +91,7 @@ enum ConsolePage: String, CaseIterable, Identifiable {
         case .home: return Self.homeHints(.tile)
         case .library: return Self.libraryHints(.game(pinned: false))
         case .store: return Self.storeHints(.game(pinned: false))
-        case .details: return ([OpenNOWHint(.b, "Back")], [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Play")])
+        case .details: return Self.detailsHints(pinned: false, canPlay: true)
         case .settings: return ([OpenNOWHint(.b, "Sections")], [OpenNOWHint(.a, "Select")])
         }
     }
@@ -121,6 +121,13 @@ enum ConsolePage: String, CaseIterable, Identifiable {
         case .none, .error: return (search, [])
         case .searching: return ([], [OpenNOWHint(.a, "Done")])
         }
+    }
+
+    /// Details' hints (`GameDetailScreen.qml:592-593`): B Back, then Y Pin to Home or Remove from
+    /// Home and A Play, while Play can start. Menu (Library options) has no hint, as on desktop.
+    static func detailsHints(pinned: Bool, canPlay: Bool) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+        let pin = OpenNOWHint(.y, pinned ? "Remove from Home" : "Pin to Home")
+        return ([OpenNOWHint(.b, "Back")], canPlay ? [pin, OpenNOWHint(.a, "Play")] : [pin])
     }
 
     /// Store's hints (`StoreScreen.qml:316-318`): B Back, and A Details on a game or A Try again
@@ -208,8 +215,8 @@ final class ConsoleControllerStatus: ObservableObject {
 /// The status bar is hidden and every edge keeps the console margin or the safe area, whichever
 /// is larger. Hints and the pill's LB/RB prompts show only while a controller is connected.
 ///
-/// Home, Library and Store have their console layouts (steps 3d, 3e); Settings and Details are
-/// placeholders until theirs arrive (steps 3f, 3g).
+/// Home, Library, Store and Details have their console layouts (steps 3d–3f); Settings is a
+/// placeholder until its own arrives (step 3g).
 struct ConsoleShellView: View {
     @Binding var page: ConsolePage
     @ObservedObject var controllers: ConsoleControllerStatus
@@ -220,6 +227,7 @@ struct ConsoleShellView: View {
     var searchRequests: [ConsolePage: Int] = [:]
     @ObservedObject var library = ConsoleLibraryModel()
     @ObservedObject var storePage = ConsoleStoreModel()
+    @ObservedObject var details = ConsoleDetailsModel()
     /// The pill's "Touch mode" item.
     let onTouchMode: () -> Void
 
@@ -255,6 +263,15 @@ struct ConsoleShellView: View {
         } footer: {
             if controllers.isConnected { ConsoleFilterSheetHintFooter(inSection: library.filterSection != nil) }
         }
+        .openNowSideSheet(isPresented: detailsSheetPresented, onBack: { [details, navigator] in
+            details.back(navigator: navigator)
+        }) {
+            ConsoleDetailsSheet(navigator: navigator, details: details, onRemoved: closeDetails)
+        } footer: {
+            if controllers.isConnected { ConsoleSheetHintFooter() }
+        }
+        // Play's launch: the server picker when it is on, else straight to the queue.
+        .printedWasteLaunchSheet(pendingLaunchRequest: $details.launchRequest)
         // Around the sheet too, so its rows are focus stops.
         .consoleFocusFrames(navigator, page: page.rawValue, pillHome: page.pillFocusID)
         .onChangeCompat(of: page) { _ in resetPageState() }
@@ -271,12 +288,14 @@ struct ConsoleShellView: View {
     /// noise (§5.4). Home's depend on its state, Library's and Store's on their focused game.
     static func hints(for page: ConsolePage, controllerConnected: Bool,
                       home: ConsoleHomeHintState = .tile,
-                      grid: ConsoleGridHintState = .game(pinned: false)) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+                      grid: ConsoleGridHintState = .game(pinned: false),
+                      details: (pinned: Bool, canPlay: Bool) = (false, true)) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
         guard controllerConnected else { return ([], []) }
         switch page {
         case .home: return ConsolePage.homeHints(home)
         case .library: return ConsolePage.libraryHints(grid)
         case .store: return ConsolePage.storeHints(grid)
+        case .details: return ConsolePage.detailsHints(pinned: details.pinned, canPlay: details.canPlay)
         default: return page.defaultHints
         }
     }
@@ -292,6 +311,10 @@ struct ConsoleShellView: View {
                                onOpenDetails: openDetails)
         case .store:
             ConsoleStoreView(navigator: navigator, model: storePage, onOpenDetails: openDetails)
+        case .details:
+            ConsoleDetailsView(navigator: navigator, details: details, controllerConnected: controllers.isConnected,
+                               onOpenStreamSettings: openStreamSettings)
+                .accessibilityAction(.escape, closeDetails)
         default:
             ConsolePlaceholderPage(page: $page, navigator: navigator, onTouchMode: onTouchMode)
         }
@@ -303,12 +326,30 @@ struct ConsoleShellView: View {
         home.reset()
         library.closeFilters()
         library.cancelSearch()
+        details.leave()
     }
 
-    /// Details for a game. The console Details page arrives in step 3f; until then it is the
-    /// placeholder.
+    /// Details for a game, which B leaves for the page it was opened from.
     private func openDetails(_ game: CloudGame) {
+        details.show(game, from: page, store: store)
         page = .details
+    }
+
+    /// B, the Back item or the escape gesture on Details.
+    private func closeDetails() {
+        page = details.returnPage
+    }
+
+    /// Details' Settings → Streaming: Settings, with the request for its Stream page left for the
+    /// Settings page that takes it (`AppController.navigate("settings-streaming")`).
+    private func openStreamSettings() {
+        store.pendingSettingsRoute = .stream
+        page = .settings
+    }
+
+    private var detailsSheetPresented: Binding<Bool> {
+        Binding(get: { page == .details && details.sheet != nil },
+                set: { if !$0 { details.closeSheet() } })
     }
 
     private var editSheetPresented: Binding<Bool> {
@@ -332,15 +373,18 @@ struct ConsoleShellView: View {
         let homeState = page == .home ? ConsoleHomeView.hintState(store: store, navigator: navigator, home: home) : .tile
         let gridState: ConsoleGridHintState = page == .library ? library.hintState(store: store)
             : page == .store ? storePage.hintState(store: store) : .none
+        let detailsState = (pinned: details.game.map(store.isFavorite) ?? false, canPlay: details.canPlay(store: store))
         let hints = Self.hints(for: page, controllerConnected: controllers.isConnected, home: homeState,
-                               grid: gridState)
+                               grid: gridState, details: detailsState)
         OpenNOWHintBar(leftHints: hints.left, rightHints: hints.right) {
             if page.showsNavPill {
                 OpenNOWConsoleNavPill(selection: page, showsShoulderGlyphs: controllers.isConnected,
                                       focusedItem: navigator.region == .pill ? navigator.focusedID : nil,
                                       onSelect: { page = $0 }, onTouchMode: onTouchMode)
             } else {
-                Color.clear.frame(width: 0, height: metrics.navPillHeight)
+                // Details hides the pill, as desktop does; B goes back, and this is the way back
+                // for touch and VoiceOver.
+                ConsoleBackButton(action: closeDetails)
             }
         }
         .frame(minHeight: metrics.navPillHeight)
@@ -361,8 +405,8 @@ struct ConsoleShellView: View {
         case .store:
             OpenNOWScreenBackground(settings: store.settings, art: Self.art(storePage.selectedGame(store: store)),
                                     tint: Color(hex: 0x18230F))
-        default:
-            OpenNOWScreenBackground(settings: store.settings)
+        case .details:
+            ConsoleDetailsBackdrop(game: details.game)
         }
     }
 
@@ -656,6 +700,41 @@ struct OpenNOWConsoleNavPill: View {
     }
 }
 
+// MARK: - Back
+
+/// The Back item that stands where the nav pill would on Details: a `glassStrong` capsule at the
+/// pill's height with a chevron and "Back".
+struct ConsoleBackButton: View {
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowConsoleMetrics) private var metrics
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: metrics.isPad ? 15 : 13, weight: .semibold))
+                Text("Back")
+                    .font(OpenNOWFont.nunito(metrics.isPad ? 13 : 12, .black, relativeTo: .subheadline))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .foregroundStyle(theme.label)
+            .padding(.horizontal, metrics.isPad ? 18 : 14)
+            .frame(minWidth: OpenNOWSpacing.hitTarget, minHeight: max(OpenNOWSpacing.hitTarget, metrics.navPillHeight))
+            .background(theme.glassStrong, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.seam, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(OpenNOWPressScaleStyle())
+        .fixedSize()
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityLabel("Back")
+        .accessibilityShowsLargeContentViewer()
+    }
+}
+
 // MARK: - Placeholder pages
 
 /// What each console page without its console layout yet shows: a notice offering touch mode.
@@ -680,7 +759,7 @@ struct ConsolePlaceholderPage: View {
 
     private func notice(systemImage: String?, focus: OpenNOWConsoleFocus) -> some View {
         let radius: CGFloat = metrics.isPad ? 21 : 16
-        return OpenNOWEmptyState(page == .details ? "Game details" : page.title,
+        return OpenNOWEmptyState(page.title,
                                  systemImage: systemImage,
                                  message: "This page is not ready for console mode yet. Switch to touch mode to use it.",
                                  actionTitle: "Touch mode", action: onTouchMode)
@@ -703,6 +782,7 @@ struct ConsoleShellPreview: View {
     @StateObject private var home = ConsoleHomeModel()
     @StateObject private var library = ConsoleLibraryModel()
     @StateObject private var storePage = ConsoleStoreModel()
+    @StateObject private var details = ConsoleDetailsModel()
 
     init(page: ConsolePage, controllerPreview: Bool) {
         _page = State(initialValue: page)
@@ -714,14 +794,44 @@ struct ConsoleShellPreview: View {
             MainTabView(initialPage: .store)
         } else {
             ConsoleShellView(page: $page, controllers: controllers, navigator: navigator, home: home,
-                             library: library, storePage: storePage) {
+                             library: library, storePage: storePage, details: details) {
                 showsTouch = true
             }
+            .onAppear(perform: showDetailsGame)
             .task { await showHomeState() }
+            .task { await showDetailsState() }
         }
     }
 
     @EnvironmentObject private var store: OpenNOWStore
+
+    /// `--opennow-console-page=details` shows the first preview game, opened from Home.
+    private func showDetailsGame() {
+        guard page == .details, details.game == nil else { return }
+        details.show(OpenNOWStore.debugStorePreviewGames[0], from: .home, store: store)
+    }
+
+    /// `--opennow-console-details-state=stores|options|remove`: Details' store choice, Library
+    /// options, or the check before removing an added game, for screenshots without a controller.
+    private func showDetailsState() async {
+        let prefix = "--opennow-console-details-state="
+        guard page == .details,
+              let state = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) })?
+                .dropFirst(prefix.count) else { return }
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        switch state {
+        case "stores":
+            details.openStores(navigator: navigator, store: store)
+        case "options", "remove":
+            details.openOptions(navigator: navigator)
+            if state == "remove" {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                details.run(.removeAddedGame, store: store, navigator: navigator) { _ in }
+            }
+        default:
+            break
+        }
+    }
 
     /// `--opennow-console-home-state=edit|move`: the Edit Home tile sheet, or move mode, on the
     /// first pinned game, for screenshots without a controller.

@@ -214,8 +214,10 @@
 		FC3D00000000000000000001 /* ConsoleHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3D00000000000000000011 /* ConsoleHomeView.swift */; };
 		FC3E00000000000000000001 /* ConsoleLibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3E00000000000000000011 /* ConsoleLibraryView.swift */; };
 		FC3E00000000000000000002 /* ConsoleStoreView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3E00000000000000000012 /* ConsoleStoreView.swift */; };
+		FC3F00000000000000000001 /* ConsoleDetailsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3F00000000000000000011 /* ConsoleDetailsView.swift */; };
 		FC3D00000000000000000002 /* ConsoleHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3D00000000000000000012 /* ConsoleHomeTests.swift */; };
 		FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3E00000000000000000013 /* ConsoleLibraryTests.swift */; };
+		FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3F00000000000000000012 /* ConsoleDetailsTests.swift */; };
 		FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1D00000000000000000011 /* OpenNOWGameCards.swift */; };
 		FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1E00000000000000000011 /* CatalogFilterSheet.swift */; };
 /* End PBXBuildFile section */
@@ -470,8 +472,10 @@
 		FC3D00000000000000000011 /* ConsoleHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleHomeView.swift; sourceTree = "<group>"; };
 		FC3E00000000000000000011 /* ConsoleLibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleLibraryView.swift; sourceTree = "<group>"; };
 		FC3E00000000000000000012 /* ConsoleStoreView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleStoreView.swift; sourceTree = "<group>"; };
+		FC3F00000000000000000011 /* ConsoleDetailsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleDetailsView.swift; sourceTree = "<group>"; };
 		FC3D00000000000000000012 /* ConsoleHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleHomeTests.swift; sourceTree = "<group>"; };
 		FC3E00000000000000000013 /* ConsoleLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleLibraryTests.swift; sourceTree = "<group>"; };
+		FC3F00000000000000000012 /* ConsoleDetailsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleDetailsTests.swift; sourceTree = "<group>"; };
 		FB1D00000000000000000011 /* OpenNOWGameCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWGameCards.swift; sourceTree = "<group>"; };
 		FB1E00000000000000000011 /* CatalogFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogFilterSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -725,6 +729,7 @@
 				FC3C00000000000000000014 /* ConsoleModeTests.swift */,
 				FC3D00000000000000000012 /* ConsoleHomeTests.swift */,
 				FC3E00000000000000000013 /* ConsoleLibraryTests.swift */,
+				FC3F00000000000000000012 /* ConsoleDetailsTests.swift */,
 			);
 			path = OpenNOWiOSTests;
 			sourceTree = "<group>";
@@ -779,6 +784,7 @@
 				FC3D00000000000000000011 /* ConsoleHomeView.swift */,
 				FC3E00000000000000000011 /* ConsoleLibraryView.swift */,
 				FC3E00000000000000000012 /* ConsoleStoreView.swift */,
+				FC3F00000000000000000011 /* ConsoleDetailsView.swift */,
 			);
 			path = Console;
 			sourceTree = "<group>";
@@ -1083,6 +1089,7 @@
 				FC3D00000000000000000001 /* ConsoleHomeView.swift in Sources */,
 				FC3E00000000000000000001 /* ConsoleLibraryView.swift in Sources */,
 				FC3E00000000000000000002 /* ConsoleStoreView.swift in Sources */,
+				FC3F00000000000000000001 /* ConsoleDetailsView.swift in Sources */,
 				FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */,
 				FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */,
 				A26000000000000000000002 /* QueueVisualComponents.swift in Sources */,
@@ -1126,6 +1133,7 @@
 				FC3C00000000000000000004 /* ConsoleModeTests.swift in Sources */,
 				FC3D00000000000000000002 /* ConsoleHomeTests.swift in Sources */,
 				FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */,
+				FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */,
 				CC0000000000000000000008 /* QueueLiveActivityWidget.swift in Tests */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

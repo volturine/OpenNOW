@@ -100,6 +100,8 @@ struct ControllerGlyph: View {
     var label: String?
     var size: CGFloat = 22
     var textSize: CGFloat = 13
+    /// The glyph's colour; `face` by default, `faceText` on a `face` fill (the primary action).
+    var tint: Color?
 
     @Environment(\.openNowTheme) private var theme
     @Environment(\.openNowControllerGlyphs) private var glyphs
@@ -128,7 +130,7 @@ struct ControllerGlyph: View {
                 Image(name).renderingMode(.template).resizable().scaledToFit()
             }
         }
-        .foregroundStyle(theme.face)
+        .foregroundStyle(tint ?? theme.face)
         .frame(width: size, height: size)
     }
 }

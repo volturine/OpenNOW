@@ -545,12 +545,11 @@ struct MainTabView: View {
     @StateObject private var consoleHome = ConsoleHomeModel()
     @StateObject private var consoleLibrary = ConsoleLibraryModel()
     @StateObject private var consoleStore = ConsoleStoreModel()
+    @StateObject private var consoleDetails = ConsoleDetailsModel()
     @StateObject private var consoleControllers: ConsoleControllerStatus
     @State private var consolePage: ConsolePage = .home
     /// Bumped per console page when its search should take focus.
     @State private var consoleSearchRequests: [ConsolePage: Int] = [:]
-    /// The primary page Details returns to.
-    @State private var consoleReturnPage: ConsolePage = .home
     @State private var consoleHintVisible = false
     @AppStorage("OpenNOW.iOS.consoleModeHintShown") private var consoleHintShown = false
     @State private var selectedTab: Tab
@@ -689,9 +688,6 @@ struct MainTabView: View {
         }
         .onChangeCompat(of: showsConsole) { shown in
             shellSwapped(toConsole: shown)
-        }
-        .onChangeCompat(of: consolePage) { page in
-            if page != .details { consoleReturnPage = page }
         }
         .onChangeCompat(of: store.pendingSettingsRoute) { route in
             // Switching the tab is this view's job; pushing to the right page inside Settings is
@@ -867,7 +863,7 @@ struct MainTabView: View {
     private var consoleSurface: some View {
         ConsoleShellView(page: $consolePage, controllers: consoleControllers, navigator: consoleNavigator,
                          home: consoleHome, searchRequests: consoleSearchRequests,
-                         library: consoleLibrary, storePage: consoleStore) {
+                         library: consoleLibrary, storePage: consoleStore, details: consoleDetails) {
             chooseConsole(false)
         }
         .overlay(alignment: .bottom) {
@@ -930,6 +926,10 @@ struct MainTabView: View {
             }
             return
         }
+        // The server picker, a launch conflict or the share sheet Details put up holds it too.
+        if consoleDetails.holdsControllerInput || store.pendingLaunchConflict != nil {
+            return
+        }
         // A side sheet holds the controller (`ConsoleChoiceSheet.qml`, `ConsoleFilterSheet.qml`):
         // the D-pad moves through its options, A chooses, B goes back or closes it and X is the
         // sheet's own action (Filter & sort's Reset all); nothing else acts underneath.
@@ -975,8 +975,13 @@ struct MainTabView: View {
             // Home: Edit tile. Library: details, as A (`LibraryScreen.qml:168-170`).
             consoleNavigator.context()
         case .press(.menu):
-            // Menu has a page action only where desktop gives one (§5.5): Edit tile on Home.
-            if consolePage == .home { consoleNavigator.context() }
+            // Menu has a page action only where desktop gives one (§5.5): Edit tile on Home,
+            // Library options on Details.
+            if consolePage == .home {
+                consoleNavigator.context()
+            } else if consolePage == .details {
+                consoleDetails.openOptions(navigator: consoleNavigator)
+            }
         case .press(.lb):
             consolePage = consolePage.cycled(-1)
             consoleNavigator.focusPage()
@@ -986,7 +991,7 @@ struct MainTabView: View {
         case .press(.b):
             switch consolePage {
             case .home: chooseConsole(false)
-            case .details: consolePage = consoleReturnPage
+            case .details: consolePage = consoleDetails.returnPage
             default: consolePage = .home
             }
         case .press(.y):
@@ -996,6 +1001,9 @@ struct MainTabView: View {
                 consolePage = .library
                 consoleNavigator.focusPage()
                 DispatchQueue.main.async { consoleSearchRequests[.library, default: 0] += 1 }
+            } else if consolePage == .details {
+                // Details: Pin to Home / Remove from Home, wherever focus is (`GameDetailScreen.qml:51-53`).
+                consoleDetails.togglePin(store: store)
             } else {
                 // Library: Pin to Home / Remove from Home on the focused poster.
                 consoleNavigator.secondary()

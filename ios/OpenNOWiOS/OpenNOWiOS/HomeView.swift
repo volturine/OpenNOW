@@ -1612,6 +1612,13 @@ enum GameDetailsOwnership: Equatable {
         if option.libraryStatus != nil { return .notInLibrary }
         return launcherCount == 1 && gameInLibrary ? .owned : nil
     }
+
+    /// Whether the game is in the library: owned on a store, or among the library's games.
+    @MainActor static func gameInLibrary(_ game: CloudGame, store: OpenNOWStore) -> Bool {
+        !game.ownedStorefronts.isEmpty || store.visibleLibraryGames.contains {
+            catalogStableGameKey($0) == catalogStableGameKey(game)
+        }
+    }
 }
 
 struct GameLaunchDetailsSheet: View {
@@ -1630,11 +1637,7 @@ struct GameLaunchDetailsSheet: View {
 
     private var launcherOptions: [GameLaunchOption] { store.launchOptions(for: game) }
     private var savedDefault: GameLaunchOption? { store.defaultLaunchOption(for: game) }
-    private var isInLibrary: Bool {
-        !game.ownedStorefronts.isEmpty || store.visibleLibraryGames.contains {
-            catalogStableGameKey($0) == catalogStableGameKey(game)
-        }
-    }
+    private var isInLibrary: Bool { GameDetailsOwnership.gameInLibrary(game, store: store) }
     private var importedGame: CloudGame? {
         store.importedGames.first { catalogStableGameKey($0) == catalogStableGameKey(game) }
     }
