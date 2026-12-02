@@ -116,7 +116,9 @@ struct BugReportView: View {
             }
 
             Section {
-                // The page's one action, as a primary capsule on the page rather than a form row.
+            } header: {
+                // The page's one action, as a primary capsule on the page rather than a form row:
+                // in the header it sits outside the cell, whose rounded mask would flatten its ends.
                 VStack(alignment: .leading, spacing: OpenNOWSpacing.md) {
                     Button {
                         requestSubmission()
@@ -143,8 +145,8 @@ struct BugReportView: View {
                         statusLine(failure, systemImage: "exclamationmark.triangle.fill", color: theme.dangerText)
                     }
                 }
+                .textCase(nil)
                 .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                .listRowBackground(Color.clear)
             } footer: {
                 Text("Reports are read by the developers of this build and may be quoted in a public issue. Don't include anything you would not post publicly.")
                     .font(.openNow.caption)

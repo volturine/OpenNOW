@@ -34,12 +34,13 @@ struct DebugLogView: View {
 
     var body: some View {
         List {
-            // The page's own search field (§2), on the page rather than in a form row.
+            // The page's own search field (§2), on the page rather than in a form row: as a
+            // header it sits outside the cell, whose rounded mask would otherwise cut its ends.
             Section {
+            } header: {
                 OpenNOWSearchField(text: $query, prompt: "Filter by source, path or status")
+                    .textCase(nil)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
             }
 
             Group {
