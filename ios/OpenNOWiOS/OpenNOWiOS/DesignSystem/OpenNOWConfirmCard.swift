@@ -5,8 +5,8 @@ import SwiftUI
 /// Cancel.
 ///
 /// The two buttons are always the same height, as on desktop: side by side when they fit,
-/// stacked when they don't. Give each one an `OpenNOWConfirmButtonLabel`, so the shorter one
-/// stretches to match.
+/// stacked and full width when they don't. Give each one an `OpenNOWConfirmButtonLabel`, so the
+/// shorter one stretches to match.
 struct OpenNOWConfirmCard<Cancel: View, Confirm: View>: View {
     let eyebrow: LocalizedStringKey
     let title: LocalizedStringKey
@@ -58,6 +58,7 @@ struct OpenNOWConfirmCard<Cancel: View, Confirm: View>: View {
                     cancel
                     confirm
                 }
+                .environment(\.openNowConfirmButtonsStacked, true)
                 .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.top, 22)
@@ -73,10 +74,12 @@ struct OpenNOWConfirmCard<Cancel: View, Confirm: View>: View {
 
 /// A confirmation button's title. Its minimum height is the primary capsule's (52 pt, scaled
 /// with Dynamic Type) less the styles' 8 pt vertical padding, and it takes any extra height the
-/// card offers, so a primary and a danger button end up the same height.
+/// card offers, so a primary and a danger button end up the same height. When the card stacks
+/// them it also takes the full width, so both line up with the title.
 struct OpenNOWConfirmButtonLabel: View {
     let title: LocalizedStringKey
 
+    @Environment(\.openNowConfirmButtonsStacked) private var stacked
     @ScaledMetric(relativeTo: .headline) private var height: CGFloat = 52
 
     init(_ title: LocalizedStringKey) {
@@ -85,6 +88,18 @@ struct OpenNOWConfirmButtonLabel: View {
 
     var body: some View {
         Text(title)
-            .frame(minHeight: max(52, height) - 16, maxHeight: .infinity)
+            .frame(maxWidth: stacked ? .infinity : nil, minHeight: max(52, height) - 16, maxHeight: .infinity)
+    }
+}
+
+private struct OpenNOWConfirmButtonsStackedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+private extension EnvironmentValues {
+    /// Set by `OpenNOWConfirmCard` on its stacked buttons.
+    var openNowConfirmButtonsStacked: Bool {
+        get { self[OpenNOWConfirmButtonsStackedKey.self] }
+        set { self[OpenNOWConfirmButtonsStackedKey.self] = newValue }
     }
 }

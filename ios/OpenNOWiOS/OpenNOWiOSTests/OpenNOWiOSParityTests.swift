@@ -9094,6 +9094,12 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(keepWaiting.accessibilityFrame.height, end.accessibilityFrame.height, accuracy: 0.5,
                        "desktop's two buttons are one height")
         XCTAssertGreaterThanOrEqual(end.accessibilityFrame.height, 44)
+        // A phone in portrait is too narrow for the row: stacked, both span the card's width.
+        let keepFrame = keepWaiting.accessibilityFrame, endFrame = end.accessibilityFrame
+        XCTAssertGreaterThan(endFrame.minY, keepFrame.maxY - 0.5, "stacked at 393 pt: \(keepFrame) vs \(endFrame)")
+        XCTAssertEqual(keepFrame.width, endFrame.width, accuracy: 0.5, "stacked buttons are one width")
+        XCTAssertEqual(keepFrame.minX, endFrame.minX, accuracy: 0.5, "stacked buttons line up")
+        XCTAssertGreaterThan(endFrame.width, 393 / 2, "stacked buttons fill the card: \(endFrame)")
 
         // Keep waiting closes the card and leaves the session alone.
         XCTAssertTrue(keepWaiting.accessibilityActivate())
