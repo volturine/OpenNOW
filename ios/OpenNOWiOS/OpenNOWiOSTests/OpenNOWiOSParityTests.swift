@@ -9213,3 +9213,91 @@ extension OpenNOWiOSParityTests {
         }
     }
 }
+
+// MARK: - Redesign step 4c: sign-in and onboarding
+
+extension OpenNOWiOSParityTests {
+    @MainActor
+    private func loginLabels(sizeClass: UserInterfaceSizeClass, state: String) async throws
+        -> (labels: [String], buttons: [(label: String, frame: CGRect)]) {
+        let store = OpenNOWStore()
+        store.installDebugLoginPreview(state)
+        let view = LoginView()
+            .environmentObject(store)
+            .openNowTheme(store.settings)
+            .environment(\.horizontalSizeClass, sizeClass)
+        let size = sizeClass == .regular ? CGSize(width: 1_032, height: 1_376) : CGSize(width: 393, height: 852)
+        let (window, host) = try hostInWindow(view, size: size)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        host.view.layoutIfNeeded()
+        let elements = accessibilityElements(in: host.view)
+        // Frames are read here, while the window is still on screen.
+        return (elements.compactMap(\.accessibilityLabel),
+                elements.filter { $0.accessibilityTraits.contains(.button) }
+                    .map { ($0.accessibilityLabel ?? "", $0.accessibilityFrame) })
+    }
+
+    /// §12 step 4c: code sign-in offers the QR code only on regular width; compact width offers
+    /// "Sign in on another device" and shows the code without a QR image.
+    @MainActor
+    func testLoginOffersQRCodeOnlyOnRegularWidth() async throws {
+        func has(_ labels: [String], _ text: String) -> Bool { labels.contains { $0.contains(text) } }
+
+        let compact = try await loginLabels(sizeClass: .compact, state: "")
+        XCTAssertTrue(has(compact.labels, "Sign in with NVIDIA"), "\(compact.labels)")
+        XCTAssertTrue(has(compact.labels, "Sign in on another device"), "\(compact.labels)")
+        XCTAssertFalse(has(compact.labels, "QR code"), "\(compact.labels)")
+
+        let regular = try await loginLabels(sizeClass: .regular, state: "")
+        XCTAssertTrue(has(regular.labels, "Sign in with a QR code"), "\(regular.labels)")
+        XCTAssertFalse(has(regular.labels, "Sign in on another device"), "\(regular.labels)")
+
+        let compactCode = try await loginLabels(sizeClass: .compact, state: "code")
+        XCTAssertFalse(has(compactCode.labels, "QR code for NVIDIA sign-in"), "\(compactCode.labels)")
+        XCTAssertTrue(has(compactCode.labels, "login.nvidia.com/device"), "the address to type is shown")
+
+        let regularCode = try await loginLabels(sizeClass: .regular, state: "code")
+        XCTAssertTrue(has(regularCode.labels, "QR code for NVIDIA sign-in"), "\(regularCode.labels)")
+
+        for result in [compact, regular, compactCode, regularCode] {
+            XCTAssertFalse(result.buttons.isEmpty)
+            for button in result.buttons {
+                XCTAssertGreaterThanOrEqual(button.frame.height, 44 - 0.5, button.label)
+            }
+        }
+    }
+
+    /// §12 step 4c: onboarding keeps its six steps and copy, with Skip setup in the header and
+    /// a Back / Continue footer whose targets are at least 44 pt.
+    @MainActor
+    func testOnboardingStepsKeepCopyWithBackContinueFooter() async throws {
+        let store = OpenNOWStore()
+        let view = IntroSetupView(onFinish: {})
+            .environmentObject(store)
+            .openNowTheme(store.settings)
+        let (window, host) = try hostInWindow(view)
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let steps = ["Welcome to OpenNOW", "Make it yours", "Choose your stream", "Play your way",
+                     "Ready when you are", "Your GeForce NOW account"]
+        for (index, title) in steps.enumerated() {
+            try await Task.sleep(nanoseconds: 450_000_000)
+            host.view.layoutIfNeeded()
+            let elements = accessibilityElements(in: host.view)
+            let labels = elements.compactMap(\.accessibilityLabel)
+            XCTAssertTrue(labels.contains(title), "\(title) missing from \(labels)")
+            XCTAssertTrue(labels.contains("Step \(index + 1) of 6"), "\(labels)")
+            XCTAssertEqual(labels.contains("Back"), index > 0, "Back on step \(index + 1)")
+            XCTAssertEqual(labels.contains("Skip setup"), index < 5, "Skip setup on step \(index + 1)")
+            let forward = index == 0 ? "Get Started" : index == 5 ? "Open Store" : "Continue"
+            let next = try XCTUnwrap(elements.first { $0.accessibilityLabel == forward }, "\(labels)")
+            for button in elements where button.accessibilityTraits.contains(.button)
+                && ["Back", "Skip setup", forward].contains(button.accessibilityLabel ?? "") {
+                XCTAssertGreaterThanOrEqual(button.accessibilityFrame.height, 44 - 0.5, button.accessibilityLabel ?? "")
+                XCTAssertGreaterThanOrEqual(button.accessibilityFrame.width, 44 - 0.5, button.accessibilityLabel ?? "")
+            }
+            if index < 5 { XCTAssertTrue(next.accessibilityActivate()) }
+        }
+    }
+}

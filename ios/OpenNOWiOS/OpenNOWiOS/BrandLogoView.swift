@@ -56,3 +56,38 @@ struct BrandLogoView: View {
         }
     }
 }
+
+/// The brand lockup (`DesktopBrandLockup.qml`): the cloud mark (`res/brand/opennow-mark.png`,
+/// 362 × 208), then "OpenNOW" in Nunito Black with −2 % tracking. Both scale with Dynamic Type.
+/// VoiceOver reads it once, as the header "OpenNOW".
+struct OpenNOWBrandLockup: View {
+    var fontSize: CGFloat
+
+    @Environment(\.openNowTheme) private var theme
+    @ScaledMetric private var markHeight: CGFloat
+
+    init(markHeight: CGFloat = 18, fontSize: CGFloat = 18) {
+        self.fontSize = fontSize
+        _markHeight = ScaledMetric(wrappedValue: markHeight, relativeTo: .headline)
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(decorative: "BrandMark")
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(362.0 / 208.0, contentMode: .fit)
+                .frame(height: markHeight)
+            Text(verbatim: "OpenNOW")
+                .font(OpenNOWFont.nunito(fontSize, .black, relativeTo: .headline))
+                .tracking(-fontSize * 0.02)
+                .foregroundStyle(theme.label)
+                .lineLimit(1)
+                // Shrinks rather than breaking mid-word at the largest text sizes.
+                .minimumScaleFactor(0.6)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "OpenNOW"))
+        .accessibilityAddTraits(.isHeader)
+    }
+}

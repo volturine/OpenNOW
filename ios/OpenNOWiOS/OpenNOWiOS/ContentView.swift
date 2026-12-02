@@ -23,6 +23,9 @@ import UIKit
 /// `--opennow-controller-preview` treats a controller as connected, so hints and Xbox glyphs
 /// show (and the stream controls preview draws the console drawer); `--opennow-console-home-state=edit|move` opens the
 /// Edit Home tile sheet, or move mode, on console Home's first tile.
+///
+/// `--opennow-login-preview` shows the sign-in screen signed out; `=code` shows it waiting on a
+/// device code, and `=failed` after a failed attempt.
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
 
@@ -39,6 +42,10 @@ enum OpenNOWDebugLaunchOptions {
         ?? (ProcessInfo.processInfo.arguments.contains("--opennow-console-preview") ? .home : nil)
 
     static let controllerPreview = ProcessInfo.processInfo.arguments.contains("--opennow-controller-preview")
+
+    /// "" for the bare flag, otherwise the state after `=`.
+    static let loginPreview: String? = ProcessInfo.processInfo.arguments.contains("--opennow-login-preview")
+        ? "" : value(for: "--opennow-login-preview")
 
     static let dynamicTypeSize: DynamicTypeSize? = value(for: "--opennow-dynamic-type").flatMap { name in
         DynamicTypeSize.allCases.first { String(describing: $0) == name }
@@ -72,6 +79,9 @@ struct ContentView: View {
                 OpenNOWComponentGallery()
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-intro-preview") {
                 IntroSetupView(onFinish: {})
+            } else if let loginState = OpenNOWDebugLaunchOptions.loginPreview {
+                LoginView()
+                    .task { store.installDebugLoginPreview(loginState) }
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-touch-layout-preview") {
                 NativeStreamTouchLayoutPreview()
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-stream-controls-preview") {
@@ -136,6 +146,7 @@ struct ContentView: View {
             #if DEBUG
             guard debugQueuePreviewPosition == nil,
                   !ProcessInfo.processInfo.arguments.contains("--opennow-intro-preview"),
+                  OpenNOWDebugLaunchOptions.loginPreview == nil,
                   !ProcessInfo.processInfo.arguments.contains("--opennow-components-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-store-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-stream-controls-preview"),
@@ -189,7 +200,11 @@ struct ContentView: View {
 
 /// First-run choices follow Android's welcome, appearance, streaming, play, recap and service
 /// notice order. Settings are written as they are picked so the appearance preview is real.
-private struct IntroSetupView: View {
+///
+/// The brand lockup and Skip setup head the page, as on desktop, over `face` step dots (18 × 6
+/// for the current step, 6 × 6 for the rest) and the step counter. Back and Continue sit in a
+/// footer pinned under the scrolling step (§6.10).
+struct IntroSetupView: View {
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openNowTheme) private var theme
@@ -235,40 +250,26 @@ private struct IntroSetupView: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                OpenNOWScreenBackground(settings: store.settings)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 26) {
-                        header
-                        stepContent
-                            .id(step)
-                            .transition(reduceMotion ? .opacity : .asymmetric(
-                                insertion: .opacity.combined(with: .move(edge: .trailing)),
-                                removal: .opacity.combined(with: .move(edge: .leading))
-                            ))
-                        Spacer(minLength: 8)
-                        footer
-                    }
-                    .frame(maxWidth: 680, minHeight: max(0, proxy.size.height - 56), alignment: .topLeading)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 28)
-                    .frame(maxWidth: .infinity)
+        ZStack {
+            OpenNOWScreenBackground(settings: store.settings)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    header
+                    stepContent
+                        .id(step)
+                        .transition(reduceMotion ? .opacity : .asymmetric(
+                            insertion: .opacity.combined(with: .move(edge: .trailing)),
+                            removal: .opacity.combined(with: .move(edge: .leading))
+                        ))
                 }
+                .frame(maxWidth: 680, alignment: .topLeading)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 28)
+                .frame(maxWidth: .infinity)
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         }
         .onChangeCompat(of: store.settings) { _ in store.persistSettings() }
-    }
-
-    private var wordmark: some View {
-        HStack(spacing: 10) {
-            BrandLogoView(size: 34)
-            Text("OpenNOW")
-                .font(OpenNOWFont.nunito(17, .black, relativeTo: .headline))
-                .foregroundStyle(theme.label)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-        }
     }
 
     private var stepCounter: some View {
@@ -277,29 +278,43 @@ private struct IntroSetupView: View {
             .tracking(OpenNOWTracking.monoSubtitle)
             .foregroundStyle(theme.textMuted)
             .lineLimit(1)
+            .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
+    }
+
+    /// The current step's dot is 18 × 6 and the others 6 × 6, all in `face`. They repeat the
+    /// counter beside them, so VoiceOver reads only the counter.
+    private var stepDots: some View {
+        HStack(spacing: 6) {
+            ForEach(Step.allCases, id: \.rawValue) { candidate in
+                Capsule()
+                    .fill(candidate == step ? theme.face : theme.face.opacity(0.3))
+                    .frame(width: candidate == step ? 18 : 6, height: 6)
+            }
+        }
+        .animation(OpenNOWMotionToken.focus.animation(reduceMotion: reduceMotion), value: step)
+        .accessibilityHidden(true)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
-            // The counter drops under the wordmark when both no longer fit on one line, so the
+            // Skip setup drops under the lockup when both no longer fit on one line, so the
             // brand name never breaks mid-word at accessibility text sizes.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
-                    wordmark
+                    OpenNOWBrandLockup()
                     Spacer(minLength: 12)
-                    stepCounter
+                    skipButton
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    wordmark
-                    stepCounter
+                VStack(alignment: .leading, spacing: 4) {
+                    OpenNOWBrandLockup()
+                    skipButton
                 }
             }
-            HStack(spacing: 5) {
-                ForEach(Step.allCases, id: \.rawValue) { candidate in
-                    Capsule()
-                        .fill(candidate.rawValue <= step.rawValue ? theme.focus : theme.raisedStrong)
-                        .frame(height: 4)
-                }
+            .frame(minHeight: 44)
+            HStack(spacing: 12) {
+                stepDots
+                stepCounter
+                Spacer(minLength: 0)
             }
             // At accessibility sizes the icon tile sits above the title so the title gets the full
             // width and long words such as "OpenNOW" do not break mid-word.
@@ -366,33 +381,14 @@ private struct IntroSetupView: View {
             introCard {
                 Text("Stream profile").font(.openNow.rowTitle)
                 ForEach([StreamPreset.recommended, .high, .lowDataSaver, .custom]) { preset in
-                    Button {
+                    OpenNOWChoiceTile(title: preset.label, detail: preset.detail,
+                                      isSelected: store.settings.streamPreset == preset) {
                         store.settings = StreamSettingsResolver.settings(
                             store.settings, applying: preset,
                             membershipTier: store.subscription?.membershipTier
                         )
                         store.persistSettings()
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(preset.label)
-                                    .font(.openNow.rowTitle)
-                                    .foregroundStyle(theme.label)
-                                Text(preset.detail)
-                                    .font(.openNow.caption)
-                                    .foregroundStyle(theme.textMuted)
-                            }
-                            Spacer()
-                            if store.settings.streamPreset == preset {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.focus)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(theme.focus.opacity(store.settings.streamPreset == preset ? 0.12 : 0.04),
-                                    in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .buttonStyle(.plain)
                 }
             }
         case .play:
@@ -486,21 +482,31 @@ private struct IntroSetupView: View {
         }
     }
 
-    /// Back, Skip setup and Continue in a row, or stacked full width when large text or a
-    /// narrow screen leaves no room for the row.
+    /// Back and Continue, pinned under the step on a `shell` bar with a 1 pt seam. Continue takes
+    /// the rest of the row; when large text leaves no room, both stack full width. The bar is
+    /// opaque, as the page header is: at `glassStrong` the theme tiles scrolling under it read
+    /// through around the buttons.
     private var footer: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) {
                 if step != .welcome { backButton(fullWidth: false) }
-                Spacer()
-                skipButton
-                continueButton(fullWidth: false)
+                continueButton(fullWidth: true)
             }
             VStack(spacing: 10) {
                 continueButton(fullWidth: true)
                 if step != .welcome { backButton(fullWidth: true) }
-                skipButton
             }
+        }
+        .frame(maxWidth: 680)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background {
+            theme.shell
+                .overlay(alignment: .top) {
+                    Rectangle().fill(theme.seam).frame(height: 1)
+                }
+                .ignoresSafeArea(edges: .bottom)
         }
     }
 

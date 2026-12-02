@@ -7366,6 +7366,25 @@ final class OpenNOWStore: ObservableObject {
         user = UserProfile(userId: "library-preview", displayName: "Preview", email: nil, membershipTier: "Free")
         libraryGames = allGames
     }
+
+    /// `--opennow-login-preview=code` and `=failed`: the sign-in screen waiting on a device code,
+    /// or after a failed attempt, without contacting NVIDIA.
+    func installDebugLoginPreview(_ state: String) {
+        switch state {
+        case "code":
+            isAuthenticating = true
+            authenticationPhase = "Waiting for approval"
+            deviceLoginPrompt = DeviceLoginPrompt(
+                userCode: "KQ7M-X2PD",
+                verificationURL: URL(string: "https://login.nvidia.com/device")!,
+                expiresAt: Date().addingTimeInterval(600)
+            )
+        case "failed":
+            authError = "Sign in failed: NVIDIA could not complete sign-in."
+        default:
+            break
+        }
+    }
     #endif
 
     func signIn(forceAccountSelection: Bool = false) async {
