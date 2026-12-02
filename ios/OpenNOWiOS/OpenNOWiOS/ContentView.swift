@@ -105,11 +105,10 @@ struct ContentView: View {
                         || ProcessInfo.processInfo.arguments.contains("--opennow-console-preview") {
                 HomeView()
                     .environmentObject(previewControllerShortcuts)
+                    .environment(\.openNowLegacyConsoleHome,
+                                 ProcessInfo.processInfo.arguments.contains("--opennow-console-preview"))
                     .task {
                         store.installDebugStorePreview()
-                        if ProcessInfo.processInfo.arguments.contains("--opennow-console-preview") {
-                            store.settings.consoleHomeEnabled = true
-                        }
                     }
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-server-picker-preview") {
                 PrintedWasteQueueView(game: OpenNOWStore.debugStorePreviewGames[0]) { _ in }
@@ -125,6 +124,9 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.35), value: store.isBootstrapping)
         .animation(.easeInOut(duration: 0.35), value: store.user == nil)
         .task {
+            // Settings are loaded with the store, so Start in console mode is read during the
+            // splash and the first shell drawn is already the right one.
+            ConsoleModeController.shared.considerStartup(ConsoleModeController.Options(store.settings))
             #if DEBUG
             guard debugQueuePreviewPosition == nil,
                   !ProcessInfo.processInfo.arguments.contains("--opennow-intro-preview"),
@@ -531,6 +533,17 @@ struct MainTabView: View {
 
     @EnvironmentObject private var store: OpenNOWStore
     @StateObject private var catalogControllerShortcuts = CatalogControllerShortcutCoordinator()
+    /// Console mode (§5.2): whether it is wanted, the controller input that drives it (and the
+    /// touch-mode Y shortcut), its focus engine and the controller it shows prompts for.
+    @ObservedObject private var consoleMode = ConsoleModeController.shared
+    @StateObject private var controllerInput = ConsoleControllerInput()
+    @StateObject private var consoleNavigator = ConsoleFocusNavigator()
+    @StateObject private var consoleControllers: ConsoleControllerStatus
+    @State private var consolePage: ConsolePage = .home
+    /// The primary page Details returns to.
+    @State private var consoleReturnPage: ConsolePage = .home
+    @State private var consoleHintVisible = false
+    @AppStorage("OpenNOW.iOS.consoleModeHintShown") private var consoleHintShown = false
     @State private var selectedTab: Tab
     @State private var streamerAutoRetryCount = 0
     @State private var presentedStreamerSession: ActiveSession?
@@ -552,6 +565,12 @@ struct MainTabView: View {
     private static let maxStreamerAutoRetries = 3
 
     init(initialPage: AppLaunchPage) {
+        #if DEBUG
+        _consoleControllers = StateObject(wrappedValue: ConsoleControllerStatus(
+            preview: OpenNOWDebugLaunchOptions.controllerPreview))
+        #else
+        _consoleControllers = StateObject(wrappedValue: ConsoleControllerStatus())
+        #endif
         let initialTab: Tab
         switch initialPage {
         case .store:
@@ -590,6 +609,13 @@ struct MainTabView: View {
         }
         .animation(.easeInOut(duration: 0.28), value: store.showStreamLoading && !store.queueOverlayVisible)
         .animation(.easeInOut(duration: 0.2), value: presentedStreamerSession?.id)
+        .background {
+            // Every touch, for Leave console mode on touch and the 30 second grace (§5.2).
+            ConsoleTouchObserver {
+                consoleMode.noteTouch(consoleShown: showsConsole && presentedStreamerSession == nil)
+            }
+        }
+        .onReceive(controllerInput.events) { handleControllerEvent($0) }
         .alert("End All Cloud Sessions?", isPresented: Binding(
             get: { store.pendingTerminationConfirmation != nil },
             set: { if !$0 { store.cancelTerminationConfirmation() } }
@@ -600,18 +626,23 @@ struct MainTabView: View {
             Text("This link will close every game running on your GeForce NOW account. Unsaved progress may be lost. This is not just a disconnect.")
         }
         .onAppear {
-            synchronizeCatalogControllerShortcuts()
+            consoleMode.considerStartup(ConsoleModeController.Options(store.settings))
+            if showsConsole {
+                shellSwapped(toConsole: true)
+            } else {
+                synchronizeControllerInput()
+            }
             // MainTabView can be recreated by upstream auth/bootstrap state updates.
             // Reattach streamer overlay if store already has an active stream session.
             if let activeStream = store.streamSession {
-                catalogControllerShortcuts.setEnabled(false)
+                disableControllerInput()
                 Self.dismissFocusedInput()
                 presentedStreamerSession = activeStream
             }
         }
         .onChangeCompat(of: store.streamSession) { newValue in
             if let newValue {
-                catalogControllerShortcuts.setEnabled(false)
+                disableControllerInput()
                 Self.dismissFocusedInput()
                 presentedStreamerSession = newValue
             } else if store.activeSession == nil {
@@ -629,19 +660,29 @@ struct MainTabView: View {
             if newValue != nil {
                 Self.dismissFocusedInput()
             }
-            synchronizeCatalogControllerShortcuts()
+            synchronizeControllerInput()
         }
         .onChangeCompat(of: selectedTab) { _ in
-            synchronizeCatalogControllerShortcuts()
+            synchronizeControllerInput()
         }
         .onChangeCompat(of: store.sessionManagementPresented) { _ in
-            synchronizeCatalogControllerShortcuts()
+            synchronizeControllerInput()
         }
         .onChangeCompat(of: store.queueOverlayVisible) { isVisible in
             if isVisible {
                 Self.dismissFocusedInput()
             }
-            synchronizeCatalogControllerShortcuts()
+            synchronizeControllerInput()
+        }
+        .onChangeCompat(of: ConsoleModeController.Options(store.settings)) { options in
+            consoleMode.update(options)
+            synchronizeControllerInput()
+        }
+        .onChangeCompat(of: showsConsole) { shown in
+            shellSwapped(toConsole: shown)
+        }
+        .onChangeCompat(of: consolePage) { page in
+            if page != .details { consoleReturnPage = page }
         }
         .onChangeCompat(of: store.pendingSettingsRoute) { route in
             // Switching the tab is this view's job; pushing to the right page inside Settings is
@@ -650,8 +691,18 @@ struct MainTabView: View {
             selectedTab = .settings
         }
         .onDisappear {
-            catalogControllerShortcuts.setEnabled(false)
+            disableControllerInput()
         }
+    }
+
+    /// Console mode applies on an iPad, or an iPhone in landscape (§5.2).
+    private var consoleEligible: Bool {
+        ConsoleModeController.isEligible(idiom: UIDevice.current.userInterfaceIdiom,
+                                         verticalSizeClass: verticalSizeClass)
+    }
+
+    private var showsConsole: Bool {
+        consoleMode.prefersConsole && consoleEligible
     }
 
     private var tabSurface: some View {
@@ -659,9 +710,13 @@ struct MainTabView: View {
         // device also covers Slide Over and Stage Manager, where an iPad is compact, and Plus
         // and Pro Max phones in landscape, which are regular wide but compact tall.
         Group {
-            switch OpenNOWShellLayout(horizontal: horizontalSizeClass, vertical: verticalSizeClass) {
-            case .split: sidebarSurface
-            case .pill: pillSurface
+            if showsConsole {
+                consoleSurface
+            } else {
+                switch OpenNOWShellLayout(horizontal: horizontalSizeClass, vertical: verticalSizeClass) {
+                case .split: sidebarSurface
+                case .pill: pillSurface
+                }
             }
         }
         .environmentObject(catalogControllerShortcuts)
@@ -764,7 +819,8 @@ struct MainTabView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !keyboardVisible {
                 OpenNOWNavPill(selection: selectedTab, session: sessionSummary,
-                               onSelect: select, onSearch: requestSearch)
+                               onSelect: select, onSearch: requestSearch,
+                               onConsoleMode: consoleEligible ? { chooseConsole(true) } : nil)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 12)
                     .padding(.top, OpenNOWNavPill.outerTopPadding)
@@ -784,7 +840,8 @@ struct MainTabView: View {
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
             OpenNOWSidebar(selection: $selectedTab, session: sessionSummary,
                            onOpenAccount: { store.pendingSettingsRoute = .account },
-                           onCollapse: { sidebarVisibility = .detailOnly })
+                           onCollapse: { sidebarVisibility = .detailOnly },
+                           onConsoleMode: consoleEligible ? { chooseConsole(true) } : nil)
             .navigationSplitViewColumnWidth(232)
         } detail: {
             destination(for: selectedTab)
@@ -796,6 +853,95 @@ struct MainTabView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .tint(theme.focus)
+    }
+
+    private var consoleSurface: some View {
+        ConsoleShellView(page: $consolePage, controllers: consoleControllers, navigator: consoleNavigator) {
+            chooseConsole(false)
+        }
+        .overlay(alignment: .bottom) {
+            if consoleHintVisible {
+                // Just above the nav pill, clear of the page title and the pill.
+                let metrics = ConsoleMetrics.current
+                ConsoleModeHintToast()
+                    .padding(.bottom, metrics.bottomMargin + metrics.navPillHeight + 12)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    // MARK: Console mode
+
+    /// The pill's or sidebar's Console mode, the console pill's Touch mode, or B on Home.
+    private func chooseConsole(_ console: Bool) {
+        consoleMode.choose(console: console)
+    }
+
+    /// Keeps the place across the swap (`DesktopSettingsConsolePage.qml`): the console opens on
+    /// the tab's page, and touch returns to the page console mode was on. The first entry on
+    /// an install shows the hint (§5.2).
+    private func shellSwapped(toConsole console: Bool) {
+        if console {
+            consolePage = ConsolePage(selectedTab)
+            if !consoleHintShown {
+                consoleHintShown = true
+                showConsoleHint()
+            }
+        } else {
+            selectedTab = consolePage.tab
+            consoleHintVisible = false
+        }
+        synchronizeControllerInput()
+    }
+
+    private func showConsoleHint() {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        withAnimation(OpenNOWMotionToken.sheetIn.animation(reduceMotion: reduceMotion)) { consoleHintVisible = true }
+        UIAccessibility.post(notification: .announcement, argument: ConsoleModeHintToast.message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+            withAnimation(OpenNOWMotionToken.sheetOut.animation(reduceMotion: reduceMotion)) { consoleHintVisible = false }
+        }
+    }
+
+    /// Controller input: any of it may switch to console mode first (and then does nothing
+    /// more, so the press that switched never also acts); in touch mode Y is the focused card's
+    /// shortcut; in console mode it goes to the console's map (§5.5).
+    private func handleControllerEvent(_ event: ConsoleControllerEvent) {
+        let wasShown = showsConsole
+        consoleMode.noteControllerInput()
+        guard wasShown else {
+            if !showsConsole, event == .press(.y), catalogControllerShortcuts.isEnabled {
+                catalogControllerShortcuts.handle(.y)
+            }
+            return
+        }
+        switch event {
+        case .move(let direction):
+            consoleNavigator.move(direction)
+        case .press(.a):
+            consoleNavigator.activate()
+        case .press(.x), .press(.menu):
+            consoleNavigator.context()
+        case .press(.lb):
+            consolePage = consolePage.cycled(-1)
+            consoleNavigator.focusPage()
+        case .press(.rb):
+            consolePage = consolePage.cycled(1)
+            consoleNavigator.focusPage()
+        case .press(.b):
+            switch consolePage {
+            case .home: chooseConsole(false)
+            case .details: consolePage = consoleReturnPage
+            default: consolePage = .home
+            }
+        case .press(.y):
+            // Y on Home goes to Library (with its search focused once the console Library has
+            // one, step 3e), as on desktop.
+            if consolePage == .home { consolePage = .library }
+        case .press(.view):
+            // Library's search, with the console Library (step 3e).
+            break
+        }
     }
 
     private func select(_ tab: Tab) {
@@ -942,16 +1088,26 @@ struct MainTabView: View {
         .id(session.id)
         .zIndex(3000)
         .onAppear {
-            catalogControllerShortcuts.setEnabled(false)
+            disableControllerInput()
         }
     }
 
-    private func synchronizeCatalogControllerShortcuts() {
+    /// Controller input runs only while nothing covers the shell: no stream, queue or session
+    /// sheet. Within that, it listens on the catalog tabs (the Y shortcut), in console mode, and
+    /// everywhere while automatic switching is on.
+    private func synchronizeControllerInput() {
         let catalogTabSelected = selectedTab == .home || selectedTab == .library || selectedTab == .store
-        catalogControllerShortcuts.setEnabled(
-            catalogTabSelected && presentedStreamerSession == nil && !store.queueOverlayVisible
-                && !store.sessionManagementPresented
-        )
+        let shellFree = presentedStreamerSession == nil && !store.queueOverlayVisible
+            && !store.sessionManagementPresented
+        consoleMode.setStreaming(presentedStreamerSession != nil)
+        catalogControllerShortcuts.setEnabled(shellFree && catalogTabSelected && !showsConsole)
+        controllerInput.setEnabled(shellFree
+            && (catalogTabSelected || showsConsole || store.settings.switchToConsoleOnPad))
+    }
+
+    private func disableControllerInput() {
+        catalogControllerShortcuts.setEnabled(false)
+        controllerInput.setEnabled(false)
     }
 
     private var queueOverlayTransition: AnyTransition {

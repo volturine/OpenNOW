@@ -89,6 +89,7 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertTrue(SettingsPage.touchController.matches("dead zone"))
         XCTAssertTrue(SettingsPage.diagnostics.matches("upload logs"))
         XCTAssertFalse(SettingsPage.catalog.matches("microphone"))
+        XCTAssertTrue(SettingsPage.consoleMode.matches("console"))
         XCTAssertFalse(SettingsPage.allCases.contains { $0.matches("gyroscope") })
     }
 
@@ -1040,8 +1041,15 @@ final class OpenNOWiOSParityTests: XCTestCase {
         }
         let store = OpenNOWStore()
         store.installDebugStorePreview()
-        store.settings.consoleHomeEnabled = true
-        let home = HomeView().environmentObject(store)
+        store.settings.favoriteGameIds = OpenNOWStore.debugStorePreviewGames.map(\.id)
+        // §5.8: Start in console mode opens the console shell on Home.
+        store.settings.launchInConsoleMode = true
+        let mode = ConsoleModeController()
+        mode.considerStartup(ConsoleModeController.Options(store.settings))
+        XCTAssertTrue(mode.prefersConsole)
+        let home = ConsoleShellView(page: .constant(.home), controllers: ConsoleControllerStatus(preview: true),
+                                    navigator: ConsoleFocusNavigator(), onTouchMode: {})
+            .environmentObject(store)
             .environmentObject(CatalogControllerShortcutCoordinator())
             .openNowTheme(store.settings)
         window.rootViewController = UIHostingController(rootView: home)

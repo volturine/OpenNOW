@@ -6,7 +6,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
     case privacy, appData
     case streamQuality, video, connection
     case keyboard, pointer, nativeTouch, touchController, controller
-    case appearance, catalog, stats, streamControls, sessions
+    case appearance, catalog, consoleMode, stats, streamControls, sessions
     case experimental, diagnostics
 
     var id: String { rawValue }
@@ -25,6 +25,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .controller: return String(localized: "Physical Controller")
         case .appearance: return String(localized: "Appearance")
         case .catalog: return String(localized: "Catalog & Navigation")
+        case .consoleMode: return String(localized: "Console Mode")
         case .stats: return String(localized: "Stream Statistics")
         case .streamControls: return String(localized: "Stream Controls")
         case .sessions: return String(localized: "Sessions & Queue")
@@ -47,6 +48,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .controller: return String(localized: "Game input, vibration, and shortcuts")
         case .appearance: return String(localized: "Light or dark, accent, and background")
         case .catalog: return String(localized: "Launch page and cards")
+        case .consoleMode: return String(localized: "Startup and automatic switching")
         case .stats: return String(localized: "HUD style, position, metrics, and clock")
         case .streamControls: return String(localized: "Immersive mode and keep session awake")
         case .sessions: return String(localized: "Counter, report, ready chime, and Live Activities")
@@ -68,7 +70,8 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .touchController: return "input touch virtual gamepad gamecontroller joystick sticks dead zone aim lock split touchpad style opacity scale buttons size edge bottom padding offset placement reset layout xbox geforce"
         case .controller: return "input physical bluetooth gamepad passthrough rumble haptics vibration phone shortcuts prompt"
         case .appearance: return "interface ui theme appearance light dark mode auto accent color background wallpaper art gradient solid custom photo image opacity"
-        case .catalog: return "interface store library launch page console home compact cards titles favorite favourite badge size labels"
+        case .catalog: return "interface store library launch page home compact cards titles favorite favourite badge size labels"
+        case .consoleMode: return "interface console mode controller gamepad couch tv startup launch automatic switching touch shell"
         case .stats: return "interface stream statistics hud overlay fps displayed ping latency decode bitrate packet loss renderer gpu codec resolution server battery network time clock metrics position"
         case .streamControls: return "interface stream buttons immersive hide controls afk idle keep awake"
         case .sessions: return "interface session counter timer clock report quality summary queue ready chime sound live activities notifications"

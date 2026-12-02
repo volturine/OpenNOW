@@ -491,7 +491,13 @@
     "Connection Log" : {
 
     },
-    "Console Home" : {
+    "Console" : {
+
+    },
+    "Console Mode" : {
+
+    },
+    "Console mode" : {
 
     },
     "Console switch" : {
@@ -1256,6 +1262,9 @@
     "On a 120 Hz screen, holds each frame of a slower stream for the same time, which can add up to one screen refresh of delay. Off shows every frame as soon as it arrives." : {
 
     },
+    "On iPhone, console mode shows in landscape. Portrait keeps touch mode." : {
+
+    },
     "On press: " : {
 
     },
@@ -1929,6 +1938,9 @@
     "Started" : {
 
     },
+    "Startup and automatic switching" : {
+
+    },
     "Stats" : {
 
     },
@@ -2064,6 +2076,9 @@
 
     },
     "Switch to %@" : {
+
+    },
+    "Switches to the controller layout" : {
 
     },
     "Switching account" : {

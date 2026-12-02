@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The iPad sidebar (§4.5), styled after `DesktopSidebar.qml`: `shell` fill with a `seamSoft`
 /// trailing edge, the brand lockup above the list, the four destinations, and a dock with the
-/// running session's card and the profile row.
+/// running session's card, the profile row and the Console mode switch.
 ///
 /// The destinations stay a selectable `List`, so UIKit still has a sidebar collection view whose
 /// first section holds exactly the four rows; the lockup and dock are insets, not rows.
@@ -12,6 +12,8 @@ struct OpenNOWSidebar: View {
     let onOpenAccount: () -> Void
     /// Hides the sidebar (desktop's collapse); the system toggle brings it back.
     let onCollapse: () -> Void
+    /// The dock's Console mode switch (§4.5); nil hides it.
+    var onConsoleMode: (() -> Void)? = nil
 
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.openNowTheme) private var theme
@@ -41,7 +43,7 @@ struct OpenNOWSidebar: View {
             OpenNOWSidebarBrand(onCollapse: onCollapse)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            OpenNOWSidebarDock(session: session, onOpenAccount: onOpenAccount)
+            OpenNOWSidebarDock(session: session, onOpenAccount: onOpenAccount, onConsoleMode: onConsoleMode)
         }
         .background(theme.shell.ignoresSafeArea())
         .overlay(alignment: .trailing) {
@@ -135,10 +137,12 @@ private struct OpenNOWSidebarRow: View {
     }
 }
 
-/// The running session's mini card (art, title, short status, Rejoin) and the profile row.
+/// The running session's mini card (art, title, short status, Rejoin), the profile row and the
+/// Console mode switch.
 private struct OpenNOWSidebarDock: View {
     let session: SessionStatusSummary?
     let onOpenAccount: () -> Void
+    let onConsoleMode: (() -> Void)?
 
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.openNowTheme) private var theme
@@ -152,6 +156,9 @@ private struct OpenNOWSidebarDock: View {
                 sessionCard(session)
             }
             profileRow
+            if let onConsoleMode {
+                consoleModeRow(onConsoleMode)
+            }
         }
         .padding(.horizontal, 14)
         .padding(.bottom, 12)
@@ -209,6 +216,28 @@ private struct OpenNOWSidebarDock: View {
             }
         }
         .openNowSessionEndConfirmation($pendingEnd)
+    }
+
+    /// The sidebar shows only in touch mode, so the switch is off; turning it on enters console
+    /// mode, whose pill has the way back.
+    private func consoleModeRow(_ enter: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { false }, set: { if $0 { enter() } })) {
+            HStack(spacing: 10) {
+                OpenNOWIcon(.gamepad, size: 18)
+                    .foregroundStyle(theme.textMuted)
+                    .padding(.leading, 4)
+                    .accessibilityHidden(true)
+                Text("Console mode")
+                    .font(OpenNOWFont.nunito(13, .bold, relativeTo: .footnote))
+                    .foregroundStyle(theme.label)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .toggleStyle(OpenNOWToggleStyle())
+        .padding(.trailing, 6)
+        .frame(minHeight: 48)
+        .accessibilityHint("Switches to the controller layout")
     }
 
     private var profileRow: some View {

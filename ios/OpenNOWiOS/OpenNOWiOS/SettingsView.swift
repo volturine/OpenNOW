@@ -48,7 +48,7 @@ enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
         case .general: return [.privacy, .appData]
         case .stream: return [.streamQuality, .video, .connection]
         case .input: return [.keyboard, .pointer, .nativeTouch, .touchController, .controller]
-        case .interface: return [.appearance, .catalog, .stats, .streamControls, .sessions]
+        case .interface: return [.appearance, .catalog, .consoleMode, .stats, .streamControls, .sessions]
         case .advanced: return [.experimental, .diagnostics]
         case .account, .about: return []
         }
@@ -131,6 +131,7 @@ private extension SettingsPage {
         case .controller: return String(localized: "Controller")
         case .appearance: return String(localized: "Appearance")
         case .catalog: return String(localized: "Catalog")
+        case .consoleMode: return String(localized: "Console")
         case .stats: return String(localized: "Stats")
         case .streamControls: return String(localized: "Stream Controls")
         case .sessions: return String(localized: "Sessions")
@@ -761,6 +762,8 @@ struct SettingsView: View {
             interfaceAppearanceSection
         case .catalog:
             interfaceCatalogSection
+        case .consoleMode:
+            interfaceConsoleModeSections
         case .stats:
             interfaceStatsSection
         case .streamControls:
@@ -1701,7 +1704,6 @@ struct SettingsView: View {
                     Text(page.label).tag(page)
                 }
             }
-            Toggle("Console Home", isOn: $store.settings.consoleHomeEnabled)
             Toggle("Compact Cards", isOn: $store.settings.compactGameCards)
             Toggle("Card Titles", isOn: $store.settings.showCardTitles)
             Toggle("Store Labels", isOn: $store.settings.showGameStoreLabels)
@@ -1719,6 +1721,40 @@ struct SettingsView: View {
             SettingsFooter {
                 Text("Turning card titles off leaves posters as pure box art. The pinned badge puts a star on games pinned to Home.")
             }
+        }
+    }
+
+    /// Interface › Console mode (§5.1): desktop's Startup and Automatic switching rows, with its
+    /// copy (`DesktopSettingsConsolePage.qml`), for touch instead of a mouse.
+    @ViewBuilder
+    private var interfaceConsoleModeSections: some View {
+        Section {
+            Toggle(isOn: $store.settings.launchInConsoleMode) {
+                OpenNOWSettingLabel("Start in console mode",
+                                    description: "Remember this choice for the next time OpenNOW launches")
+            }
+        } header: {
+            SettingsPageHeader("Startup")
+        } footer: {
+            #if canImport(UIKit)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                SettingsFooter {
+                    Text("On iPhone, console mode shows in landscape. Portrait keeps touch mode.")
+                }
+            }
+            #endif
+        }
+        Section {
+            Toggle(isOn: $store.settings.switchToConsoleOnPad) {
+                OpenNOWSettingLabel("Enter console mode when a controller is the only input",
+                                    description: "Ignored while you have touched the screen in the last 30 seconds")
+            }
+            Toggle(isOn: $store.settings.leaveConsoleOnTouch) {
+                OpenNOWSettingLabel("Leave console mode on touch",
+                                    description: "Keeps your place in the grid when the shell swaps")
+            }
+        } header: {
+            SettingsPageHeader("Automatic Switching")
         }
     }
 

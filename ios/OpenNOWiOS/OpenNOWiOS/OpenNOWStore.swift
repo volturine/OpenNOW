@@ -1113,7 +1113,12 @@ struct AppSettings: Codable, Equatable {
     var controllerShortcuts = NativeStreamControllerShortcuts()
     var launchPage: AppLaunchPage = .store
     var posterSizeScale: Double = 1
-    var consoleHomeEnabled: Bool = false
+    /// Console mode (§5.1, desktop's settings of the same names; `leaveConsoleOnTouch` is
+    /// desktop's `leaveConsoleOnPointer`). `launchInConsoleMode` replaces the retired
+    /// `consoleHomeEnabled`, which an install that had it on carries over.
+    var launchInConsoleMode: Bool = false
+    var switchToConsoleOnPad: Bool = false
+    var leaveConsoleOnTouch: Bool = true
     var compactGameCards: Bool = true
     var showGameStoreLabels: Bool = true
     /// The custom background photo, used when `background` is `.custom`. Managed by
@@ -1264,7 +1269,9 @@ struct AppSettings: Codable, Equatable {
         case controllerShortcuts
         case launchPage
         case posterSizeScale
-        case consoleHomeEnabled
+        case launchInConsoleMode
+        case switchToConsoleOnPad
+        case leaveConsoleOnTouch
         case compactGameCards
         case showGameStoreLabels
         case catalogWallpaperFilename
@@ -1329,6 +1336,7 @@ struct AppSettings: Codable, Equatable {
         case liveSelectedOutlines
         case catalogWallpaperEnabled
         case catalogWallpaperPreset
+        case consoleHomeEnabled
     }
 
     init(
@@ -1408,7 +1416,6 @@ struct AppSettings: Codable, Equatable {
         controllerShortcuts = try container.decodeIfPresent(NativeStreamControllerShortcuts.self, forKey: .controllerShortcuts) ?? .init()
         launchPage = try container.decodeIfPresent(AppLaunchPage.self, forKey: .launchPage) ?? .store
         posterSizeScale = try container.decodeIfPresent(Double.self, forKey: .posterSizeScale) ?? 1
-        consoleHomeEnabled = try container.decodeIfPresent(Bool.self, forKey: .consoleHomeEnabled) ?? false
         compactGameCards = try container.decodeIfPresent(Bool.self, forKey: .compactGameCards) ?? true
         showGameStoreLabels = try container.decodeIfPresent(Bool.self, forKey: .showGameStoreLabels) ?? true
         catalogWallpaperFilename = try container.decodeIfPresent(String.self, forKey: .catalogWallpaperFilename)
@@ -1454,6 +1461,14 @@ struct AppSettings: Codable, Equatable {
                 preset: try? legacy.decodeIfPresent(String.self, forKey: .catalogWallpaperPreset)
             )
         }
+        if container.contains(.launchInConsoleMode) {
+            launchInConsoleMode = (try? container.decodeIfPresent(Bool.self, forKey: .launchInConsoleMode)) ?? false
+        } else {
+            // Console Home was the old way to ask for the controller-first Home (§1.4).
+            launchInConsoleMode = (try? legacy.decodeIfPresent(Bool.self, forKey: .consoleHomeEnabled)) ?? false
+        }
+        switchToConsoleOnPad = (try? container.decodeIfPresent(Bool.self, forKey: .switchToConsoleOnPad)) ?? false
+        leaveConsoleOnTouch = (try? container.decodeIfPresent(Bool.self, forKey: .leaveConsoleOnTouch)) ?? true
         backgroundImageOpacity = min(max(
             (try? container.decodeIfPresent(Double.self, forKey: .backgroundImageOpacity)) ?? 0.30, 0), 1)
         showCardTitles = try container.decodeIfPresent(Bool.self, forKey: .showCardTitles) ?? true

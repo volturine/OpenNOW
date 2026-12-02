@@ -44,7 +44,8 @@ enum OpenNOWShellLayout: Equatable {
 
 // MARK: - Nav pill
 
-/// The floating iPhone navigation (§4.2): Home, Library, Store and Settings, a seam, then Search.
+/// The floating iPhone navigation (§4.2): Home, Library, Store and Settings, a seam, then Search,
+/// and Console mode where console mode applies (an iPhone in landscape, an iPad window).
 ///
 /// The selected tab is a `face` capsule with its label up to `.xLarge`; from `.xxLarge` it is
 /// icon-only. Either way the pill is a `ViewThatFits` of the labelled bar and the icon-only bar,
@@ -63,6 +64,8 @@ struct OpenNOWNavPill: View {
     var variant: Variant = .automatic
     let onSelect: (OpenNOWTab) -> Void
     let onSearch: () -> Void
+    /// The Console mode item (§5.2); nil hides it, where console mode does not apply.
+    var onConsoleMode: (() -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -119,6 +122,10 @@ struct OpenNOWNavPill: View {
             OpenNOWNavPillDivider()
             OpenNOWNavPillItem(glyph: .search, title: "Search", isSelected: false, showsLabel: false,
                                sessionTone: nil, accessibilityValue: nil, action: onSearch)
+            if let onConsoleMode {
+                OpenNOWNavPillItem(glyph: .gamepad, title: "Console mode", isSelected: false, showsLabel: false,
+                                   sessionTone: nil, accessibilityValue: nil, action: onConsoleMode)
+            }
         }
         .padding(isLandscape ? 4 : 6)
         .frame(height: Self.barHeight(landscape: isLandscape))

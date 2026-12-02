@@ -22,6 +22,11 @@ enum CatalogControllerButton: CaseIterable {
 /// Touch mode with a controller (§5.5): on the focused Home, Library or Store card, **Y** pins the
 /// game to Home or removes it, and **A** opens it through the system focus engine that already
 /// activates the focused card. X is unbound, and Y no longer plays.
+///
+/// The controller itself is read by `ConsoleControllerInput` (§5.3), which the shell routes: in
+/// touch mode, while this coordinator is enabled, its Y presses arrive at `handle(_:)`. The type
+/// stays as the cards' view of that routing (the focused card's actions and whether a controller
+/// is connected), because the cards, the tests and the `--opennow-console-preview` path inject it.
 @MainActor
 final class CatalogControllerShortcutCoordinator: ObservableObject {
     @Published private(set) var isEnabled = false
@@ -33,27 +38,15 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
     }
 
     private var focusedActions: FocusedActions?
-    private var attachedControllers: [GCController] = []
     private var notificationObservers: [NSObjectProtocol] = []
 
     init() {
         let center = NotificationCenter.default
-        notificationObservers = [
-            center.addObserver(
-                forName: NSNotification.Name.GCControllerDidConnect,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.refreshControllers() }
-            },
-            center.addObserver(
-                forName: NSNotification.Name.GCControllerDidDisconnect,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in self?.refreshControllers() }
+        notificationObservers = [NSNotification.Name.GCControllerDidConnect, .GCControllerDidDisconnect].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshConnection() }
             }
-        ]
+        }
     }
 
     deinit {
@@ -64,10 +57,9 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
         guard isEnabled != enabled else { return }
         isEnabled = enabled
         if enabled {
-            refreshControllers()
+            refreshConnection()
         } else {
             focusedActions = nil
-            detachControllerHandlers()
             controllerConnected = false
         }
     }
@@ -89,8 +81,8 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
         focusedActions = nil
     }
 
-    /// What a released face button does to the focused card. Only Y has a shortcut; A belongs to
-    /// the focus engine and X does nothing.
+    /// What a face button does to the focused card. Only Y has a shortcut; A belongs to the
+    /// focus engine and X does nothing.
     func handle(_ button: CatalogControllerButton) {
         switch button {
         case .y: focusedActions?.togglePin()
@@ -98,28 +90,9 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
         }
     }
 
-    private func refreshControllers() {
+    private func refreshConnection() {
         guard isEnabled else { return }
-        detachControllerHandlers()
-        attachedControllers = GCController.controllers().filter { $0.extendedGamepad != nil }
-        controllerConnected = !attachedControllers.isEmpty
-
-        for controller in attachedControllers {
-            controller.extendedGamepad?.buttonY.pressedChangedHandler = { [weak self] _, _, pressed in
-                guard !pressed else { return }
-                Task { @MainActor in
-                    guard let self, self.isEnabled else { return }
-                    self.handle(.y)
-                }
-            }
-        }
-    }
-
-    private func detachControllerHandlers() {
-        for controller in attachedControllers {
-            controller.extendedGamepad?.buttonY.pressedChangedHandler = nil
-        }
-        attachedControllers.removeAll()
+        controllerConnected = GCController.controllers().contains { $0.extendedGamepad != nil }
     }
 }
 
@@ -668,6 +641,7 @@ extension CatalogGameSort {
 /// catalog lives on the Store page, so Home has no grid, search or filters of its own.
 struct HomeView: View {
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowLegacyConsoleHome) private var legacyConsoleHome
     @Environment(\.openNowOpenTab) private var openTab
     @Environment(\.openNowTabReselection) private var reselection
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -696,11 +670,11 @@ struct HomeView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
                             Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -24)
-                            if store.settings.consoleHomeEnabled {
+                            if legacyConsoleHome {
                                 consoleBrandHeader
                             }
                             homeSections(viewport: geometry.size)
-                            if store.settings.consoleHomeEnabled {
+                            if legacyConsoleHome {
                                 consoleDiscoverSections
                             }
                         }
@@ -842,8 +816,9 @@ struct HomeView: View {
 
     // MARK: Console Home (until step 3h)
 
-    /// `--opennow-console-preview` and the Console Home setting keep their brand header and
-    /// Discover shelf on top of the same sections until the console shell replaces them.
+    /// `--opennow-console-preview` keeps the old Console Home's brand header and Discover shelf on
+    /// top of the same sections until it shows the console shell. The setting that turned them on
+    /// became Start in console mode.
     private var consoleBrandHeader: some View {
         HStack(spacing: 12) {
             BrandLogoView(size: 42)
@@ -926,6 +901,19 @@ struct HomeView: View {
         case let .launch(option):
             pendingLaunchRequest = GameLaunchRequest(game: game, launchOption: option)
         }
+    }
+}
+
+private struct OpenNOWLegacyConsoleHomeKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The old Console Home sections on the touch Home, for `--opennow-console-preview` only
+    /// (until step 3h).
+    var openNowLegacyConsoleHome: Bool {
+        get { self[OpenNOWLegacyConsoleHomeKey.self] }
+        set { self[OpenNOWLegacyConsoleHomeKey.self] = newValue }
     }
 }
 
