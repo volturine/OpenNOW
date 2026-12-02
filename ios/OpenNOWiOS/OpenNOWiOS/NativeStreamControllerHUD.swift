@@ -169,48 +169,51 @@ struct NativeStreamControllerShortcutsView: View {
     }
 }
 
+/// The in-stream HUD's D-pad focus: controls register here and the D-pad steps through them in
+/// reading order. The moves themselves live in `ControllerFocusGraph`, which console mode shares.
 @MainActor
 final class NativeStreamControllerHUDNavigator: ObservableObject {
-    struct Control {
-        var enabled: Bool
+    private struct Handlers {
         let activate: () -> Void
         let adjust: ((Double) -> Void)?
     }
-    @Published var selected: UUID?
-    private var controls: [UUID: Control] = [:]
-    private var positions: [UUID: CGRect] = [:]
+    @Published private(set) var selected: UUID?
+    private var graph = ControllerFocusGraph<UUID>(navigation: .readingOrder)
+    private var handlers: [UUID: Handlers] = [:]
     func register(_ id: UUID, enabled: Bool, activate: @escaping () -> Void, adjust: ((Double) -> Void)?) {
-        controls[id] = Control(enabled: enabled, activate: activate, adjust: adjust)
+        handlers[id] = Handlers(activate: activate, adjust: adjust)
+        graph.register(id, enabled: enabled, adjustable: adjust != nil)
     }
     func remove(_ id: UUID) {
-        controls[id] = nil; positions[id] = nil
-        if selected == id { selected = nil }
+        handlers[id] = nil
+        graph.remove(id)
+        syncSelection()
     }
+    /// Keeps the frame each control was first laid out at, so scrolling the drawer does not
+    /// reorder it.
     func updatePositions(_ next: [UUID: CGRect]) {
-        for (id, rect) in next where positions[id] == nil { positions[id] = rect }
+        for (id, rect) in next where graph.frame(of: id) == nil { graph.setFrame(rect, for: id) }
     }
     /// Where each control the D-pad can reach was laid out, in global coordinates.
-    var focusableFrames: [CGRect] {
-        controls.compactMap { id, control in control.enabled ? positions[id] : nil }
-    }
-    func frame(of id: UUID) -> CGRect? { positions[id] }
+    var focusableFrames: [CGRect] { graph.reachableFrames }
+    func frame(of id: UUID) -> CGRect? { graph.frame(of: id) }
     func handle(_ command: NativeStreamControllerHUDCommand) {
-        let ordered = controls.keys.filter { controls[$0]?.enabled == true && positions[$0] != nil }.sorted {
-            let a = positions[$0]!, b = positions[$1]!
-            if abs(a.midY - b.midY) < 8 { return a.midX < b.midX }
-            return a.midY < b.midY
-        }
-        guard !ordered.isEmpty else { return }
-        guard let current = selected, let index = ordered.firstIndex(of: current) else { selected = ordered.first; return }
+        defer { syncSelection() }
+        // The first press after focus was lost only selects.
+        guard let current = graph.claimFocus() else { return }
+        let direction: ControllerFocusGraph<UUID>.Direction
         switch command {
-        case .activate: controls[current]?.activate()
-        case .left, .right:
-            if let adjust = controls[current]?.adjust { adjust(command == .left ? -1 : 1) }
-            else { selected = ordered[min(max(index + (command == .left ? -1 : 1), 0), ordered.count - 1)] }
-        case .up: selected = ordered[max(index - 1, 0)]
-        case .down: selected = ordered[min(index + 1, ordered.count - 1)]
-        case .back: break
+        case .activate: handlers[current]?.activate(); return
+        case .back: return
+        case .up: direction = .up
+        case .down: direction = .down
+        case .left: direction = .left
+        case .right: direction = .right
         }
+        if case let .adjust(id, delta) = graph.move(direction) { handlers[id]?.adjust?(delta) }
+    }
+    private func syncSelection() {
+        if selected != graph.focused { selected = graph.focused }
     }
 }
 
