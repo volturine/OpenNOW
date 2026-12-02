@@ -570,8 +570,10 @@ struct LibraryCatalogIndex: Sendable {
     }
 }
 
+/// Library's games for some criteria, worked out off the main thread: the touch Library and the
+/// console Library (`ConsoleLibraryModel`) each own one.
 @MainActor
-private final class LibraryPresentationModel: ObservableObject {
+final class LibraryPresentationModel: ObservableObject {
     @Published private(set) var items: [LibraryGameItem] = []
     @Published private(set) var totalCount = 0
     @Published private(set) var stores: [String] = []

@@ -53,6 +53,7 @@ final class ConsoleFocusNavigator: ObservableObject {
         let token: UUID
         let activate: () -> Void
         let context: (() -> Void)?
+        let secondary: (() -> Void)?
     }
 
     private var pageGraph = ControllerFocusGraph<String>(navigation: .spatial)
@@ -62,6 +63,8 @@ final class ConsoleFocusNavigator: ObservableObject {
     private var regionBeforeSheet: ConsoleFocusRegion = .page
     /// The page item to focus once it is laid out (`requestFocus(_:)`).
     private var pendingFocus: String?
+    /// The side sheet item to focus once it is laid out (`requestSheetFocus(_:)`).
+    private var pendingSheetFocus: String?
     /// Closes the open side sheet, for B.
     private var sheetDismiss: (token: UUID, dismiss: () -> Void)?
     /// The sheet has been told to close but its items are still on screen, sliding out. Focus has
@@ -84,11 +87,13 @@ final class ConsoleFocusNavigator: ObservableObject {
 
     // MARK: Registration
 
-    /// Records what A (and X or Menu) do for an item. Returns a token for `unregister`.
+    /// Records what A, X (or Menu, where the page binds it) and Y do for an item. Returns a token
+    /// for `unregister`.
     @discardableResult
-    func register(_ id: String, onActivate: @escaping () -> Void, onContext: (() -> Void)? = nil) -> UUID {
+    func register(_ id: String, onActivate: @escaping () -> Void, onContext: (() -> Void)? = nil,
+                  onSecondary: (() -> Void)? = nil) -> UUID {
         let token = UUID()
-        actions[id] = Actions(token: token, activate: onActivate, context: onContext)
+        actions[id] = Actions(token: token, activate: onActivate, context: onContext, secondary: onSecondary)
         return token
     }
 
@@ -119,6 +124,7 @@ final class ConsoleFocusNavigator: ObservableObject {
         if sheetClosing, known[.sheet, default: []].isEmpty { sheetClosing = false }
         updateSheet()
         applyPendingFocus()
+        applyPendingSheetFocus()
         settleFocus()
         publish()
     }
@@ -128,6 +134,15 @@ final class ConsoleFocusNavigator: ObservableObject {
     func requestFocus(_ id: String) {
         pendingFocus = id
         applyPendingFocus()
+        publish()
+    }
+
+    /// Focuses a side sheet item, now or as soon as it is laid out: the current option when a
+    /// sheet shows a new list, the row it came from when it goes back. Dropped when the sheet
+    /// closes.
+    func requestSheetFocus(_ id: String) {
+        pendingSheetFocus = id
+        applyPendingSheetFocus()
         publish()
     }
 
@@ -205,6 +220,14 @@ final class ConsoleFocusNavigator: ObservableObject {
         return true
     }
 
+    /// Y on the focused item (Library's Pin to Home). Returns whether the item has one.
+    @discardableResult
+    func secondary() -> Bool {
+        guard let focusedID, let secondary = actions[focusedID]?.secondary else { return false }
+        secondary()
+        return true
+    }
+
     /// Focus returns to the page, as LB and RB leave it.
     func focusPage() {
         guard region == .pill else { return }
@@ -233,6 +256,7 @@ final class ConsoleFocusNavigator: ObservableObject {
             region = .sheet
             _ = sheetGraph.claimFocus()
         } else if !open, region == .sheet {
+            pendingSheetFocus = nil
             region = regionBeforeSheet
             sheetGraph = ControllerFocusGraph(navigation: .spatial)
             if region == .page { _ = pageGraph.claimFocus() } else { _ = pillGraph.claimFocus() }
@@ -243,6 +267,11 @@ final class ConsoleFocusNavigator: ObservableObject {
         guard let pending = pendingFocus, pageGraph.focus(pending) else { return }
         pendingFocus = nil
         if region != .page { pageGraph.park() }
+    }
+
+    private func applyPendingSheetFocus() {
+        guard region == .sheet, let pending = pendingSheetFocus, sheetGraph.focus(pending) else { return }
+        pendingSheetFocus = nil
     }
 
     private func switchPage(to newPage: String) {
@@ -308,6 +337,7 @@ private struct ConsoleFocusable: ViewModifier {
     let region: ConsoleFocusRegion
     let onActivate: () -> Void
     let onContext: (() -> Void)?
+    let onSecondary: (() -> Void)?
 
     @Environment(\.consoleFocusNavigator) private var navigator
     @State private var token: UUID?
@@ -319,7 +349,8 @@ private struct ConsoleFocusable: ViewModifier {
                 [ConsoleFocusAnchor(id: id, region: region, anchor: $0)]
             }
             .onAppear {
-                token = navigator?.register(id, onActivate: onActivate, onContext: onContext)
+                token = navigator?.register(id, onActivate: onActivate, onContext: onContext,
+                                            onSecondary: onSecondary)
             }
             .onDisappear {
                 if let token { navigator?.unregister(id, token: token) }
@@ -358,12 +389,15 @@ extension View {
         }
     }
 
-    /// Makes this view a stop for console focus (§5.3): A calls `onActivate`, X or Menu calls
-    /// `onContext`. The view's id is `id`, so a `ScrollViewReader` can bring it into view. Read
-    /// the drawn state from `ConsoleFocusNavigator.focus(of:)`.
+    /// Makes this view a stop for console focus (§5.3): A calls `onActivate`, X (and Menu, on the
+    /// pages that bind it) calls `onContext`, Y calls `onSecondary`. The view's id is `id`, so a
+    /// `ScrollViewReader` can bring it into view. Read the drawn state from
+    /// `ConsoleFocusNavigator.focus(of:)`.
     func consoleFocusable(id: String, region: ConsoleFocusRegion = .page,
-                          onActivate: @escaping () -> Void, onContext: (() -> Void)? = nil) -> some View {
-        modifier(ConsoleFocusable(id: id, region: region, onActivate: onActivate, onContext: onContext))
+                          onActivate: @escaping () -> Void, onContext: (() -> Void)? = nil,
+                          onSecondary: (() -> Void)? = nil) -> some View {
+        modifier(ConsoleFocusable(id: id, region: region, onActivate: onActivate, onContext: onContext,
+                                  onSecondary: onSecondary))
     }
 
     /// Resolves the console focusables below this view and hands their frames to `navigator`.

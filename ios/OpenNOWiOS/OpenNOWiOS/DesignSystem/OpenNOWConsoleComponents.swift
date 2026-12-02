@@ -30,6 +30,14 @@ struct ConsoleMetrics: Equatable {
     var tileGap: CGFloat { tilePitch - squareTile }
     var wideTile: CGFloat { squareTile * 2 + tileGap }
     var rowMinHeight: CGFloat { isPad ? 60 : 48 }
+    /// Library and Store posters (`PosterTile.qml` 156 × 234 in a 172 × 269 cell).
+    var posterWidth: CGFloat { (156 * scale).rounded() }
+    var posterHeight: CGFloat { (234 * scale).rounded() }
+    var posterPitch: CGFloat { (172 * scale).rounded() }
+    var posterRowPitch: CGFloat { (269 * scale).rounded() }
+    var posterRadius: CGFloat { (22 * scale).rounded() }
+    /// The search capsule and the Filter & sort pill: desktop's 60 px, never under a 44 pt target.
+    var controlHeight: CGFloat { max(OpenNOWSpacing.hitTarget, (60 * scale).rounded()) }
     var glyphSize: CGFloat { isPad ? 22 : 18 }
     var hintTextSize: CGFloat { isPad ? 13 : 12 }
     var titleTextSize: CGFloat { isPad ? 16 : 14 }
@@ -282,6 +290,132 @@ struct OpenNOWStoreDisc: View {
     }
 }
 
+// MARK: - Poster
+
+/// A console Library or Store poster (`PosterTile.qml`): the game's 2:3 art, the store marks on a
+/// dark capsule bottom-left when given, the yellow pinned star top-right, and the title on a scrim
+/// when asked for. Focused posters grow to 1.04 over 90 ms and draw the console focus frame.
+struct OpenNOWConsolePoster: View {
+    let game: CloudGame
+    /// Store marks to show (the Store page does; Library does not, as on desktop).
+    var stores: [String] = []
+    var isPinned = false
+    var showsTitle = false
+    var focus: OpenNOWConsoleFocus = .idle
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowConsoleMetrics) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// What VoiceOver reads: "<title>, <store>, owned" plus "pinned" (§7).
+    static func accessibilityLabel(_ game: CloudGame, isPinned: Bool) -> String {
+        OpenNOWPosterCard.accessibilitySummary(game: game, launchers: OpenNOWPosterLauncher.launchers(for: game),
+                                               isPinned: isPinned)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.posterRadius, style: .continuous)
+        Button(action: action) {
+            ZStack(alignment: .bottomLeading) {
+                OpenNOWStoreMark.cartridge(for: stores.first ?? OpenNOWGameTile.store(for: game), theme: theme)
+                GameArtworkView(game: game, iconSize: metrics.isPad ? 28 : 22)
+                if showsTitle || !stores.isEmpty {
+                    LinearGradient(stops: [.init(color: .black.opacity(0), location: 0.6),
+                                           .init(color: .black.opacity(0.82), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
+                }
+                VStack(alignment: .leading, spacing: metrics.isPad ? 6 : 4) {
+                    if showsTitle {
+                        Text(game.title)
+                            .font(OpenNOWFont.nunito(metrics.isPad ? 13 : 11, .black, relativeTo: .footnote))
+                            .foregroundStyle(theme.mediaForeground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .dynamicTypeSize(...DynamicTypeSize.large)
+                    }
+                    if !stores.isEmpty {
+                        HStack(spacing: 3) {
+                            ForEach(Array(stores.prefix(4)), id: \.self) { store in
+                                OpenNOWStoreDisc(store: store, size: metrics.isPad ? 17 : 13)
+                            }
+                        }
+                        .padding(3)
+                        .background(Color.black.opacity(0.55), in: Capsule())
+                    }
+                }
+                .padding(metrics.isPad ? 7 : 5)
+            }
+            .frame(width: metrics.posterWidth, height: metrics.posterHeight)
+            .clipShape(shape)
+            .overlay(alignment: .topTrailing) {
+                if isPinned {
+                    OpenNOWPinnedBadge()
+                        .scaleEffect(metrics.isPad ? 0.9 : 0.75)
+                        .padding(metrics.isPad ? 5 : 3)
+                }
+            }
+            .openNowFocusFrame(radius: metrics.posterRadius, focus: focus)
+            .contentShape(shape)
+        }
+        .buttonStyle(OpenNOWPressScaleStyle())
+        .scaleEffect(focus == .focused && !reduceMotion ? 1.04 : 1)
+        .animation(OpenNOWMotionToken.tileScale.animation(reduceMotion: reduceMotion), value: focus)
+        .accessibilityLabel(Self.accessibilityLabel(game, isPinned: isPinned))
+        .accessibilityHint("Opens game details")
+        .accessibilityAddTraits(focus.isHighlighted ? .isSelected : [])
+    }
+}
+
+/// A store chip (`ConsoleStoreChip.qml`): the store's disc and name on a `raised` capsule.
+/// Information only.
+struct OpenNOWConsoleStoreChip: View {
+    let store: String
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowConsoleMetrics) private var metrics
+
+    var body: some View {
+        HStack(spacing: 7) {
+            OpenNOWStoreDisc(store: store, size: metrics.isPad ? 22 : 18)
+            Text(storeDisplayName(store))
+                .font(OpenNOWFont.nunito(metrics.isPad ? 13 : 12, .extraBold, relativeTo: .footnote))
+                .foregroundStyle(theme.label)
+                .lineLimit(1)
+        }
+        .padding(.leading, 4)
+        .padding(.trailing, 11)
+        .frame(height: metrics.isPad ? 32 : 28)
+        .background(theme.raised, in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.seam, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(storeDisplayName(store))
+    }
+}
+
+/// The stores a console poster or panel names for a game (`ConsoleStores.stores`): each store
+/// with a mark, in launch-option order, else the game's platform.
+enum OpenNOWConsoleStores {
+    static func stores(for game: CloudGame) -> [String] {
+        let marked = OpenNOWPosterLauncher.launchers(for: game).map(\.store)
+        return marked.isEmpty ? [game.platform].filter { !$0.isEmpty } : marked
+    }
+
+    /// The store a game is owned on, by name, for "In your <store> library".
+    static func ownedStore(_ game: CloudGame) -> String? {
+        OpenNOWPosterLauncher.launchers(for: game).first(where: \.owned).map { storeDisplayName($0.store) }
+    }
+
+    /// "PUBLISHER · GENRE" (`LibraryScreen.qml` detail panel), or nil when neither is known.
+    static func publisherLine(_ game: CloudGame) -> String? {
+        let genre = game.genre.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = [game.publisher ?? game.developer, genre.isEmpty || genre == "Cloud Game" ? nil : genre]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 // MARK: - Side sheet
 
 enum OpenNOWSideSheetSide {
@@ -295,13 +429,16 @@ enum OpenNOWSideSheetSide {
 /// 3 % in dark) with a seam; an optional tone colour draws a 4 pt stripe on its inner edge.
 /// The content scrolls when it is taller than the panel, following console focus, and an optional
 /// footer stays pinned under it. Tapping the scrim, B (through the console focus navigator) or the
-/// VoiceOver escape gesture closes it.
+/// VoiceOver escape gesture closes it. A sheet with levels (Filter & sort's sections and options)
+/// passes `onBack`: B and the escape gesture call it first and close the sheet only when it
+/// returns false, at the top level.
 struct OpenNOWSideSheet<SheetContent: View, Footer: View>: ViewModifier {
     typealias Side = OpenNOWSideSheetSide
 
     @Binding var isPresented: Bool
     var side: Side = .trailing
     var tone: Color?
+    var onBack: (() -> Bool)?
     @ViewBuilder let sheetContent: () -> SheetContent
     @ViewBuilder let footer: () -> Footer
 
@@ -352,7 +489,11 @@ struct OpenNOWSideSheet<SheetContent: View, Footer: View>: ViewModifier {
         }
         if presented, let navigator {
             let binding = $isPresented
-            dismissToken = navigator.setSheetDismiss { binding.wrappedValue = false }
+            let back = onBack
+            dismissToken = navigator.setSheetDismiss {
+                if back?() == true { return }
+                binding.wrappedValue = false
+            }
         }
     }
 
@@ -403,7 +544,10 @@ struct OpenNOWSideSheet<SheetContent: View, Footer: View>: ViewModifier {
         }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-        .accessibilityAction(.escape) { isPresented = false }
+        .accessibilityAction(.escape) {
+            if onBack?() == true { return }
+            isPresented = false
+        }
     }
 }
 
@@ -420,15 +564,18 @@ extension View {
                                   sheetContent: content, footer: { EmptyView() }))
     }
 
-    /// A console side sheet with a footer pinned under its scrolling content.
+    /// A console side sheet with a footer pinned under its scrolling content. `onBack`, when
+    /// given, handles B and the escape gesture first (a level back), and the sheet closes only
+    /// when it returns false.
     func openNowSideSheet<SheetContent: View, Footer: View>(
         isPresented: Binding<Bool>,
         side: OpenNOWSideSheetSide = .trailing,
         tone: Color? = nil,
+        onBack: (() -> Bool)? = nil,
         @ViewBuilder content: @escaping () -> SheetContent,
         @ViewBuilder footer: @escaping () -> Footer
     ) -> some View {
-        modifier(OpenNOWSideSheet(isPresented: isPresented, side: side, tone: tone,
+        modifier(OpenNOWSideSheet(isPresented: isPresented, side: side, tone: tone, onBack: onBack,
                                   sheetContent: content, footer: footer))
     }
 }

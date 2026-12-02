@@ -85,12 +85,12 @@ enum ConsolePage: String, CaseIterable, Identifiable {
     }
 
     /// The page's resting hints, from desktop's per-screen map (§5.5): Home with a tile focused,
-    /// Library, Store, Details, and Settings with its rows focused.
+    /// Library and Store with an unpinned game, Details, and Settings with its rows focused.
     var defaultHints: (left: [OpenNOWHint], right: [OpenNOWHint]) {
         switch self {
         case .home: return Self.homeHints(.tile)
-        case .library: return ([OpenNOWHint(.view, "Search")], [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Details")])
-        case .store: return ([OpenNOWHint(.b, "Back")], [OpenNOWHint(.a, "Details")])
+        case .library: return Self.libraryHints(.game(pinned: false))
+        case .store: return Self.storeHints(.game(pinned: false))
         case .details: return ([OpenNOWHint(.b, "Back")], [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Play")])
         case .settings: return ([OpenNOWHint(.b, "Sections")], [OpenNOWHint(.a, "Select")])
         }
@@ -107,6 +107,30 @@ enum ConsolePage: String, CaseIterable, Identifiable {
         case .add: return (search, [OpenNOWHint(.a, "Add a game")])
         case .move: return ([], [OpenNOWHint(.b, "Cancel"), OpenNOWHint(.a, "Place")])
         case .editing: return ([], tile)
+        }
+    }
+
+    /// Library's hints (`LibraryScreen.qml:563-566`): View Search, then Y Pin to Home or Remove
+    /// from Home and A Details while there is a game. X also opens details, without a hint, as on
+    /// desktop. While the search field takes text, A ends the search.
+    static func libraryHints(_ state: ConsoleGridHintState) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+        let search = [OpenNOWHint(.view, "Search")]
+        switch state {
+        case .game(let pinned):
+            return (search, [OpenNOWHint(.y, pinned ? "Remove from Home" : "Pin to Home"), OpenNOWHint(.a, "Details")])
+        case .none, .error: return (search, [])
+        case .searching: return ([], [OpenNOWHint(.a, "Done")])
+        }
+    }
+
+    /// Store's hints (`StoreScreen.qml:316-318`): B Back, and A Details on a game or A Try again
+    /// when the catalog failed.
+    static func storeHints(_ state: ConsoleGridHintState) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+        let back = [OpenNOWHint(.b, "Back")]
+        switch state {
+        case .game: return (back, [OpenNOWHint(.a, "Details")])
+        case .error: return (back, [OpenNOWHint(.a, "Try again")])
+        case .none, .searching: return (back, [])
         }
     }
 }
@@ -184,15 +208,18 @@ final class ConsoleControllerStatus: ObservableObject {
 /// The status bar is hidden and every edge keeps the console margin or the safe area, whichever
 /// is larger. Hints and the pill's LB/RB prompts show only while a controller is connected.
 ///
-/// Home is console Home (step 3d); the other pages are placeholders until their console layouts
-/// arrive (steps 3e–3g).
+/// Home, Library and Store have their console layouts (steps 3d, 3e); Settings and Details are
+/// placeholders until theirs arrive (steps 3f, 3g).
 struct ConsoleShellView: View {
     @Binding var page: ConsolePage
     @ObservedObject var controllers: ConsoleControllerStatus
     @ObservedObject var navigator: ConsoleFocusNavigator
     @ObservedObject var home: ConsoleHomeModel
-    /// Bumped per page when its search should take focus (Y on Home asks Library's).
+    /// Bumped per page when its search should take focus (Y on Home and View on Library ask
+    /// Library's).
     var searchRequests: [ConsolePage: Int] = [:]
+    @ObservedObject var library = ConsoleLibraryModel()
+    @ObservedObject var storePage = ConsoleStoreModel()
     /// The pill's "Touch mode" item.
     let onTouchMode: () -> Void
 
@@ -221,10 +248,17 @@ struct ConsoleShellView: View {
         } footer: {
             if controllers.isConnected { ConsoleSheetHintFooter() }
         }
+        .openNowSideSheet(isPresented: filterSheetPresented, onBack: { [library, navigator] in
+            library.back(navigator: navigator)
+        }) {
+            ConsoleLibraryFilterSheet(navigator: navigator, library: library)
+        } footer: {
+            if controllers.isConnected { ConsoleFilterSheetHintFooter(inSection: library.filterSection != nil) }
+        }
         // Around the sheet too, so its rows are focus stops.
         .consoleFocusFrames(navigator, page: page.rawValue, pillHome: page.pillFocusID)
-        .onChangeCompat(of: page) { _ in home.reset() }
-        .onDisappear { home.reset() }
+        .onChangeCompat(of: page) { _ in resetPageState() }
+        .onDisappear { resetPageState() }
         .background { background }
         .environment(\.consoleFocusNavigator, navigator)
         .environment(\.openNowShellMode, .console)
@@ -234,21 +268,41 @@ struct ConsoleShellView: View {
     }
 
     /// The page's hints, or none without a controller: prompts for buttons nobody can press are
-    /// noise (§5.4). Home's depend on its state.
+    /// noise (§5.4). Home's depend on its state, Library's and Store's on their focused game.
     static func hints(for page: ConsolePage, controllerConnected: Bool,
-                      home: ConsoleHomeHintState = .tile) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+                      home: ConsoleHomeHintState = .tile,
+                      grid: ConsoleGridHintState = .game(pinned: false)) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
         guard controllerConnected else { return ([], []) }
-        return page == .home ? ConsolePage.homeHints(home) : page.defaultHints
+        switch page {
+        case .home: return ConsolePage.homeHints(home)
+        case .library: return ConsolePage.libraryHints(grid)
+        case .store: return ConsolePage.storeHints(grid)
+        default: return page.defaultHints
+        }
     }
 
     @ViewBuilder
     private var pageContent: some View {
-        if page == .home {
+        switch page {
+        case .home:
             ConsoleHomeView(navigator: navigator, home: home, onOpenDetails: openDetails,
                             onAddGame: { page = .library })
-        } else {
+        case .library:
+            ConsoleLibraryView(navigator: navigator, library: library, controllerConnected: controllers.isConnected,
+                               onOpenDetails: openDetails)
+        case .store:
+            ConsoleStoreView(navigator: navigator, model: storePage, onOpenDetails: openDetails)
+        default:
             ConsolePlaceholderPage(page: $page, navigator: navigator, onTouchMode: onTouchMode)
         }
+    }
+
+    /// Leaving a page drops its sheet and any unplaced Home move, and ends Library's search, as
+    /// desktop's screens do.
+    private func resetPageState() {
+        home.reset()
+        library.closeFilters()
+        library.cancelSearch()
     }
 
     /// Details for a game. The console Details page arrives in step 3f; until then it is the
@@ -262,10 +316,24 @@ struct ConsoleShellView: View {
                 set: { if !$0 { home.closeEditMenu() } })
     }
 
+    private var filterSheetPresented: Binding<Bool> {
+        Binding(get: { page == .library && library.isFilterOpen },
+                set: { open in
+                    guard !open else { return }
+                    library.closeFilters()
+                    // Back on the pill, as desktop's `closeFilterSheet`; the games it was parked
+                    // on may have gone with the filter.
+                    navigator.requestFocus(ConsoleLibraryModel.filterFocusID)
+                })
+    }
+
     @ViewBuilder
     private func bottomBar(metrics: ConsoleMetrics) -> some View {
         let homeState = page == .home ? ConsoleHomeView.hintState(store: store, navigator: navigator, home: home) : .tile
-        let hints = Self.hints(for: page, controllerConnected: controllers.isConnected, home: homeState)
+        let gridState: ConsoleGridHintState = page == .library ? library.hintState(store: store)
+            : page == .store ? storePage.hintState(store: store) : .none
+        let hints = Self.hints(for: page, controllerConnected: controllers.isConnected, home: homeState,
+                               grid: gridState)
         OpenNOWHintBar(leftHints: hints.left, rightHints: hints.right) {
             if page.showsNavPill {
                 OpenNOWConsoleNavPill(selection: page, showsShoulderGlyphs: controllers.isConnected,
@@ -285,6 +353,14 @@ struct ConsoleShellView: View {
             OpenNOWScreenBackground(style: .solid)
         case .home:
             OpenNOWScreenBackground(settings: store.settings, art: homeArt, tint: Color(hex: 0x15253A))
+        case .library:
+            // The focused game's art and desktop's Library and Store tints (`LibraryScreen.qml:175-178`,
+            // `StoreScreen.qml:70-73`).
+            OpenNOWScreenBackground(settings: store.settings, art: Self.art(library.selectedGame),
+                                    tint: Color(hex: 0x354016))
+        case .store:
+            OpenNOWScreenBackground(settings: store.settings, art: Self.art(storePage.selectedGame(store: store)),
+                                    tint: Color(hex: 0x18230F))
         default:
             OpenNOWScreenBackground(settings: store.settings)
         }
@@ -293,7 +369,11 @@ struct ConsoleShellView: View {
     /// The focused tile's art, as desktop's Home backdrop follows the selection.
     private var homeArt: URL? {
         guard case .game(let game) = ConsoleHomeView.selection(store: store, navigator: navigator) else { return nil }
-        return game.detailsArtworkUrl.flatMap(URL.init(string:))
+        return Self.art(game)
+    }
+
+    private static func art(_ game: CloudGame?) -> URL? {
+        game?.detailsArtworkUrl.flatMap(URL.init(string:))
     }
 }
 
@@ -621,6 +701,8 @@ struct ConsoleShellPreview: View {
     @StateObject private var controllers: ConsoleControllerStatus
     @StateObject private var navigator = ConsoleFocusNavigator()
     @StateObject private var home = ConsoleHomeModel()
+    @StateObject private var library = ConsoleLibraryModel()
+    @StateObject private var storePage = ConsoleStoreModel()
 
     init(page: ConsolePage, controllerPreview: Bool) {
         _page = State(initialValue: page)
@@ -631,7 +713,8 @@ struct ConsoleShellPreview: View {
         if showsTouch {
             MainTabView(initialPage: .store)
         } else {
-            ConsoleShellView(page: $page, controllers: controllers, navigator: navigator, home: home) {
+            ConsoleShellView(page: $page, controllers: controllers, navigator: navigator, home: home,
+                             library: library, storePage: storePage) {
                 showsTouch = true
             }
             .task { await showHomeState() }

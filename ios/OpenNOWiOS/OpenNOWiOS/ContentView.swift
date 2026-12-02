@@ -543,6 +543,8 @@ struct MainTabView: View {
     @StateObject private var controllerInput = ConsoleControllerInput()
     @StateObject private var consoleNavigator = ConsoleFocusNavigator()
     @StateObject private var consoleHome = ConsoleHomeModel()
+    @StateObject private var consoleLibrary = ConsoleLibraryModel()
+    @StateObject private var consoleStore = ConsoleStoreModel()
     @StateObject private var consoleControllers: ConsoleControllerStatus
     @State private var consolePage: ConsolePage = .home
     /// Bumped per console page when its search should take focus.
@@ -864,7 +866,8 @@ struct MainTabView: View {
 
     private var consoleSurface: some View {
         ConsoleShellView(page: $consolePage, controllers: consoleControllers, navigator: consoleNavigator,
-                         home: consoleHome, searchRequests: consoleSearchRequests) {
+                         home: consoleHome, searchRequests: consoleSearchRequests,
+                         library: consoleLibrary, storePage: consoleStore) {
             chooseConsole(false)
         }
         .overlay(alignment: .bottom) {
@@ -927,13 +930,15 @@ struct MainTabView: View {
             }
             return
         }
-        // A side sheet holds the controller (`ConsoleChoiceSheet.qml`): the D-pad moves through
-        // its options, A chooses and B closes it; nothing else acts underneath.
+        // A side sheet holds the controller (`ConsoleChoiceSheet.qml`, `ConsoleFilterSheet.qml`):
+        // the D-pad moves through its options, A chooses, B goes back or closes it and X is the
+        // sheet's own action (Filter & sort's Reset all); nothing else acts underneath.
         if consoleNavigator.region == .sheet {
             switch event {
             case .move(let direction): consoleNavigator.move(direction)
             case .press(.a): consoleNavigator.activate()
             case .press(.b): consoleNavigator.dismissSheet()
+            case .press(.x): consoleNavigator.context()
             case .press: break
             }
             return
@@ -942,13 +947,36 @@ struct MainTabView: View {
         if consolePage == .home, consoleHome.handleMove(event, store: store) {
             return
         }
+        // Library's search field holds the controller while it takes text, as desktop's keyboard
+        // does: A or B hands focus back to the grid.
+        if consolePage == .library, consoleLibrary.isSearching {
+            if event == .press(.a) || event == .press(.b) {
+                consoleLibrary.endSearch(navigator: consoleNavigator)
+            }
+            return
+        }
         switch event {
         case .move(let direction):
-            consoleNavigator.move(direction)
+            // Library and Store grids move by index, so focus reaches rows not built yet.
+            let moved: Bool
+            switch consolePage {
+            case .library:
+                moved = consoleLibrary.grid.move(direction, ids: consoleLibrary.posterIDs, navigator: consoleNavigator)
+            case .store:
+                moved = consoleStore.grid.move(direction, ids: consoleStore.posterIDs(store: store),
+                                               navigator: consoleNavigator)
+            default:
+                moved = false
+            }
+            if !moved { consoleNavigator.move(direction) }
         case .press(.a):
             consoleNavigator.activate()
-        case .press(.x), .press(.menu):
+        case .press(.x):
+            // Home: Edit tile. Library: details, as A (`LibraryScreen.qml:168-170`).
             consoleNavigator.context()
+        case .press(.menu):
+            // Menu has a page action only where desktop gives one (§5.5): Edit tile on Home.
+            if consolePage == .home { consoleNavigator.context() }
         case .press(.lb):
             consolePage = consolePage.cycled(-1)
             consoleNavigator.focusPage()
@@ -968,10 +996,16 @@ struct MainTabView: View {
                 consolePage = .library
                 consoleNavigator.focusPage()
                 DispatchQueue.main.async { consoleSearchRequests[.library, default: 0] += 1 }
+            } else {
+                // Library: Pin to Home / Remove from Home on the focused poster.
+                consoleNavigator.secondary()
             }
         case .press(.view):
-            // Library's search, with the console Library (step 3e).
-            break
+            // View on Library is Search (`LibraryScreen.qml:163-164`).
+            if consolePage == .library {
+                consoleNavigator.focusPage()
+                consoleSearchRequests[.library, default: 0] += 1
+            }
         }
     }
 
