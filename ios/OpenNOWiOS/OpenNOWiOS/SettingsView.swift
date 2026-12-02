@@ -177,6 +177,8 @@ struct SettingsView: View {
     /// The wide layout's own stack: it has no category pages to push, only Session History.
     @State private var widePath = NavigationPath()
     @FocusState private var searchFocused: Bool
+    /// The pill's Search asked for the field; cleared once it has focus or something else intervenes.
+    @State private var pendingSearchFocus = false
     /// The category shown in the wide layout's content pane.
     @State private var selectedCategory: SettingsCategory = .stream
     /// The tab last opened in each category, so switching categories does not lose your place.
@@ -235,8 +237,8 @@ struct SettingsView: View {
         .onChangeCompat(of: searchRequest) { _ in
             path = NavigationPath()
             widePath = NavigationPath()
-            // After the landing is back on screen, so the field exists to take focus.
-            DispatchQueue.main.async { searchFocused = true }
+            pendingSearchFocus = true
+            focusPendingSearch(attemptsLeft: Self.searchFocusAttempts)
         }
         .confirmationDialog("Reset settings?", isPresented: $showingResetConfirmation, titleVisibility: .visible) {
             Button("Reset Settings", role: .destructive) {
@@ -364,6 +366,7 @@ struct SettingsView: View {
         // destination the caller asked for may not be reachable.
         searchText = ""
         searchFocused = false
+        pendingSearchFocus = false
         selectedCategory = SettingsCategory(route)
         if route == .sessionHistory {
             path = NavigationPath()
@@ -589,6 +592,29 @@ struct SettingsView: View {
             .onChangeCompat(of: reselection) { _ in widePath = NavigationPath() }
         }
         .environment(\.settingsUsesWideLayout, true)
+    }
+
+    /// Tries 0.1 s apart, about 0.8 s in all: enough to outlast a pop back to the landing.
+    private static let searchFocusAttempts = 8
+
+    /// Focuses the search field for the pill's Search. Focus asked for while a pushed page is
+    /// still popping is dropped, because the landing's field cannot take it until the pop has
+    /// finished, so keep asking until it holds, the tries run out, or a route or push intervenes.
+    private func focusPendingSearch(attemptsLeft: Int) {
+        guard pendingSearchFocus, path.isEmpty, widePath.isEmpty, attemptsLeft > 0 else {
+            pendingSearchFocus = false
+            return
+        }
+        DispatchQueue.main.async {
+            searchFocused = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                if searchFocused {
+                    pendingSearchFocus = false
+                } else {
+                    focusPendingSearch(attemptsLeft: attemptsLeft - 1)
+                }
+            }
+        }
     }
 
     /// Picking a category is leaving search: clear the query and put the keyboard away.
