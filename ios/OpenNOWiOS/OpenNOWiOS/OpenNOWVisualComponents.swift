@@ -103,6 +103,8 @@ extension View {
 /// This is the same rule that removed the per-cell shimmer and the per-cell material: anything
 /// costing a render pass per visible cell has to earn it, and decoration never does.
 struct ArtworkCardShadowModifier: ViewModifier {
+    @Environment(\.openNowTheme) private var theme
+
     let cornerRadius: CGFloat
     var opacity: Double = 0.14
     var radius: CGFloat = 8
@@ -116,7 +118,7 @@ struct ArtworkCardShadowModifier: ViewModifier {
                 // whose image has not arrived is not fully opaque, and this is the colour its own
                 // placeholder gradient resolves to, so the corner it lets through is unchanged.
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(OpenNOWPalette.imagePlaceholder)
+                    .fill(theme.dark.panel.color)
                     .shadow(color: .black.opacity(opacity), radius: radius, y: offsetY)
             }
     }

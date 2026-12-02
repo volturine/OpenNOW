@@ -12,7 +12,7 @@ struct CodecDiagnosticsView: View {
     private let report = NativeStreamCodecProbe.report()
 
     var body: some View {
-        Form {
+        OpenNOWForm {
             ForEach(NativeStreamVideoCodec.allCases, id: \.self) { codec in
                 if let capability = report.capability(for: codec) {
                     Section {
@@ -34,14 +34,15 @@ struct CodecDiagnosticsView: View {
                         if !capability.webRTCProfileSummary.isEmpty {
                             LabeledContent("Profiles") {
                                 Text(capability.webRTCProfileSummary.joined(separator: ", "))
-                                    .font(.footnote.monospaced())
-                                    .multilineTextAlignment(.trailing)
+                                    .font(OpenNOWFont.mono(13, bold: false, relativeTo: .footnote))
+                                    // A long list stacks under the label, where it reads from the left.
+                                    .multilineTextAlignment(.leading)
                             }
                         }
                     } header: {
-                        Text(codec.rawValue.uppercased())
+                        OpenNOWSectionHeader(codec.rawValue.uppercased())
                     } footer: {
-                        Text(explanation(for: capability))
+                        OpenNOWFormFooter { Text(explanation(for: capability)) }
                     }
                 }
             }
@@ -57,9 +58,9 @@ struct CodecDiagnosticsView: View {
                     Label("Copy Probe Summary", systemImage: "doc.on.doc")
                 }
             } header: {
-                Text("Result")
+                OpenNOWSectionHeader("Result")
             } footer: {
-                Text("H.264 only needs WebRTC support because every device that runs iOS 16 decodes it in hardware. H.265 and AV1 need both checks to pass, because a software fallback would drop frames rather than degrade gracefully.")
+                OpenNOWFormFooter("H.264 only needs WebRTC support because every device that runs iOS 16 decodes it in hardware. H.265 and AV1 need both checks to pass, because a software fallback would drop frames rather than degrade gracefully.")
             }
         }
         .navigationTitle("Decoders")
@@ -69,14 +70,16 @@ struct CodecDiagnosticsView: View {
     private func verdictRow(_ capability: NativeStreamCodecCapability) -> some View {
         HStack {
             Text("Usable for streaming")
+                .font(.openNow.rowTitle)
+                .foregroundStyle(theme.label)
             Spacer()
             Label(
                 capability.launchSafe ? "Yes" : "No",
                 systemImage: capability.launchSafe ? "checkmark.circle.fill" : "xmark.circle.fill"
             )
             .labelStyle(.titleAndIcon)
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(capability.launchSafe ? theme.focus : OpenNOWPalette.statusPoor)
+            .font(.openNow.rowTitle)
+            .foregroundStyle(capability.launchSafe ? theme.focus : theme.dangerText)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(capability.codec.rawValue.uppercased()) usable for streaming")
@@ -86,14 +89,16 @@ struct CodecDiagnosticsView: View {
     private func checkRow(_ title: String, passed: Bool, detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Image(systemName: passed ? "checkmark.circle.fill" : "xmark.circle.fill")
-                .font(.footnote)
-                .foregroundStyle(passed ? theme.focus : OpenNOWPalette.textMuted)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(passed ? theme.focus : theme.textMuted)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
+                    .font(.openNow.rowTitle)
+                    .foregroundStyle(theme.label)
                 Text(detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

@@ -1856,12 +1856,7 @@ struct GameLaunchDetailsSheet: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(theme.label)
-                .frame(width: 44, height: 44)
-                .background(reduceTransparency ? theme.panel : theme.glassStrong, in: Circle())
-                .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
-                .contentShape(Circle())
+                .openNowIconCircle()
         }
         .accessibilityLabel("More Options")
     }

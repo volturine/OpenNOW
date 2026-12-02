@@ -2570,29 +2570,12 @@ private extension EnvironmentValues {
     }
 }
 
-/// Every settings page's form, styled in one place (§6.5): the flat `shell` page, `panel` rows
-/// with `seamSoft` separators, Nunito text, the touch switch and the settings row style.
-///
-/// Rows sit on `panel` rather than `glass`: Settings has no artwork behind it (§1.6), and
-/// `glass` is `shell` at 72 %, which on a flat `shell` page would leave the rows invisible.
+/// Every settings page's form, styled in one place (§6.5) by the shared `OpenNOWForm`.
 private struct SettingsForm<Content: View>: View {
     @ViewBuilder let content: Content
 
-    @Environment(\.openNowTheme) private var theme
-
     var body: some View {
-        Form {
-            Group { content }
-                .listRowBackground(theme.panel)
-                .listRowSeparatorTint(theme.seamSoft)
-        }
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .background(theme.shell.ignoresSafeArea())
-        .font(.openNow.body)
-        .tint(theme.focus)
-        .toggleStyle(.openNow)
-        .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true))
+        OpenNOWForm { content }
     }
 }
 
@@ -2607,17 +2590,12 @@ private struct SettingsPageHeader: View {
     }
 }
 
-/// A section's footer in `caption` `textMuted`. The form sets Nunito body text for its rows,
-/// which would otherwise reach the footer too.
+/// A section's footer (`OpenNOWFormFooter`).
 private struct SettingsFooter<Content: View>: View {
     @ViewBuilder let content: Content
 
-    @Environment(\.openNowTheme) private var theme
-
     var body: some View {
-        content
-            .font(.openNow.caption)
-            .foregroundStyle(theme.textMuted)
+        OpenNOWFormFooter { content }
     }
 }
 

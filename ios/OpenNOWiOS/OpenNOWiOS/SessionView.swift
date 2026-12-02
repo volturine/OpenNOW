@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SessionView: View {
     @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTheme) private var theme
     @State private var endingRemoteSessionId: String?
     @State private var pendingEnd: SessionEndTarget?
     @State private var isRefreshing = false
@@ -9,31 +10,35 @@ struct SessionView: View {
     var body: some View {
         NavigationStack {
             List {
-                if let error = store.sessionError {
-                    Section {
-                        ErrorBannerView(message: error, onDismiss: { store.clearFailure() })
+                Group {
+                    if let error = store.sessionError {
+                        Section {
+                            ErrorBannerView(message: error, onDismiss: { store.clearFailure() })
+                        }
                     }
-                }
-                if let session = store.activeSession {
-                    currentSessionSection(session)
-                    streamProfileSection(session)
-                    endSessionSection(session)
-                } else {
-                    Section {
-                        OpenNOWUnavailableView("No Active Session", systemImage: "dot.radiowaves.left.and.right")
-                        if store.canJumpBackToSession {
-                            Button {
-                                store.jumpBackToSession()
-                            } label: {
-                                Label("Check Cloud Session", systemImage: "arrow.clockwise.circle")
+                    if let session = store.activeSession {
+                        currentSessionSection(session)
+                        streamProfileSection(session)
+                        endSessionSection(session)
+                    } else {
+                        Section {
+                            OpenNOWUnavailableView("No Active Session", systemImage: "dot.radiowaves.left.and.right")
+                            if store.canJumpBackToSession {
+                                Button {
+                                    store.jumpBackToSession()
+                                } label: {
+                                    Label("Check Cloud Session", systemImage: "arrow.clockwise.circle")
+                                }
                             }
                         }
                     }
-                }
 
-                remoteSessionsSection
+                    remoteSessionsSection
+                }
+                .openNowFormRows()
             }
             .listStyle(.insetGrouped)
+            .openNowFormChrome()
             .navigationTitle("Session")
             .refreshable { await refreshSessions() }
             .toolbar {
@@ -98,7 +103,7 @@ struct SessionView: View {
             }
             .disabled(presentation.isChecking)
         } header: {
-            Text("Current")
+            OpenNOWSectionHeader("Current")
         }
         .disabled(isEnding)
     }
@@ -109,7 +114,7 @@ struct SessionView: View {
             for: store.settings,
             membershipTier: store.subscription?.membershipTier ?? store.user?.membershipTier
         )
-        return Section("Stream Profile") {
+        return Section {
             LabeledContent("Requested", value: "\(configured.width)x\(configured.height) @ \(configured.fps) fps")
             if let resolution = profile?.resolution {
                 LabeledContent("Negotiated", value: profile?.fps.map { "\(resolution) @ \($0) fps" } ?? resolution)
@@ -121,6 +126,8 @@ struct SessionView: View {
             }
             LabeledContent("HDR", value: (session.finalizedStreamingFeatures?.trueHdr ?? store.settings.hdrEnabled) ? "On" : "Off")
             LabeledContent("L4S", value: (session.finalizedStreamingFeatures?.enabledL4S ?? store.settings.enableL4S) ? "On" : "Off")
+        } header: {
+            OpenNOWSectionHeader("Stream Profile")
         }
     }
 
@@ -139,15 +146,15 @@ struct SessionView: View {
             }
             .disabled(isEnding)
         } footer: {
-            Text("This stops the cloud session, rather than just disconnecting this device.")
+            OpenNOWFormFooter("This stops the cloud session, rather than just disconnecting this device.")
         }
     }
 
     private var remoteSessionsSection: some View {
-        Section("Active on Account") {
+        Section {
             if accountSessions.isEmpty {
                 Text(isRefreshing ? "Checking for sessions…" : "No other resumable sessions found.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textMuted)
             } else {
                 ForEach(accountSessions) { candidate in
                     let game = store.gameForRemoteSession(candidate)
@@ -182,6 +189,8 @@ struct SessionView: View {
                     }
                 }
             }
+        } header: {
+            OpenNOWSectionHeader("Active on Account")
         }
     }
 

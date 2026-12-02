@@ -9,6 +9,8 @@ struct SteamControllerMenuOverlay: View {
     /// The action set just switched to, shown for a moment at the top.
     var actionSet: String?
 
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         ZStack(alignment: .top) {
             HStack(alignment: .bottom) {
@@ -19,15 +21,17 @@ struct SteamControllerMenuOverlay: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             if let actionSet {
                 Text(actionSet)
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .font(OpenNOWFont.nunito(13, .extraBold, relativeTo: .footnote))
+                    .foregroundStyle(theme.mediaForeground)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(.black.opacity(0.6), in: Capsule())
+                    .background(theme.sheetScrim, in: Capsule())
                     .transition(.opacity)
             }
         }
         .padding(24)
+        // Over live video, as the stream panel is: always the dark tokens.
+        .environment(\.colorScheme, .dark)
         .allowsHitTesting(false)
         .animation(.easeOut(duration: 0.12), value: menus)
         .animation(.easeOut(duration: 0.2), value: actionSet)
@@ -39,13 +43,13 @@ struct SteamControllerMenuOverlay: View {
                 VStack(spacing: 8) {
                     if !menu.title.isEmpty {
                         Text(menu.title)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.85))
+                            .font(.openNow.small)
+                            .foregroundStyle(theme.mediaMuted)
                     }
                     if menu.radial { radial(menu) } else { grid(menu) }
                 }
                 .padding(12)
-                .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .background(theme.sheetScrim, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .transition(.opacity)
             }
         }
@@ -55,14 +59,14 @@ struct SteamControllerMenuOverlay: View {
         let selected = menu.selected == index
         let text = menu.items[index].isEmpty ? "\(index + 1)" : menu.items[index]
         return Text(text)
-            .font(.caption2.weight(selected ? .bold : .regular))
+            .font(OpenNOWFont.nunito(11, selected ? .black : .semiBold, relativeTo: .caption2))
             .multilineTextAlignment(.center)
             .lineLimit(2)
             .minimumScaleFactor(0.7)
-            .foregroundStyle(selected ? Color.black : Color.white)
+            .foregroundStyle(selected ? theme.faceText : theme.mediaForeground)
             .padding(.horizontal, 6)
             .frame(width: 68, height: 34)
-            .background(selected ? Color.white : Color.white.opacity(0.14),
+            .background(selected ? theme.face : theme.seam,
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous))
     }
 

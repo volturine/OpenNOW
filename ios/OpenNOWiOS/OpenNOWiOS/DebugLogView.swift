@@ -34,67 +34,76 @@ struct DebugLogView: View {
 
     var body: some View {
         List {
-            if !failuresOnly && !visibleLifecycleEvents.isEmpty {
-                Section("Session Timeline") {
-                    ForEach(visibleLifecycleEvents) { event in
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack {
-                                Text(event.category.uppercased())
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(theme.focus)
-                                Spacer()
-                                Text(event.timestamp, style: .time)
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
+            Group {
+                if !failuresOnly && !visibleLifecycleEvents.isEmpty {
+                    Section {
+                        ForEach(visibleLifecycleEvents) { event in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack {
+                                    Text(event.category)
+                                        .openNowOverline()
+                                        .foregroundStyle(theme.focus)
+                                    Spacer()
+                                    Text(event.timestamp, style: .time)
+                                        .font(OpenNOWFont.mono(11, bold: false, relativeTo: .caption2))
+                                        .foregroundStyle(theme.textMuted)
+                                }
+                                Text(event.message)
+                                    .font(.openNow.body)
+                                    .foregroundStyle(theme.label)
+                                    .textSelection(.enabled)
                             }
-                            Text(event.message)
-                                .font(.subheadline)
-                                .textSelection(.enabled)
                         }
+                    } header: {
+                        OpenNOWSectionHeader("Session Timeline")
                     }
                 }
-            }
-            if !entries.isEmpty {
-                Section {
-                    Toggle("Failures only", isOn: $failuresOnly)
-                } footer: {
-                    Text("\(visibleEntries.count) of \(entries.count) calls. Addresses, tokens and identifiers are already removed.")
-                        .monospacedDigit()
+                if !entries.isEmpty {
+                    Section {
+                        Toggle("Failures only", isOn: $failuresOnly)
+                    } footer: {
+                        OpenNOWFormFooter("\(visibleEntries.count) of \(entries.count) calls. Addresses, tokens and identifiers are already removed.")
+                            .monospacedDigit()
+                    }
                 }
-            }
 
-            if visibleEntries.isEmpty {
-                if visibleLifecycleEvents.isEmpty || failuresOnly {
-                Section {
-                    if !loaded {
-                        HStack(spacing: 10) {
-                            ProgressView()
-                            Text("Reading log…").foregroundStyle(.secondary)
-                        }
-                    } else {
-                        OpenNOWUnavailableView(
-                            entries.isEmpty ? "Nothing logged yet" : "No matching calls",
-                            systemImage: entries.isEmpty ? "text.append" : "magnifyingglass"
-                        ) {
-                            Text(entries.isEmpty
-                                 ? "Calls appear here as OpenNOW talks to GeForce NOW. Try loading the catalog or starting a session."
-                                 : "Try a different search, or turn off Failures only.")
+                if visibleEntries.isEmpty {
+                    if visibleLifecycleEvents.isEmpty || failuresOnly {
+                    Section {
+                        if !loaded {
+                            HStack(spacing: 10) {
+                                ProgressView()
+                                Text("Reading log…").foregroundStyle(theme.textMuted)
+                            }
+                        } else {
+                            OpenNOWUnavailableView(
+                                entries.isEmpty ? "Nothing logged yet" : "No matching calls",
+                                systemImage: entries.isEmpty ? "text.append" : "magnifyingglass"
+                            ) {
+                                Text(entries.isEmpty
+                                     ? "Calls appear here as OpenNOW talks to GeForce NOW. Try loading the catalog or starting a session."
+                                     : "Try a different search, or turn off Failures only.")
+                            }
                         }
                     }
-                }
-                }
-            } else {
-                Section("API Calls") {
-                    ForEach(visibleEntries) { entry in
-                        NavigationLink {
-                            DebugLogDetailView(entry: entry)
-                        } label: {
-                            row(entry)
+                    }
+                } else {
+                    Section {
+                        ForEach(visibleEntries) { entry in
+                            NavigationLink {
+                                DebugLogDetailView(entry: entry)
+                            } label: {
+                                row(entry)
+                            }
                         }
+                    } header: {
+                        OpenNOWSectionHeader("API Calls")
                     }
                 }
             }
+            .openNowFormRows()
         }
+        .openNowFormChrome()
         .searchable(text: $query, prompt: "Filter by source, path or status")
         .navigationTitle("Network Log")
         .navigationBarTitleDisplayMode(.inline)
@@ -105,26 +114,27 @@ struct DebugLogView: View {
     private func row(_ entry: DiagnosticsTraceEntry) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Text(entry.statusCode > 0 ? "\(entry.statusCode)" : "—")
-                .font(.caption.monospaced().weight(.semibold))
-                .foregroundStyle(entry.failed ? OpenNOWPalette.statusPoor : theme.focus)
-                .frame(width: 34, alignment: .leading)
+                .font(OpenNOWFont.mono(12, relativeTo: .caption))
+                .foregroundStyle(entry.failed ? theme.dangerText : theme.focus)
+                .frame(minWidth: 34, alignment: .leading)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(entry.shortPath)
-                    .font(.subheadline)
+                    .font(.openNow.body)
+                    .foregroundStyle(theme.label)
                     .lineLimit(1)
                     .truncationMode(.head)
                 Text("\(entry.method) · \(entry.source)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
                     .lineLimit(1)
             }
 
             Spacer(minLength: 8)
 
             Text("\(entry.durationMs) ms")
-                .font(.caption2.monospaced())
-                .foregroundStyle(.tertiary)
+                .font(OpenNOWFont.mono(11, bold: false, relativeTo: .caption2))
+                .foregroundStyle(theme.textMuted)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(entry.method) \(entry.shortPath)")
@@ -143,14 +153,18 @@ struct DebugLogView: View {
 private struct DebugLogDetailView: View {
     let entry: DiagnosticsTraceEntry
 
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         ScrollView([.vertical, .horizontal]) {
             Text(entry.rendered)
-                .font(.caption2.monospaced())
+                .font(OpenNOWFont.mono(12, bold: false, relativeTo: .caption))
+                .foregroundStyle(theme.label)
                 .textSelection(.enabled)
                 .padding(OpenNOWSpacing.lg)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .background(theme.shell.ignoresSafeArea())
         .navigationTitle(entry.shortPath)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

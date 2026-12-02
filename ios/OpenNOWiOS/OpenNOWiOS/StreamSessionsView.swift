@@ -5,37 +5,40 @@ import SwiftUI
 struct StreamSessionsView: View {
     @ObservedObject var history: StreamSessionHistoryStore
 
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         Group {
             if history.records.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "clock.arrow.circlepath").font(.largeTitle)
-                    Text("Your sessions will appear here").font(.headline)
-                    Text("See how long you played and how your battery changed. History is saved on this device.")
-                        .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                // Centred, and scrollable when large text makes it taller than the page.
+                GeometryReader { proxy in
+                    ScrollView {
+                        OpenNOWEmptyState("Your sessions will appear here", systemImage: "clock.arrow.circlepath") {
+                            Text("See how long you played and how your battery changed. History is saved on this device.")
+                        } actions: {
+                            EmptyView()
+                        }
+                        .frame(minHeight: proxy.size.height)
+                    }
                 }
-                .padding(32).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(theme.shell.ignoresSafeArea())
             } else {
                 List {
-                    ForEach(history.records) { record in
-                        NavigationLink {
-                            details(record)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(record.gameTitle).font(.headline)
-                                Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Text("\(record.durationText) · \(record.battery.changeText)")
-                                    .font(.subheadline)
-                                if record.endedAt == nil || record.interrupted {
-                                    Text(record.status).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }.padding(.vertical, 4)
+                    Section {
+                        ForEach(history.records) { record in
+                            NavigationLink {
+                                details(record)
+                            } label: {
+                                row(record)
+                            }
+                            .deleteDisabled(record.endedAt == nil)
                         }
-                        .deleteDisabled(record.endedAt == nil)
+                        .onDelete(perform: history.delete)
                     }
-                    .onDelete(perform: history.delete)
+                    .openNowFormRows()
                 }
+                .listStyle(.insetGrouped)
+                .openNowFormChrome()
             }
         }
         .navigationTitle("Session History")
@@ -43,9 +46,31 @@ struct StreamSessionsView: View {
         .toolbar { if !history.records.isEmpty { EditButton() } }
     }
 
+    /// Title, start date, then the duration and battery change in mono (§6.9).
+    private func row(_ record: StreamSessionRecord) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(record.gameTitle)
+                .font(.openNow.rowTitle)
+                .foregroundStyle(theme.label)
+            Text(record.startedAt.formatted(date: .abbreviated, time: .shortened))
+                .font(.openNow.caption)
+                .foregroundStyle(theme.textMuted)
+            Text("\(record.durationText) · \(record.battery.changeText)")
+                .font(.openNow.monoSubtitle)
+                .tracking(OpenNOWTracking.monoSubtitle)
+                .foregroundStyle(theme.label)
+            if record.endedAt == nil || record.interrupted {
+                Text(record.status)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
     private func details(_ record: StreamSessionRecord) -> some View {
-        Form {
-            Section("Session") {
+        OpenNOWForm {
+            Section {
                 LabeledContent("Game", value: record.gameTitle)
                 LabeledContent("Started", value: record.startedAt.formatted(date: .abbreviated, time: .shortened))
                 if let end = record.endedAt {
@@ -54,6 +79,8 @@ struct StreamSessionsView: View {
                 }
                 LabeledContent("Duration", value: record.durationText)
                 LabeledContent("Status", value: record.status)
+            } header: {
+                OpenNOWSectionHeader("Session")
             }
             Section {
                 LabeledContent("At start", value: percent(record.battery.startPercent))
@@ -61,15 +88,19 @@ struct StreamSessionsView: View {
                                value: percent(record.battery.currentPercent))
                 LabeledContent("Battery change", value: record.battery.changeText)
                 LabeledContent("Charging during session", value: record.battery.includedCharging ? "Yes" : "No")
-            } header: { Text("Battery") } footer: {
-                Text("Battery change compares the first available percentage with the latest reading. Sessions that include charging show the net change.")
+            } header: {
+                OpenNOWSectionHeader("Battery")
+            } footer: {
+                OpenNOWFormFooter("Battery change compares the first available percentage with the latest reading. Sessions that include charging show the net change.")
             }
-            Section("Requested stream") {
+            Section {
                 LabeledContent("Resolution", value: record.resolution)
                 LabeledContent("Frame rate", value: "\(record.targetFPS) FPS")
                 LabeledContent("Codec", value: record.codec)
                 LabeledContent("HDR", value: record.hdr ? "On" : "Off")
                 LabeledContent("Connection", value: record.transport)
+            } header: {
+                OpenNOWSectionHeader("Requested stream")
             }
         }
         .navigationTitle(record.gameTitle)

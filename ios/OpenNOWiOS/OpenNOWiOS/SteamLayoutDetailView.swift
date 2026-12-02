@@ -132,6 +132,7 @@ struct SteamLayoutDetailView: View {
     /// Called after a re-binding so a running stream picks it up.
     let onChange: () -> Void
     @ObservedObject private var library = SteamLayoutLibrary.shared
+    @Environment(\.openNowTheme) private var theme
 
     init(layoutID: String, onChange: @escaping () -> Void) {
         self.layoutID = layoutID
@@ -144,7 +145,7 @@ struct SteamLayoutDetailView: View {
     ]
 
     var body: some View {
-        Form {
+        OpenNOWForm {
             if let published = library.published(layoutID), let entry = library.entries.first(where: { $0.id == layoutID }) {
                 let sets = published.sets.values.sorted { ($0.isLayer ? 1 : 0, $0.id) < ($1.isLayer ? 1 : 0, $1.id) }
                 ForEach(sets, id: \.id) { set in
@@ -190,15 +191,16 @@ struct SteamLayoutDetailView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(ref.title)
+                            .foregroundStyle(theme.label)
                         Text(override.map { String(localized: "Changed to \($0.title)") }
                              ?? (summary.isEmpty ? String(localized: "Nothing") : summary))
-                            .font(.caption)
-                            .foregroundStyle(override == nil ? Color.secondary : Color.accentColor)
+                            .font(.openNow.caption)
+                            .foregroundStyle(override == nil ? theme.textMuted : theme.focus)
                     }
                 }
             }
         } header: {
-            Text(set.isLayer ? "\(set.title) (Layer) · \(source.title)" : "\(set.title) · \(source.title)")
+            OpenNOWSectionHeader(set.isLayer ? "\(set.title) (Layer) · \(source.title)" : "\(set.title) · \(source.title)")
         }
     }
 
@@ -209,9 +211,11 @@ struct SteamLayoutDetailView: View {
         let save: (ControllerAction?) -> Void
 
         var body: some View {
-            Form {
-                Section("As Published") {
+            OpenNOWForm {
+                Section {
                     Text(published)
+                } header: {
+                    OpenNOWSectionHeader("As Published")
                 }
                 Section {
                     Toggle("Replace", isOn: Binding(
@@ -228,7 +232,7 @@ struct SteamLayoutDetailView: View {
                         .pickerStyle(.navigationLink)
                     }
                 } footer: {
-                    Text("A replacement is one ordinary press. It takes the place of everything the layout does with this control in this action set, including long and double presses.")
+                    OpenNOWFormFooter("A replacement is one ordinary press. It takes the place of everything the layout does with this control in this action set, including long and double presses.")
                 }
             }
             .navigationTitle(title)

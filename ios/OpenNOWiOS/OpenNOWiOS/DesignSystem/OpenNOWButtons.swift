@@ -13,7 +13,8 @@ struct OpenNOWButtonStyle: ButtonStyle {
         case secondary
         /// `coral` fill and border, `dangerText` ink (§1.1 derived states).
         case danger
-        /// 44 circle, `glassStrong`, seam, 18 pt glyph. Give the button an accessibility label.
+        /// 44 circle, opaque, seam, 18 pt glyph (`openNowIconCircle()`). Give the button an
+        /// accessibility label.
         case iconCircle
     }
 
@@ -49,13 +50,7 @@ private struct OpenNOWButtonBody: View {
             case .iconCircle:
                 configuration.label
                     .labelStyle(.iconOnly)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(theme.label)
-                    .frame(width: 44, height: 44)
-                    .background(theme.glassStrong, in: Circle())
-                    .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
-                    .contentShape(Circle())
-                    .openNowInteractive(Circle(), isPressed: configuration.isPressed)
+                    .openNowIconCircle(isPressed: configuration.isPressed)
             default:
                 configuration.label
                     .labelStyle(OpenNOWButtonLabelStyle())
@@ -123,5 +118,54 @@ struct OpenNOWButtonLabelStyle: LabelStyle {
             configuration.icon
             configuration.title
         }
+    }
+}
+
+// MARK: - Icon circle
+
+/// The icon circle's look (§2), shared by `OpenNOWButtonStyle.iconCircle` and by `Menu` labels,
+/// which a button style does not reach: a 44 pt circle with a 1 pt seam and an 18 pt glyph.
+///
+/// It sits over scrolling content and artwork, so the fill is opaque `panel` rather than
+/// `glassStrong`: at 94 % of `shell`, text scrolling under it still read through, worst in light
+/// mode where `shell` matches the page. The glyph scales with Dynamic Type like an `OpenNOWIcon`
+/// (relative to `.body`), and the circle grows with it. Both are capped at `.xxxLarge`, as other
+/// fixed chrome is, with the large content viewer offered instead.
+private struct OpenNOWIconCircleModifier: ViewModifier {
+    var isPressed = false
+
+    func body(content: Content) -> some View {
+        // The cap goes outside the body, so the body's scaled size reads the capped text size.
+        OpenNOWIconCircleBody(content: content, isPressed: isPressed)
+            .openNowChromeText()
+    }
+}
+
+private struct OpenNOWIconCircleBody<Content: View>: View {
+    let content: Content
+    let isPressed: Bool
+
+    @Environment(\.openNowTheme) private var theme
+    @ScaledMetric(relativeTo: .body) private var glyphSize: CGFloat = 18
+
+    private var diameter: CGFloat { max(44, glyphSize + 26) }
+
+    var body: some View {
+        content
+            .font(.system(size: glyphSize, weight: .medium))
+            .foregroundStyle(theme.label)
+            .frame(width: diameter, height: diameter)
+            .background(theme.panel, in: Circle())
+            .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
+            .contentShape(Circle())
+            .openNowInteractive(Circle(), isPressed: isPressed)
+    }
+}
+
+extension View {
+    /// Draws a glyph as the touch-mode icon circle. Buttons use `.buttonStyle(.openNowIconCircle)`;
+    /// this is for a `Menu` label or anything else a button style cannot reach.
+    func openNowIconCircle(isPressed: Bool = false) -> some View {
+        modifier(OpenNOWIconCircleModifier(isPressed: isPressed))
     }
 }

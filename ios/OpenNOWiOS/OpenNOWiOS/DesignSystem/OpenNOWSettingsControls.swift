@@ -144,18 +144,106 @@ struct OpenNOWRowDivider: View {
     }
 }
 
+// MARK: - Form
+
+/// Every themed `Form` (§6.5): the flat `shell` page, `panel` rows with `seamSoft` separators,
+/// Nunito text, the accent, the touch switch and the settings row style. Settings and the pages
+/// it opens (session history, diagnostics, the Steam Controller pages) share it.
+///
+/// Rows sit on `panel` rather than `glass`: these pages have no artwork behind them (§1.6), and
+/// `glass` is `shell` at 72 %, which on a flat `shell` page would leave the rows invisible.
+///
+/// Section headers and footers take the form's body font too, so give them
+/// `OpenNOWSectionHeader` and `OpenNOWFormFooter`.
+struct OpenNOWForm<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Form {
+            content.openNowFormRows()
+        }
+        .openNowFormChrome()
+    }
+}
+
+private struct OpenNOWFormRows: ViewModifier {
+    @Environment(\.openNowTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .listRowBackground(theme.panel)
+            .listRowSeparatorTint(theme.seamSoft)
+    }
+}
+
+private struct OpenNOWFormChrome: ViewModifier {
+    @Environment(\.openNowTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .background(theme.shell.ignoresSafeArea())
+            .font(.openNow.body)
+            .tint(theme.focus)
+            .toggleStyle(.openNow)
+            .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true))
+    }
+}
+
+extension View {
+    /// The rows half of `OpenNOWForm`, for a `List` that keeps its own container: apply it to
+    /// the list's sections, inside the list.
+    func openNowFormRows() -> some View {
+        modifier(OpenNOWFormRows())
+    }
+
+    /// The container half of `OpenNOWForm`, for a `List` that keeps its own container. A page
+    /// background of its own goes before this, so it draws over the `shell`.
+    func openNowFormChrome() -> some View {
+        modifier(OpenNOWFormChrome())
+    }
+}
+
+/// A form section's footer in `caption` `textMuted`. The form sets Nunito body text for its
+/// rows, which would otherwise reach the footer too.
+struct OpenNOWFormFooter<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    @Environment(\.openNowTheme) private var theme
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .font(.openNow.caption)
+            .foregroundStyle(theme.textMuted)
+    }
+}
+
+extension OpenNOWFormFooter where Content == Text {
+    init(_ text: LocalizedStringKey) {
+        self.init { Text(text) }
+    }
+}
+
 // MARK: - Section header
 
 /// `sectionHeader`: Nunito ExtraBold 12 capitals in `textMuted`.
 struct OpenNOWSectionHeader: View {
-    let title: String
+    private let text: Text
 
     @Environment(\.openNowTheme) private var theme
 
-    init(_ title: String) { self.title = title }
+    init(_ title: String) { text = Text(title) }
+
+    /// For a title that is already a localized key, such as a table of section names.
+    init(_ key: LocalizedStringKey) { text = Text(key) }
 
     var body: some View {
-        Text(title)
+        text
             .font(.openNow.sectionHeader)
             .textCase(.uppercase)
             .tracking(OpenNOWTracking.sectionHeader)

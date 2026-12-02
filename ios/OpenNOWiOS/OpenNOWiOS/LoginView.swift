@@ -12,121 +12,129 @@ struct LoginView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section {
-                    VStack(alignment: .leading, spacing: 14) {
-                        BrandLogoView(size: 68)
-                        Text("Your games. Anywhere.")
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                        Text("Sign in to GeForce NOW to browse your library and start playing.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, 24)
-                }
-
-                if let error = store.authError {
+                Group {
                     Section {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
+                        VStack(alignment: .leading, spacing: 14) {
+                            BrandLogoView(size: 68)
+                            Text("Your games. Anywhere.")
+                                .font(.openNow.heroTitle)
+                                .tracking(OpenNOWTracking.heroTitle)
+                                .foregroundStyle(theme.label)
+                                .accessibilityAddTraits(.isHeader)
+                            Text("Sign in to GeForce NOW to browse your library and start playing.")
+                                .foregroundStyle(theme.textMuted)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 24)
                     }
-                }
 
-                if let prompt = store.deviceLoginPrompt {
-                    Section("Finish sign-in") {
-                        ViewThatFits(in: .horizontal) {
-                            HStack(alignment: .center, spacing: 24) {
-                                qrImage(for: prompt).frame(width: 180, height: 180)
-                                codeInstructions(prompt)
-                            }
-                            VStack(alignment: .leading, spacing: 16) {
-                                qrImage(for: prompt).frame(width: 180, height: 180)
-                                codeInstructions(prompt)
-                            }
-                        }
-                        .padding(.vertical, 12)
-                        HStack {
-                            ProgressView()
-                            Text(store.authenticationPhase ?? "Waiting for approval")
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Button("Cancel") { signInTask?.cancel() }
+                    if let error = store.authError {
+                        Section {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(theme.dangerText)
                         }
                     }
-                } else {
-                    Section {
-                    Button {
-                        showingProviderChooser = true
-                    } label: {
-                        HStack {
-                            Label("Choose Provider", systemImage: "network")
-                            Spacer()
-                            Text(store.providers.first(where: { $0.idpId == store.settings.selectedProviderIdpId })?.displayName ?? "NVIDIA")
-                                .foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
-                    .disabled(store.isAuthenticating)
 
-                    #if os(tvOS)
-                    if !store.tvAuthLogs.isEmpty {
-                        DisclosureGroup("Authentication Log") {
-                            ForEach(Array(store.tvAuthLogs.enumerated()), id: \.offset) { _, line in
-                                Text(line)
-                                    .font(.footnote.monospaced())
-                                    .foregroundStyle(.secondary)
+                    if let prompt = store.deviceLoginPrompt {
+                        Section {
+                            ViewThatFits(in: .horizontal) {
+                                HStack(alignment: .center, spacing: 24) {
+                                    qrImage(for: prompt).frame(width: 180, height: 180)
+                                    codeInstructions(prompt)
+                                }
+                                VStack(alignment: .leading, spacing: 16) {
+                                    qrImage(for: prompt).frame(width: 180, height: 180)
+                                    codeInstructions(prompt)
+                                }
                             }
-                        }
-                    }
-                    #else
-                    if !store.supportsNativeOAuth {
-                        Label("Sign in is unavailable in this build.", systemImage: "lock.slash")
-                            .foregroundStyle(.secondary)
-                    }
-                    #endif
-
-                    Button {
-                        handleSignIn()
-                    } label: {
-                        HStack {
-                            if store.isAuthenticating {
+                            .padding(.vertical, 12)
+                            HStack {
                                 ProgressView()
-                            } else {
-                                Image(systemName: store.supportsNativeOAuth ? "person.badge.key" : "lock.slash")
+                                Text(store.authenticationPhase ?? "Waiting for approval")
+                                    .foregroundStyle(theme.textMuted)
+                                Spacer()
+                                Button("Cancel") { signInTask?.cancel() }
                             }
-                            Text(store.isAuthenticating ? "Connecting" : "Sign In with \(selectedProviderName)")
+                        } header: {
+                            OpenNOWSectionHeader("Finish sign-in")
                         }
-                    }
-                    .disabled(store.isAuthenticating || !store.supportsNativeOAuth)
-
-                    if (store.providers.first { $0.idpId == store.settings.selectedProviderIdpId }?.code ?? "NVIDIA").uppercased() == "NVIDIA" {
+                    } else {
+                        Section {
                         Button {
-                            Haptics.medium()
-                            signInTask?.cancel()
-                            signInTask = Task { await store.signInWithCode() }
+                            showingProviderChooser = true
                         } label: {
-                            Label("Sign in with a QR code", systemImage: "qrcode")
+                            HStack {
+                                Label("Choose Provider", systemImage: "network")
+                                Spacer()
+                                Text(store.providers.first(where: { $0.idpId == store.settings.selectedProviderIdpId })?.displayName ?? "NVIDIA")
+                                    .foregroundStyle(theme.textMuted)
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(theme.textMuted)
+                                    .accessibilityHidden(true)
+                            }
                         }
                         .disabled(store.isAuthenticating)
-                    }
 
-                    if let phase = store.authenticationPhase {
-                        Label(phase, systemImage: "hourglass")
-                            .foregroundStyle(.secondary)
-                    }
+                        #if os(tvOS)
+                        if !store.tvAuthLogs.isEmpty {
+                            DisclosureGroup("Authentication Log") {
+                                ForEach(Array(store.tvAuthLogs.enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(OpenNOWFont.mono(13, bold: false, relativeTo: .footnote))
+                                        .foregroundStyle(theme.textMuted)
+                                }
+                            }
+                        }
+                        #else
+                        if !store.supportsNativeOAuth {
+                            Label("Sign in is unavailable in this build.", systemImage: "lock.slash")
+                                .foregroundStyle(theme.textMuted)
+                        }
+                        #endif
+
+                        Button {
+                            handleSignIn()
+                        } label: {
+                            HStack {
+                                if store.isAuthenticating {
+                                    ProgressView()
+                                } else {
+                                    Image(systemName: store.supportsNativeOAuth ? "person.badge.key" : "lock.slash")
+                                }
+                                Text(store.isAuthenticating ? "Connecting" : "Sign In with \(selectedProviderName)")
+                            }
+                        }
+                        .disabled(store.isAuthenticating || !store.supportsNativeOAuth)
+
+                        if (store.providers.first { $0.idpId == store.settings.selectedProviderIdpId }?.code ?? "NVIDIA").uppercased() == "NVIDIA" {
+                            Button {
+                                Haptics.medium()
+                                signInTask?.cancel()
+                                signInTask = Task { await store.signInWithCode() }
+                            } label: {
+                                Label("Sign in with a QR code", systemImage: "qrcode")
+                            }
+                            .disabled(store.isAuthenticating)
+                        }
+
+                        if let phase = store.authenticationPhase {
+                            Label(phase, systemImage: "hourglass")
+                                .foregroundStyle(theme.textMuted)
+                        }
+                        }
                     }
                 }
+                .openNowFormRows()
             }
             .listStyle(.insetGrouped)
-            .scrollContentBackground(.hidden)
-            .navigationTitle("Sign In")
-            .navigationBarTitleDisplayMode(.inline)
             .background {
                 RadialGradient(colors: [theme.focus.opacity(0.13), .clear], center: .topLeading,
                     startRadius: 20, endRadius: 520).ignoresSafeArea()
             }
+            .openNowFormChrome()
+            .navigationTitle("Sign In")
+            .navigationBarTitleDisplayMode(.inline)
             .sheet(isPresented: $showingProviderChooser) {
                 ProviderChooserSheet(
                     selectedProviderId: store.settings.selectedProviderIdpId,
@@ -150,15 +158,16 @@ struct LoginView: View {
     private func codeInstructions(_ prompt: DeviceLoginPrompt) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Scan with your phone or open the link, then enter this code.")
-                .font(.subheadline).foregroundStyle(.secondary)
+                .foregroundStyle(theme.textMuted)
             Text(prompt.userCode)
-                .font(.system(size: 28, weight: .bold, design: .monospaced))
+                .font(OpenNOWFont.mono(28, relativeTo: .title))
+                .foregroundStyle(theme.label)
                 .tracking(2).textSelection(.enabled)
             Link(destination: prompt.verificationURL) {
                 Label("Open NVIDIA sign-in", systemImage: "arrow.up.right.square")
             }
             Text("Keep this screen open while approving sign-in.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.openNow.caption).foregroundStyle(theme.textMuted)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -188,6 +197,7 @@ struct LoginView: View {
 
 struct ProviderChooserSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var store: OpenNOWStore
     let selectedProviderId: String
     let onContinue: (LoginProvider) -> Void
@@ -207,19 +217,21 @@ struct ProviderChooserSheet: View {
                         } label: {
                             HStack {
                                 Text(provider.displayName)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(theme.label)
                                 Spacer()
                                 if choiceId == provider.idpId {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.tint)
+                                        .foregroundStyle(theme.focus)
                                 }
                             }
                         }
                     }
                 } footer: {
-                    Text("Choose the GeForce NOW service that holds your account.")
+                    OpenNOWFormFooter("Choose the GeForce NOW service that holds your account.")
                 }
+                .openNowFormRows()
             }
+            .openNowFormChrome()
             .navigationTitle("Choose Provider")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

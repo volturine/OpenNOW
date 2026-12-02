@@ -239,28 +239,37 @@ private struct IntroSetupView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 BrandLogoView(size: 34)
-                Text("OpenNOW").font(.headline.weight(.bold))
+                Text("OpenNOW")
+                    .font(OpenNOWFont.nunito(17, .black, relativeTo: .headline))
+                    .foregroundStyle(theme.label)
                 Spacer()
                 Text("\(step.rawValue + 1) of \(Step.allCases.count)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.monoSubtitle)
+                    .tracking(OpenNOWTracking.monoSubtitle)
+                    .foregroundStyle(theme.textMuted)
             }
             HStack(spacing: 5) {
                 ForEach(Step.allCases, id: \.rawValue) { candidate in
                     Capsule()
-                        .fill(candidate.rawValue <= step.rawValue ? theme.focus : Color.secondary.opacity(0.2))
+                        .fill(candidate.rawValue <= step.rawValue ? theme.focus : theme.raisedStrong)
                         .frame(height: 4)
                 }
             }
             HStack(alignment: .top, spacing: 16) {
                 Image(systemName: step.symbol)
-                    .font(.system(size: 25, weight: .semibold))
-                    .foregroundStyle(.tint)
+                    .font(.system(size: 25, weight: .medium))
+                    .foregroundStyle(theme.focus)
                     .frame(width: 56, height: 56)
                     .background(theme.focus.opacity(0.13), in: RoundedRectangle(cornerRadius: 17))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(step.title).font(.system(.largeTitle, design: .rounded, weight: .bold))
-                    Text(step.subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    Text(step.title)
+                        .font(.openNow.heroTitle)
+                        .tracking(OpenNOWTracking.heroTitle)
+                        .foregroundStyle(theme.label)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(step.subtitle)
+                        .font(.openNow.body)
+                        .foregroundStyle(theme.textMuted)
                 }
             }
         }
@@ -271,23 +280,23 @@ private struct IntroSetupView: View {
         case .welcome:
             introCard {
                 Text("One library. Your favourite games.")
-                    .font(.title2.weight(.semibold))
+                    .font(.openNow.shelfHeading)
                 Text("Browse your GeForce NOW library, choose a server when it matters, and keep an eye on the queue while your rig gets ready.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textMuted)
                 Label("A quick setup, then you’re in.", systemImage: "checkmark.circle.fill")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.tint)
+                    .font(.openNow.rowTitle)
+                    .foregroundStyle(theme.focus)
             }
         case .appearance:
             introCard {
-                Text("Accent").font(.headline)
+                Text("Accent").font(.openNow.rowTitle)
                 Picker("Accent", selection: $store.settings.accentChoice) {
                     ForEach(ThemeAccentChoice.allCases) { choice in
                         Text(choice.label).tag(choice)
                     }
                 }
                 .pickerStyle(.menu)
-                Text("Background").font(.headline)
+                Text("Background").font(.openNow.rowTitle)
                 Picker("Background", selection: $store.settings.background) {
                     // A custom photo is chosen in Settings; offer it here only once one exists.
                     ForEach(AppBackgroundStyle.allCases.filter {
@@ -301,7 +310,7 @@ private struct IntroSetupView: View {
             }
         case .streaming:
             introCard {
-                Text("Stream profile").font(.headline)
+                Text("Stream profile").font(.openNow.rowTitle)
                 ForEach([StreamPreset.recommended, .high, .lowDataSaver, .custom]) { preset in
                     Button {
                         store.settings = StreamSettingsResolver.settings(
@@ -312,12 +321,16 @@ private struct IntroSetupView: View {
                     } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(preset.label).font(.subheadline.weight(.semibold))
-                                Text(preset.detail).font(.caption).foregroundStyle(.secondary)
+                                Text(preset.label)
+                                    .font(.openNow.rowTitle)
+                                    .foregroundStyle(theme.label)
+                                Text(preset.detail)
+                                    .font(.openNow.caption)
+                                    .foregroundStyle(theme.textMuted)
                             }
                             Spacer()
                             if store.settings.streamPreset == preset {
-                                Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
+                                Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.focus)
                             }
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -336,8 +349,9 @@ private struct IntroSetupView: View {
                 }
                 Toggle("Show stream status", isOn: $store.settings.showStatsOverlay)
                 Text("The iPhone time and system indicators stay visible during play.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.openNow.caption).foregroundStyle(theme.textMuted)
             }
+            .toggleStyle(.openNow)
         case .ready:
             introCard {
                 summaryRow("Appearance", value: store.settings.accentChoice.label)
@@ -345,67 +359,97 @@ private struct IntroSetupView: View {
                 summaryRow("Touch", value: store.settings.fingerMouseEnabled ? "Finger mouse" : "Off")
                 summaryRow("Stream status", value: store.settings.showStatsOverlay ? "Visible" : "Hidden")
                 Text("You can revisit these choices any time in Settings.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.openNow.caption).foregroundStyle(theme.textMuted)
             }
         case .geforceNow:
             introCard {
                 Text("GeForce NOW provides the games and cloud rigs. OpenNOW is a client for the account you bring.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textMuted)
                 if let subscription = store.subscription {
                     Label(subscription.isGamePlayAllowed ? "Membership ready for gameplay" : "Choose a GeForce NOW membership to start games",
                           systemImage: subscription.isGamePlayAllowed ? "checkmark.circle.fill" : "info.circle.fill")
-                        .foregroundStyle(subscription.isGamePlayAllowed ? .green : .orange)
+                        .foregroundStyle(subscription.isGamePlayAllowed ? theme.successText : theme.warningText)
                 } else {
                     Label("Membership could not be verified yet. You can browse, then check again before playing.",
                           systemImage: "info.circle")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textMuted)
                 }
                 Button("Check membership again") {
                     Task { await store.refreshCatalog() }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.openNowSecondary)
             }
         }
     }
 
     private func introCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 16, content: content)
+            .font(.openNow.body)
+            .foregroundStyle(theme.label)
+            .tint(theme.focus)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(20)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .openNowGlass(radius: OpenNOWRadius.drawer, strong: true)
     }
 
     private func summaryRow(_ title: String, value: String) -> some View {
         HStack {
-            Text(title).foregroundStyle(.secondary)
+            Text(title).foregroundStyle(theme.textMuted)
             Spacer()
-            Text(value).fontWeight(.semibold)
+            Text(value).font(.openNow.rowTitle)
         }
     }
 
+    /// Back, Skip setup and Continue in a row, or stacked full width when large text or a
+    /// narrow screen leaves no room for the row.
     private var footer: some View {
-        HStack(spacing: 12) {
-            if step != .welcome {
-                Button("Back") { changeStep(to: Step(rawValue: step.rawValue - 1) ?? .welcome) }
-                    .buttonStyle(.bordered)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                if step != .welcome { backButton(fullWidth: false) }
+                Spacer()
+                skipButton
+                continueButton(fullWidth: false)
             }
-            Spacer()
-            if step.rawValue < Step.geforceNow.rawValue {
-                Button("Skip setup") { changeStep(to: .geforceNow) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 10) {
+                continueButton(fullWidth: true)
+                if step != .welcome { backButton(fullWidth: true) }
+                skipButton
             }
-            Button(step == .geforceNow ? "Open Store" : step == .welcome ? "Get Started" : "Continue") {
-                if step == .geforceNow {
-                    store.persistSettings()
-                    onFinish()
-                } else if let next = Step(rawValue: step.rawValue + 1) {
-                    store.persistSettings()
-                    changeStep(to: next)
-                }
-            }
-            .buttonStyle(.borderedProminent)
         }
+    }
+
+    private func backButton(fullWidth: Bool) -> some View {
+        Button { changeStep(to: Step(rawValue: step.rawValue - 1) ?? .welcome) } label: {
+            Text("Back").frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.openNowSecondary)
+    }
+
+    @ViewBuilder
+    private var skipButton: some View {
+        if step.rawValue < Step.geforceNow.rawValue {
+            Button("Skip setup") { changeStep(to: .geforceNow) }
+                .buttonStyle(.plain)
+                .font(.openNow.button)
+                .foregroundStyle(theme.textMuted)
+                .minimumHitTarget()
+        }
+    }
+
+    private func continueButton(fullWidth: Bool) -> some View {
+        Button {
+            if step == .geforceNow {
+                store.persistSettings()
+                onFinish()
+            } else if let next = Step(rawValue: step.rawValue + 1) {
+                store.persistSettings()
+                changeStep(to: next)
+            }
+        } label: {
+            Text(step == .geforceNow ? "Open Store" : step == .welcome ? "Get Started" : "Continue")
+                .frame(maxWidth: fullWidth ? .infinity : nil)
+        }
+        .buttonStyle(.openNowPrimary)
     }
 
     private func changeStep(to next: Step) {
@@ -424,7 +468,9 @@ private struct SplashView: View {
             VStack(spacing: 16) {
                 BrandLogoView(size: 88)
                 Text("OpenNOW")
-                    .font(.largeTitle.bold())
+                    .font(OpenNOWFont.nunito(34, .black, relativeTo: .largeTitle))
+                    .tracking(OpenNOWTracking.heroTitle)
+                    .foregroundStyle(theme.label)
                 ProgressView()
                     .padding(.top, 8)
             }
@@ -892,36 +938,12 @@ struct OpenNOWUnavailableView<Description: View, Actions: View>: View {
         self.actions = actions()
     }
 
+    /// Drawn as `OpenNOWEmptyState` (§2); the type keeps its name for its call sites.
     var body: some View {
-        if #available(iOS 17.0, tvOS 17.0, macOS 14.0, *) {
-            ContentUnavailableView {
-                Label(title, systemImage: systemImage)
-            } description: {
-                description
-            } actions: {
-                actions
-            }
-        } else {
-            VStack(spacing: 12) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 42, weight: .semibold))
-                    .foregroundStyle(.secondary)
-
-                Text(title)
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-
-                description
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-
-                actions
-                    .padding(.top, 2)
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 28)
+        OpenNOWEmptyState(title, systemImage: systemImage) {
+            description
+        } actions: {
+            actions
         }
     }
 }

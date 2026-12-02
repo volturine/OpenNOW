@@ -459,28 +459,36 @@ extension EnvironmentValues {
     }
 }
 
-/// `topBar` behind the navigation bar and a 1 pt `seam` under it while content is scrolled.
+/// The header fill and a 1 pt `seam` under it while content is scrolled.
 ///
-/// Before iOS 26 that is the bar's own background, which UIKit shows once content scrolls under
-/// it, and its shadow line. iOS 26 bars have no background or shadow, only a scroll-edge
-/// effect, so the fill (opaque `shell` under Reduce Transparency) and seam are drawn here, up
-/// through the top safe area, while the page's scroll view has moved. The system's soft effect
-/// stays under them: the hard style fixes the bar's light/dark style at launch, so the title,
-/// chips, search field and status bar kept the old appearance after a live appearance change.
+/// Desktop's `topBar` is `shell` at 66 %, but it only ever lies over the backdrop: desktop pages
+/// scroll below the bar, never under it. Here content scrolls under the bar, and at 66 % the
+/// hero title and overline behind it read through as ghosted text beside the page title, in
+/// both appearances. The fill is therefore `topBar` laid over `shell`, which is opaque `shell`:
+/// the bar looks as desktop's does over a flat page, and nothing reads through it.
+///
+/// Before iOS 26 that fill is the bar's own background, which UIKit shows once content scrolls
+/// under it, with its shadow line. iOS 26 bars have no background or shadow, only a scroll-edge
+/// effect, so the fill and seam are drawn here, up through the top safe area, while the page's
+/// scroll view has moved. The system's soft effect stays under them: the hard style fixes the
+/// bar's light/dark style at launch, so the title, chips, search field and status bar kept the
+/// old appearance after a live appearance change.
 private struct OpenNOWHeaderBarBackground: ViewModifier {
     @Environment(\.openNowTheme) private var theme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
     @State private var isScrolled = false
+
+    /// `topBar` over `shell`. `topBar` is `shell` at 66 %, so the result is `shell` itself.
+    private var fill: Color { theme.shell }
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .toolbarBackground(theme.topBar, for: .navigationBar)
+                .toolbarBackground(fill, for: .navigationBar)
                 // The soft scroll-edge effect otherwise restyles the bar for the content under
                 // it: dark artwork in light mode turned the title, chips and status bar white on
-                // the light `topBar` fill drawn below. The page's own scheme keeps them readable,
-                // and follows live appearance changes because it is read from the environment.
+                // the light fill drawn below. The page's own scheme keeps them readable, and
+                // follows live appearance changes because it is read from the environment.
                 .toolbarColorScheme(colorScheme, for: .navigationBar)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top > 0.5
@@ -494,7 +502,7 @@ private struct OpenNOWHeaderBarBackground: ViewModifier {
                             .frame(height: 1)
                             .background(alignment: .bottom) {
                                 Rectangle()
-                                    .fill(reduceTransparency ? theme.shell : theme.topBar)
+                                    .fill(fill)
                                     .ignoresSafeArea(edges: .top)
                             }
                             .allowsHitTesting(false)
@@ -503,7 +511,7 @@ private struct OpenNOWHeaderBarBackground: ViewModifier {
                 }
         } else {
             content
-                .toolbarBackground(theme.topBar, for: .navigationBar)
+                .toolbarBackground(fill, for: .navigationBar)
         }
     }
 }

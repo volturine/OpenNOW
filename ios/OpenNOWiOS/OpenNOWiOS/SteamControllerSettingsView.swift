@@ -130,6 +130,7 @@ struct SteamControllerSettingsView: View {
     @State private var importing = false
     @State private var importMessage: String?
     @State private var filePickerPresented = false
+    @Environment(\.openNowTheme) private var theme
 
     init(settings: Binding<AppSettings>, gameTitle: String? = nil) {
         _settings = settings
@@ -150,7 +151,7 @@ struct SteamControllerSettingsView: View {
     ]
 
     var body: some View {
-        Form {
+        OpenNOWForm {
             connectionSection
             if settings.steamControllerEnabled {
                 if let report = link.preview { liveSection(report) }
@@ -161,8 +162,10 @@ struct SteamControllerSettingsView: View {
                 } else {
                     presetSection
                     ForEach(Self.controlGroups, id: \.controls) { group in
-                        Section(group.title) {
+                        Section {
                             ForEach(group.controls) { control in actionPicker(control) }
+                        } header: {
+                            OpenNOWSectionHeader(group.title)
                         }
                     }
                     surfaceSection
@@ -206,7 +209,7 @@ struct SteamControllerSettingsView: View {
                 }
             }
         } footer: {
-            Text("Pair the Steam Controller with this device in Bluetooth settings first. OpenNOW then reads it directly, which is the only way to reach its trackpads, back buttons, grip sensors and gyro, and asks for Bluetooth access to do so. While a game is running the controller stops moving the system pointer and follows the layout below.")
+            OpenNOWFormFooter("Pair the Steam Controller with this device in Bluetooth settings first. OpenNOW then reads it directly, which is the only way to reach its trackpads, back buttons, grip sensors and gyro, and asks for Bluetooth access to do so. While a game is running the controller stops moving the system pointer and follows the layout below.")
         }
     }
 
@@ -235,9 +238,9 @@ struct SteamControllerSettingsView: View {
             LabeledContent("Trackpads", value: "\(pad(report.leftPad, touched: report.buttons.contains(.leftPadTouch)))   \(pad(report.rightPad, touched: report.buttons.contains(.rightPadTouch)))")
             LabeledContent("Triggers", value: "\(percent(report.leftTrigger))   \(percent(report.rightTrigger))")
         } header: {
-            Text("Live Input")
+            OpenNOWSectionHeader("Live Input")
         } footer: {
-            Text("Press and move the controls to check that each one is seen.")
+            OpenNOWFormFooter("Press and move the controls to check that each one is seen.")
         }
         .monospacedDigit()
     }
@@ -280,9 +283,9 @@ struct SteamControllerSettingsView: View {
                 }
             }
         } header: {
-            Text("Layout")
+            OpenNOWSectionHeader("Layout")
         } footer: {
-            Text("A layout chosen for one game is used whenever that game is played. Open this screen from the stream controls to choose one for the game you are in.")
+            OpenNOWFormFooter("A layout chosen for one game is used whenever that game is played. Open this screen from the stream controls to choose one for the game you are in.")
         }
     }
 
@@ -301,24 +304,25 @@ struct SteamControllerSettingsView: View {
             Button("Import a Layout File…") { filePickerPresented = true }
             if let importMessage {
                 Text(importMessage)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             }
             ForEach(library.entries) { entry in
                 VStack(alignment: .leading, spacing: 2) {
                     Text(entry.title)
+                        .foregroundStyle(theme.label)
                     Text(entry.controllerType.replacingOccurrences(of: "controller_", with: ""))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                 }
             }
             .onDelete { offsets in
                 for id in offsets.map({ library.entries[$0].id }) { removeLayout(id) }
             }
         } header: {
-            Text("Community Layouts")
+            OpenNOWSectionHeader("Community Layouts")
         } footer: {
-            Text("Search Steam for a game's community layouts, or paste a layout's share link from Steam (steam://controllerconfig/…), a Steam Workshop link, or just its ID. Layouts made for the Steam Deck, the Steam Controller or other pads all work; controls this pad does not have are skipped. A layout file exported from a computer can be imported from Files. Swipe a layout to remove it.")
+            OpenNOWFormFooter("Search Steam for a game's community layouts, or paste a layout's share link from Steam (steam://controllerconfig/…), a Steam Workshop link, or just its ID. Layouts made for the Steam Deck, the Steam Controller or other pads all work; controls this pad does not have are skipped. A layout file exported from a computer can be imported from Files. Swipe a layout to remove it.")
         }
     }
 
@@ -330,18 +334,18 @@ struct SteamControllerSettingsView: View {
             }
             if entry.notes.isEmpty {
                 Text("Everything in this layout is supported.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textMuted)
             } else {
                 ForEach(entry.notes, id: \.self) { note in
                     Text(note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                 }
             }
         } header: {
-            Text("Imported Layout")
+            OpenNOWSectionHeader("Imported Layout")
         } footer: {
-            Text("Imported layouts run as published, including their action sets, layers, long and double presses and on-screen menus, and single controls can be given something else. The Steam button opens the stream controls unless you change it.")
+            OpenNOWFormFooter("Imported layouts run as published, including their action sets, layers, long and double presses and on-screen menus, and single controls can be given something else. The Steam button opens the stream controls unless you change it.")
         }
     }
 
@@ -400,9 +404,9 @@ struct SteamControllerSettingsView: View {
             Button("Gamepad") { settings.steamControllerLayout = SteamControllerLayout() }
             Button("Keyboard and Mouse") { settings.steamControllerLayout = .keyboardAndMouse }
         } header: {
-            Text("Start From a Layout")
+            OpenNOWSectionHeader("Start From a Layout")
         } footer: {
-            Text("Gamepad sends the usual controller buttons, with the right trackpad as a mouse. Keyboard and Mouse suits games without controller support: the left stick walks with W A S D, the right stick and trackpad aim, and the triggers click. Choosing one replaces the layout below.")
+            OpenNOWFormFooter("Gamepad sends the usual controller buttons, with the right trackpad as a mouse. Keyboard and Mouse suits games without controller support: the left stick walks with W A S D, the right stick and trackpad aim, and the triggers click. Choosing one replaces the layout below.")
         }
     }
 
@@ -431,9 +435,9 @@ struct SteamControllerSettingsView: View {
                 }
             }
         } header: {
-            Text("Sticks and Trackpads")
+            OpenNOWSectionHeader("Sticks and Trackpads")
         } footer: {
-            Text("A trackpad set to a stick deflects it by where your thumb rests. Set to W A S D, arrow keys or the D-pad, it presses the direction you touch.")
+            OpenNOWFormFooter("A trackpad set to a stick deflects it by where your thumb rests. Set to W A S D, arrow keys or the D-pad, it presses the direction you touch.")
         }
     }
 
@@ -455,9 +459,9 @@ struct SteamControllerSettingsView: View {
                 sensitivitySlider(String(localized: "Gyro Sensitivity"), key: SteamControllerLayout.gyroSensitivityKey)
             }
         } header: {
-            Text("Gyro")
+            OpenNOWSectionHeader("Gyro")
         } footer: {
-            Text("Turning and tilting the controller aims. Holding a grip sensor to activate it lets you rest the controller without moving the view.")
+            OpenNOWFormFooter("Turning and tilting the controller aims. Holding a grip sensor to activate it lets you rest the controller without moving the view.")
         }
     }
 
@@ -472,8 +476,8 @@ struct SteamControllerSettingsView: View {
                 Text(title)
                 Spacer(minLength: 12)
                 Text("\(Int(value.wrappedValue))%")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                    .font(.openNow.monoValue)
+                    .foregroundStyle(theme.textMuted)
             }
             Slider(value: value, in: Double(range.lowerBound)...Double(range.upperBound), step: 10)
                 .accessibilityLabel(title)
@@ -495,8 +499,8 @@ struct SteamControllerSettingsView: View {
                     Text("Flick Stick Full Turn")
                     Spacer(minLength: 12)
                     Text("\(settings.steamControllerTuning.flickTurn)")
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+                        .font(.openNow.monoValue)
+                        .foregroundStyle(theme.textMuted)
                 }
                 Slider(value: Binding(
                     get: { Double(settings.steamControllerTuning.flickTurn) },
@@ -506,9 +510,9 @@ struct SteamControllerSettingsView: View {
                     .accessibilityLabel("Flick Stick Full Turn")
             }
         } header: {
-            Text("Calibration")
+            OpenNOWSectionHeader("Calibration")
         } footer: {
-            Text("These scale whichever layout is in use, on top of its own settings. A layout does not know how fast a game moves its pointer, so set these to taste, or to match how the same layout feels in Steam. Stick Dead Zone is how far a stick must move before it counts, whether it steers, moves the pointer or scrolls; raise it if a stick drifts. For flick stick, raise or lower the full turn until pushing the stick straight back turns the view exactly halfway round.")
+            OpenNOWFormFooter("These scale whichever layout is in use, on top of its own settings. A layout does not know how fast a game moves its pointer, so set these to taste, or to match how the same layout feels in Steam. Stick Dead Zone is how far a stick must move before it counts, whether it steers, moves the pointer or scrolls; raise it if a stick drifts. For flick stick, raise or lower the full turn until pushing the stick straight back turns the view exactly halfway round.")
         }
     }
 
@@ -520,8 +524,8 @@ struct SteamControllerSettingsView: View {
                 Text(title)
                 Spacer(minLength: 12)
                 Text("\(value.wrappedValue)%")
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+                    .font(.openNow.monoValue)
+                    .foregroundStyle(theme.textMuted)
             }
             Slider(value: Binding(get: { Double(value.wrappedValue) }, set: { value.wrappedValue = Int($0.rounded()) }),
                    in: Double(range.lowerBound)...Double(range.upperBound), step: step)
@@ -536,12 +540,12 @@ struct SteamControllerSettingsView: View {
             DisclosureGroup("Connection Log") {
                 ForEach(Array(link.events.enumerated()), id: \.offset) { _, event in
                     Text(event)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .font(OpenNOWFont.mono(12, bold: false, relativeTo: .caption))
+                        .foregroundStyle(theme.textMuted)
                 }
             }
         } footer: {
-            Text("If the controller is not found, this shows how far the connection got.")
+            OpenNOWFormFooter("If the controller is not found, this shows how far the connection got.")
         }
     }
 }

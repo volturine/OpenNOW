@@ -60,22 +60,22 @@ struct BugReportView: View {
     // MARK: Form
 
     private var form: some View {
-        Form {
+        OpenNOWForm {
             Section {
                 ForEach(deck.items) { item in
                     preflightRow(item)
                 }
             } header: {
-                Text("We'll attach this")
+                OpenNOWSectionHeader("We'll attach this")
             } footer: {
-                Text("Everything above is collected from this device. No account details, email address or IP address is included.")
+                OpenNOWFormFooter("Everything above is collected from this device. No account details, email address or IP address is included.")
             }
 
             if let knownIssue = deck.knownIssue {
                 Section {
                     Toggle("This is different from that", isOn: $draft.overridesKnownIssue)
                 } footer: {
-                    Text("\(knownIssue.value) is already known and being worked on. Send a report anyway if what you saw does not match it — say how it differs in the description.")
+                    OpenNOWFormFooter("\(knownIssue.value) is already known and being worked on. Send a report anyway if what you saw does not match it — say how it differs in the description.")
                 }
             }
 
@@ -89,7 +89,7 @@ struct BugReportView: View {
                 ZStack(alignment: .topLeading) {
                     if draft.description.isEmpty {
                         Text("What happened, what you were doing, and what you expected instead.")
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(theme.textMuted)
                             .padding(.top, 8)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
@@ -105,9 +105,9 @@ struct BugReportView: View {
                     if field != .description, !draft.description.isEmpty { descriptionTouched = true }
                 }
             } header: {
-                Text("What went wrong")
+                OpenNOWSectionHeader("What went wrong")
             } footer: {
-                descriptionFooter
+                OpenNOWFormFooter { descriptionFooter }
             }
 
             Section {
@@ -125,18 +125,19 @@ struct BugReportView: View {
                 if let blockingReason, !isSubmitting {
                     // A disabled button always says why. Guessing is worse than being told.
                     Label(blockingReason, systemImage: "info.circle")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                 }
 
                 if let failure {
                     Label(failure, systemImage: "exclamationmark.triangle.fill")
-                        .font(.footnote)
-                        .foregroundStyle(OpenNOWPalette.statusPoor)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.dangerText)
                 }
             } footer: {
                 Text("Reports are read by the developers of this build and may be quoted in a public issue. Don't include anything you would not post publicly.")
-                    .foregroundStyle(OpenNOWPalette.statusNotice)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.warningText)
             }
         }
     }
@@ -144,17 +145,18 @@ struct BugReportView: View {
     private func preflightRow(_ item: BugReportPreflightItem) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md) {
             Image(systemName: isKnownIssue(item) ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .font(.caption)
-                .foregroundStyle(isKnownIssue(item) ? OpenNOWPalette.statusFair : theme.focus)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(isKnownIssue(item) ? theme.warningText : theme.focus)
                 .accessibilityHidden(true)
             Text(item.label)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textMuted)
             Spacer(minLength: OpenNOWSpacing.md)
             Text(item.value)
+                .foregroundStyle(theme.label)
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
         }
-        .font(.footnote)
+        .font(.openNow.caption)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(item.label): \(item.value)")
     }
@@ -169,8 +171,8 @@ struct BugReportView: View {
         if let progress = BugReportValidation.descriptionProgress(draft.description) {
             Text(progress)
                 .foregroundStyle(descriptionTouched && !draft.description.isEmpty
-                                 ? OpenNOWPalette.statusFair
-                                 : Color.secondary)
+                                 ? theme.warningText
+                                 : theme.textMuted)
                 .monospacedDigit()
         } else {
             Label("Looks good", systemImage: "checkmark.circle")
@@ -219,22 +221,26 @@ struct BugReportView: View {
         VStack(spacing: OpenNOWSpacing.lg) {
             Spacer()
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 52))
+                .font(.system(size: 52, weight: .medium))
                 .foregroundStyle(theme.focus)
                 .accessibilityHidden(true)
             Text("Report sent")
-                .font(.title2.bold())
+                .font(.openNow.sheetTitle)
+                .tracking(OpenNOWTracking.sheetTitle)
+                .foregroundStyle(theme.label)
+                .accessibilityAddTraits(.isHeader)
             Text("Thanks — the developers have what they need to investigate.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(.openNow.body)
+                .foregroundStyle(theme.textMuted)
                 .multilineTextAlignment(.center)
 
             VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
                 Text("Report ID")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .openNowOverline()
+                    .foregroundStyle(theme.textMuted)
                 Text(reference)
-                    .font(.footnote.monospaced())
+                    .font(OpenNOWFont.mono(13, bold: false, relativeTo: .footnote))
+                    .foregroundStyle(theme.label)
                     .textSelection(.enabled)
                     .accessibilityLabel("Report ID \(reference)")
                 Button {
@@ -247,22 +253,24 @@ struct BugReportView: View {
                     Label(reportIDCopied ? "Copied" : "Copy Report ID",
                           systemImage: reportIDCopied ? "checkmark" : "doc.on.doc")
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.openNowSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(OpenNOWSpacing.md)
-            .background(.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(theme.panel, in: RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous))
             .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(OpenNOWPalette.hairline, lineWidth: 0.5)
+                RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
+                    .strokeBorder(theme.seam, lineWidth: 1)
             }
             Spacer()
-            Button("Done") { dismiss() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .frame(maxWidth: .infinity)
+            Button { dismiss() } label: {
+                Text("Done").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.openNowPrimary)
         }
         .padding(OpenNOWSpacing.xl)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.shell.ignoresSafeArea())
         .accessibilityElement(children: .contain)
     }
 }

@@ -39,6 +39,8 @@ enum BrandAssets {
 struct BrandLogoView: View {
     let size: CGFloat
 
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         if let logo = BrandAssets.logoImage() {
             Image(uiImage: logo)
@@ -49,8 +51,8 @@ struct BrandLogoView: View {
                 .frame(width: size, height: size)
         } else {
             Image(systemName: "bolt.fill")
-                .font(.system(size: size * 0.6, weight: .bold))
-                .foregroundStyle(.tint)
+                .font(.system(size: size * 0.6, weight: .medium))
+                .foregroundStyle(theme.focus)
         }
     }
 }

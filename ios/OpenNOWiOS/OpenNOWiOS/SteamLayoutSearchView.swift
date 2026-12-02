@@ -15,6 +15,7 @@ struct SteamLayoutSearchView: View {
     @State private var searched = false
     @State private var importingID: String?
     @State private var message: String?
+    @Environment(\.openNowTheme) private var theme
 
     init(gameTitle: String?, onImport: @escaping (SteamLayoutLibrary.Entry) -> Void) {
         self.onImport = onImport
@@ -22,7 +23,7 @@ struct SteamLayoutSearchView: View {
     }
 
     var body: some View {
-        Form {
+        OpenNOWForm {
             Section {
                 SecureField("Steam Web API Key", text: $key)
                     .textInputAutocapitalization(.never)
@@ -30,7 +31,7 @@ struct SteamLayoutSearchView: View {
                     .onChange(of: key) { SteamLayoutSearch.apiKey = $0 }
                 Link("Get a Free Key from Steam", destination: URL(string: "https://steamcommunity.com/dev/apikey")!)
             } footer: {
-                Text("Steam only answers searches that carry a Web API key. Any Steam account can create one: sign in, enter any domain name such as localhost, and copy the key here. It is kept in this device's keychain and sent only to Steam. Importing by link or ID does not need it.")
+                OpenNOWFormFooter("Steam only answers searches that carry a Web API key. Any Steam account can create one: sign in, enter any domain name such as localhost, and copy the key here. It is kept in this device's keychain and sent only to Steam. Importing by link or ID does not need it.")
             }
 
             Section {
@@ -51,21 +52,23 @@ struct SteamLayoutSearchView: View {
                     .disabled(searching || key.isEmpty || game.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let message {
                     Text(message)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                 }
             } footer: {
-                Text("Use the game's name as Steam shows it. Games that are not on Steam, such as World of Warcraft, are found by the name players gave their shortcut, so try the plain name.")
+                OpenNOWFormFooter("Use the game's name as Steam shows it. Games that are not on Steam, such as World of Warcraft, are found by the name players gave their shortcut, so try the plain name.")
             }
 
             if !results.isEmpty {
-                Section("Layouts") {
+                Section {
                     ForEach(results) { result in row(result) }
+                } header: {
+                    OpenNOWSectionHeader("Layouts")
                 }
             } else if searched, !searching, message == nil {
                 Section {
                     Text("No public layouts were found for that game.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textMuted)
                 }
             }
         }
@@ -84,27 +87,29 @@ struct SteamLayoutSearchView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(result.title.isEmpty ? result.id : result.title)
-                        .foregroundStyle(Color.primary)
+                        .font(.openNow.rowTitle)
+                        .foregroundStyle(theme.label)
                     Spacer(minLength: 8)
                     if importingID == result.id {
                         ProgressView()
                     } else if imported {
                         Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(theme.focus)
                             .accessibilityLabel("Imported")
                     }
                 }
                 Text(details.joined(separator: " · "))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
                 if result.usesNativeActions {
                     Text("Built on the game's own Steam Input actions; back buttons, menus and trackpad bindings may do nothing here.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.warningText)
                 }
                 if !result.summary.isEmpty {
                     Text(result.summary)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                         .lineLimit(3)
                 }
             }
