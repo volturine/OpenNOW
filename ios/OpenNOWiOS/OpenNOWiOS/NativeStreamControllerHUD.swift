@@ -224,10 +224,19 @@ struct NativeStreamHUDPositions: PreferenceKey {
 private struct NativeStreamHUDNavigatorKey: EnvironmentKey {
     static let defaultValue: NativeStreamControllerHUDNavigator? = nil
 }
+private struct NativeStreamHUDFocusedKey: EnvironmentKey {
+    static let defaultValue = false
+}
 extension EnvironmentValues {
     var controllerHUDNavigator: NativeStreamControllerHUDNavigator? {
         get { self[NativeStreamHUDNavigatorKey.self] }
         set { self[NativeStreamHUDNavigatorKey.self] = newValue }
+    }
+    /// True inside a `controllerHUDControl` while the D-pad's focus is on it, for a control whose
+    /// fill changes with focus (the console drawer's page rows).
+    var controllerHUDFocused: Bool {
+        get { self[NativeStreamHUDFocusedKey.self] }
+        set { self[NativeStreamHUDFocusedKey.self] = newValue }
     }
 }
 
@@ -264,6 +273,7 @@ private struct NativeStreamActiveHUDControl: ViewModifier {
         handlers.adjust = adjust
         let focused = navigator.selected == id
         return content
+            .environment(\.controllerHUDFocused, focused)
             .id(id)
             .background(GeometryReader { proxy in Color.clear.preference(key: NativeStreamHUDPositions.self, value: [id: proxy.frame(in: .global)]) })
             .overlay {

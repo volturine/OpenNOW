@@ -2080,7 +2080,7 @@ struct NativeStreamControlsPanel: View {
 
             NativeStreamDrawerRowGroup {
                 ForEach(Tab.subPages) { item in
-                    OpenNOWListRow(
+                    NativeStreamDrawerPageRow(
                         title: item.title,
                         summary: item == .stream ? coordinator.streamQualitySummary : nil,
                         systemImage: item.symbolName
@@ -2092,7 +2092,7 @@ struct NativeStreamControlsPanel: View {
             }
 
             NativeStreamDrawerRowGroup {
-                OpenNOWListRow(
+                NativeStreamDrawerPageRow(
                     title: "Report a problem",
                     summary: "Attaches this session",
                     systemImage: "exclamationmark.bubble"
@@ -3029,11 +3029,13 @@ struct NativeStreamDrawerMetrics: Equatable {
     var contentInset: CGFloat { max(12, scaled(33) ?? 12) }
     var tileHeight: CGFloat { max(64, scaled(118) ?? 64) }
     var tileRadius: CGFloat { scaled(24) ?? OpenNOWRadius.panel }
-    /// The page rows' corners: `OpenNOWListRow`'s console radius, or the touch focus ring's.
-    var rowRadius: CGFloat {
-        guard let console else { return NativeStreamHUDFocusRadius.standard }
-        return console.isPad ? 17 : 12
-    }
+    /// The page rows' corners: the guide row's 22 px, or the touch focus ring's.
+    var rowRadius: CGFloat { scaled(22) ?? NativeStreamHUDFocusRadius.standard }
+    /// Console page rows (`GuideRow`): 64 px high, never under the stream's 48 pt targets, 20 px
+    /// inside and 8 px apart.
+    var rowMinHeight: CGFloat { max(OpenNOWSpacing.hitTargetInStream, scaled(64) ?? 64) }
+    var rowPadding: CGFloat { scaled(20) ?? 12 }
+    var rowSpacing: CGFloat { scaled(8) ?? 0 }
 }
 
 /// Drawer sub-pages (§6.6): each section is an `OpenNOWSectionHeader`, then its rows on one
@@ -3316,19 +3318,93 @@ private struct NativeStreamKeyChipStyle: ButtonStyle {
     }
 }
 
-/// `OpenNOWListRow`s grouped on one `raised` card, as the drawer lists its pages.
+/// The drawer's page rows. Touch mode groups them on one `raised` card; console mode stacks them
+/// as the session guide's separate pills, 8 px apart (`GuideOverlay.qml:607`).
 private struct NativeStreamDrawerRowGroup<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowShellMode) private var shellMode
+    @Environment(\.openNowConsoleMetrics) private var consoleMetrics
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.card, style: .continuous)
-        VStack(spacing: 0) {
-            content()
+        let metrics = NativeStreamDrawerMetrics(shellMode: shellMode, console: consoleMetrics)
+        if metrics.console != nil {
+            VStack(spacing: metrics.rowSpacing) {
+                content()
+            }
+        } else {
+            let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.card, style: .continuous)
+            VStack(spacing: 0) {
+                content()
+            }
+            .padding(4)
+            .background(theme.raised, in: shape)
+            .overlay(shape.strokeBorder(theme.seamSoft, lineWidth: 1))
         }
-        .padding(4)
-        .background(theme.raised, in: shape)
-        .overlay(shape.strokeBorder(theme.seamSoft, lineWidth: 1))
+    }
+}
+
+/// A drawer row that opens a page or sheet. Touch mode draws an `OpenNOWListRow`. Console mode
+/// draws the session guide's `GuideRow` (`GuideOverlay.qml:226-300`): a pill at radius 22 px filled
+/// with `face` 6 %, 12 % while the D-pad is on it, the title in Nunito Black and a chevron. The
+/// focus frame comes from the row's `controllerHUDControl`.
+private struct NativeStreamDrawerPageRow: View {
+    let title: String
+    var summary: String?
+    let systemImage: String
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowShellMode) private var shellMode
+    @Environment(\.openNowConsoleMetrics) private var consoleMetrics
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.controllerHUDFocused) private var focused
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let metrics = NativeStreamDrawerMetrics(shellMode: shellMode, console: consoleMetrics)
+        if let console = metrics.console {
+            guideRow(metrics: metrics, isPad: console.isPad)
+        } else {
+            OpenNOWListRow(title: title, summary: summary, systemImage: systemImage, action: action)
+        }
+    }
+
+    private func guideRow(metrics: NativeStreamDrawerMetrics, isPad: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: metrics.rowRadius, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: isPad ? 14 : 10) {
+                OpenNOWIconSquare(systemImage: systemImage)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(OpenNOWFont.nunito(isPad ? 15 : 14, .black, relativeTo: .body))
+                        .foregroundStyle(theme.label)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                    if let summary {
+                        Text(summary)
+                            .font(OpenNOWFont.nunito(12, .semiBold, relativeTo: .footnote))
+                            .foregroundStyle(theme.textMuted)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(theme.label)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, metrics.rowPadding)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: metrics.rowMinHeight, alignment: .leading)
+            .background(theme.face.opacity(focused ? 0.12 : 0.06), in: shape)
+            // Increase Contrast: the faint pill gets a `seamStrong` edge.
+            .overlay {
+                if contrast == .increased { shape.strokeBorder(theme.seamStrong, lineWidth: 1) }
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(OpenNOWPressScaleStyle())
     }
 }
 

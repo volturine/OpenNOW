@@ -8743,9 +8743,12 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(touch.width(forScreenWidth: 874), 400)
 
         XCTAssertEqual([pad.edgeInset, pad.radius, pad.contentInset, pad.tileHeight, pad.tileRadius, pad.rowRadius],
-                       [34, 28, 23, 83, 17, 17])
+                       [34, 28, 23, 83, 17, 15])
         XCTAssertEqual([phone.edgeInset, phone.radius, phone.contentInset, phone.tileHeight, phone.tileRadius,
-                        phone.rowRadius], [24, 20, 17, 64, 12, 12])
+                        phone.rowRadius], [24, 20, 17, 64, 12, 11])
+        // Guide rows: 64 px high but never under 48 pt, 20 px inside, 8 px apart.
+        XCTAssertEqual([pad.rowMinHeight, pad.rowPadding, pad.rowSpacing], [48, 14, 6])
+        XCTAssertEqual([phone.rowMinHeight, phone.rowPadding, phone.rowSpacing], [48, 10, 4])
         XCTAssertEqual([touch.edgeInset, touch.radius, touch.contentInset, touch.tileHeight, touch.tileRadius],
                        [10, OpenNOWRadius.drawer, 12, 64, OpenNOWRadius.panel])
     }
