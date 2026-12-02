@@ -872,9 +872,13 @@ struct MainTabView: View {
 
     // MARK: Console mode
 
-    /// The pill's or sidebar's Console mode, the console pill's Touch mode, or B on Home.
+    /// The pill's or sidebar's Console mode, the console pill's Touch mode, or B on Home. Like
+    /// desktop's `requestConsoleSurface`, it switches at once and saves the choice as Start in
+    /// console mode for the next launch.
     private func chooseConsole(_ console: Bool) {
-        consoleMode.choose(console: console)
+        consoleMode.choose(console: console, saving: &store.settings)
+        // Settings saves its own edits; this choice is made outside it.
+        store.persistSettings()
     }
 
     /// Keeps the place across the swap (`DesktopSettingsConsolePage.qml`): the console opens on

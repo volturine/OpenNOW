@@ -140,6 +140,40 @@ final class ConsoleModeTests: XCTestCase {
         XCTAssertFalse(mode.prefersConsole, "turning it off drops the controller's request")
     }
 
+    func testExplicitChoiceIsSavedAsStartInConsoleMode() {
+        // Desktop's requestConsoleSurface: every explicit switch saves launchInConsoleMode.
+        var settings = AppSettings.default
+        let mode = controller(ConsoleModeController.Options(settings))
+        mode.choose(console: true, saving: &settings)
+        XCTAssertTrue(mode.prefersConsole)
+        XCTAssertTrue(settings.launchInConsoleMode, "choosing console mode is remembered")
+        XCTAssertEqual(mode.options, ConsoleModeController.Options(settings))
+        XCTAssertTrue(controller(ConsoleModeController.Options(settings)).prefersConsole,
+                      "the next launch opens in console mode")
+
+        let relaunched = controller(ConsoleModeController.Options(settings))
+        relaunched.choose(console: false, saving: &settings)
+        XCTAssertFalse(relaunched.prefersConsole)
+        XCTAssertFalse(settings.launchInConsoleMode, "choosing touch mode is remembered")
+        XCTAssertFalse(controller(ConsoleModeController.Options(settings)).prefersConsole,
+                       "the next launch opens in touch mode")
+    }
+
+    func testChangingStartInConsoleModeSwitchesAtOnce() {
+        let mode = controller(.init())
+        mode.update(.init(launchInConsoleMode: true))
+        XCTAssertTrue(mode.prefersConsole, "turning it on in Settings enters console mode now")
+        mode.noteTouch(consoleShown: true)
+        XCTAssertTrue(mode.prefersConsole, "it is an explicit choice, so touch does not leave")
+        mode.update(.init(launchInConsoleMode: false))
+        XCTAssertFalse(mode.prefersConsole, "turning it off returns to touch mode now")
+
+        let started = controller(.init(launchInConsoleMode: true))
+        started.update(.init(launchInConsoleMode: true, leaveConsoleOnTouch: true))
+        started.noteTouch(consoleShown: true)
+        XCTAssertFalse(started.prefersConsole, "an unchanged setting is not a new choice; launch entry still leaves on touch")
+    }
+
     func testEligibilityIsIPadOrIPhoneInLandscape() {
         XCTAssertTrue(ConsoleModeController.isEligible(idiom: .pad, verticalSizeClass: .regular))
         XCTAssertTrue(ConsoleModeController.isEligible(idiom: .pad, verticalSizeClass: .compact))

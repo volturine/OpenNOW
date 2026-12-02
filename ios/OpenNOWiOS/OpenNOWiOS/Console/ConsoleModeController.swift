@@ -6,7 +6,10 @@ import UIKit
 /// Decides whether the app wants the console shell (§5.2), with desktop's rules (`Main.qml`
 /// `consolePreferred`, `notePointerInput`, `noteControllerInput`, `applyConsoleSurface`):
 ///
-/// - **Start in console mode** asks for it once, at launch.
+/// - **Start in console mode** asks for it once, at launch. After launch, the setting and the
+///   explicit choice are one value, as desktop's `ShellStore.requestConsoleSurface` makes them:
+///   choosing a mode saves it as Start in console mode, and changing the setting switches the
+///   shell at once (`SettingsState.qml` `requestConsoleSurface`, `setSetting`).
 /// - **Enter console mode when a controller is the only input** enters on real button or stick
 ///   activity, never on a connection, never during a stream, and not within 30 seconds of a touch.
 /// - **Leave console mode on touch** hands the screen back to touch on the next touch, unless
@@ -99,13 +102,18 @@ final class ConsoleModeController: ObservableObject {
 
     /// Follows the settings. Turning automatic switching on overrides an earlier explicit choice
     /// of touch mode, as a deliberate opt-in does on desktop; either change forgets the
-    /// controller's earlier request.
+    /// controller's earlier request. After launch, a change to Start in console mode is an
+    /// explicit choice of that mode, as desktop's Settings toggle is.
     func update(_ newOptions: Options) {
         let old = options
         options = newOptions
         if old.switchToConsoleOnPad != newOptions.switchToConsoleOnPad {
             heldByController = false
             if newOptions.switchToConsoleOnPad { touchExplicitlySelected = false }
+        }
+        if startupConsidered, old.launchInConsoleMode != newOptions.launchInConsoleMode {
+            choose(console: newOptions.launchInConsoleMode)
+            return
         }
         recompute()
     }
@@ -117,8 +125,9 @@ final class ConsoleModeController: ObservableObject {
 
     // MARK: Input
 
-    /// An explicit choice: the pill's Console mode or Touch mode item, the sidebar switch, or B on
-    /// Home. It clears the touch grace and any automatic request.
+    /// An explicit choice: the pill's Console mode or Touch mode item, the sidebar switch, B on
+    /// Home, or Start in console mode changed in Settings. It clears the touch grace and any
+    /// automatic request.
     func choose(console: Bool) {
         startupRequested = false
         touchExplicitlySelected = !console
@@ -127,6 +136,14 @@ final class ConsoleModeController: ObservableObject {
         forceConsole = console
         if !console { heldByController = false }
         recompute()
+    }
+
+    /// An explicit choice from the shell, saved as Start in console mode for the next launch, as
+    /// desktop's `requestConsoleSurface` saves `launchInConsoleMode`.
+    func choose(console: Bool, saving settings: inout AppSettings) {
+        choose(console: console)
+        settings.launchInConsoleMode = console
+        options.launchInConsoleMode = console
     }
 
     /// A finger (or pointer) touched the screen. It always starts the 30 second grace. With Leave
