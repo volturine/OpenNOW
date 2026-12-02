@@ -641,6 +641,9 @@
     "Edit" : {
 
     },
+    "Edit tile" : {
+
+    },
     "Edit touch controller layout" : {
 
     },
@@ -1113,6 +1116,9 @@
     "Looks good" : {
 
     },
+    "MOVE TILE  ·  D-PAD MOVE  ·  A PLACE  ·  B CANCEL" : {
+
+    },
     "Made For" : {
 
     },
@@ -1383,6 +1389,9 @@
     "Outlined controls with separate sticks and stick-click buttons. The center gamepad opens stream controls. Edit the layout to move each control." : {
 
     },
+    "Owned on %@" : {
+
+    },
     "PLAY ON" : {
 
     },
@@ -1402,6 +1411,9 @@
 
     },
     "Physical Controller" : {
+
+    },
+    "Pin games from Library to build your own layout" : {
 
     },
     "Pin to Home" : {

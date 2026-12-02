@@ -1138,6 +1138,9 @@ struct AppSettings: Codable, Equatable {
     var touchControlLayouts: [String: TouchControlLayout]
     var streamerPreferences: StreamerPreferences
     var favoriteGameIds: [String]
+    /// Console Home's tile sizes (§1.4, desktop `homeTileSizes`): "square" or "wide" by
+    /// `catalogStableGameKey`. A game without an entry is square.
+    var homeTileSizes: [String: String] = [:]
     var dismissedContinuePlaying: [String: String] = [:]
     var defaultGameVariantIds: [String: String] = [:]
 
@@ -1289,6 +1292,7 @@ struct AppSettings: Codable, Equatable {
         case touchControlLayouts
         case streamerPreferences
         case favoriteGameIds
+        case homeTileSizes
         case dismissedContinuePlaying
         case defaultGameVariantIds
         case appTheme
@@ -1436,6 +1440,7 @@ struct AppSettings: Codable, Equatable {
         streamerPreferences = try container.decodeIfPresent(StreamerPreferences.self, forKey: .streamerPreferences)
             ?? .default
         favoriteGameIds = try container.decodeIfPresent([String].self, forKey: .favoriteGameIds) ?? []
+        homeTileSizes = (try? container.decodeIfPresent([String: String].self, forKey: .homeTileSizes)) ?? [:]
         dismissedContinuePlaying = try container.decodeIfPresent([String: String].self, forKey: .dismissedContinuePlaying) ?? [:]
         defaultGameVariantIds = try container.decodeIfPresent([String: String].self, forKey: .defaultGameVariantIds) ?? [:]
 
@@ -9442,12 +9447,45 @@ final class OpenNOWStore: ObservableObject {
     }
 
     func toggleFavorite(_ game: CloudGame) {
-        if let index = settings.favoriteGameIds.firstIndex(of: game.id) {
-            settings.favoriteGameIds.remove(at: index)
-        } else {
-            settings.favoriteGameIds.append(game.id)
+        if settings.favoriteGameIds.contains(game.id) {
+            removeFromHome(game)
+            return
         }
+        settings.favoriteGameIds.append(game.id)
         persistSettings()
+    }
+
+    /// Unpins the game and forgets its console Home tile size, as desktop's `removeFromHome`.
+    func removeFromHome(_ game: CloudGame) {
+        guard settings.favoriteGameIds.contains(game.id) else { return }
+        settings.favoriteGameIds.removeAll { $0 == game.id }
+        settings.homeTileSizes[catalogStableGameKey(game)] = nil
+        persistSettings()
+    }
+
+    /// The game's console Home tile size (desktop `homeTileSize`): wide only when stored as wide.
+    func homeTileSize(for game: CloudGame) -> OpenNOWGameTile.Size {
+        settings.homeTileSizes[catalogStableGameKey(game)] == OpenNOWGameTile.Size.wide.rawValue ? .wide : .square
+    }
+
+    func setHomeTileSize(_ size: OpenNOWGameTile.Size, for game: CloudGame) {
+        settings.homeTileSizes[catalogStableGameKey(game)] = size.rawValue
+        persistSettings()
+    }
+
+    /// Saves a new console Home order (desktop `setHomeOrder`): the given ids that are pinned, once
+    /// each, then any pinned id the order left out, so a game is never unpinned by a move.
+    func setHomeOrder(_ ids: [String]) {
+        settings.favoriteGameIds = Self.normalizedHomeOrder(ids, pinned: settings.favoriteGameIds)
+        persistSettings()
+    }
+
+    nonisolated static func normalizedHomeOrder(_ ids: [String], pinned: [String]) -> [String] {
+        var order: [String] = []
+        for id in ids where pinned.contains(id) && !order.contains(id) {
+            order.append(id)
+        }
+        return order + pinned.filter { !order.contains($0) }
     }
 
     func launchOptions(for game: CloudGame) -> [GameLaunchOption] {
@@ -9493,6 +9531,7 @@ final class OpenNOWStore: ObservableObject {
 
     func clearFavorites() {
         settings.favoriteGameIds.removeAll()
+        settings.homeTileSizes.removeAll()
         persistSettings()
     }
 

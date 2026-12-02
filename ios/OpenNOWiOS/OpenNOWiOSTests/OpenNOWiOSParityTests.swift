@@ -1048,7 +1048,7 @@ final class OpenNOWiOSParityTests: XCTestCase {
         mode.considerStartup(ConsoleModeController.Options(store.settings))
         XCTAssertTrue(mode.prefersConsole)
         let home = ConsoleShellView(page: .constant(.home), controllers: ConsoleControllerStatus(preview: true),
-                                    navigator: ConsoleFocusNavigator(), onTouchMode: {})
+                                    navigator: ConsoleFocusNavigator(), home: ConsoleHomeModel(), onTouchMode: {})
             .environmentObject(store)
             .environmentObject(CatalogControllerShortcutCoordinator())
             .openNowTheme(store.settings)

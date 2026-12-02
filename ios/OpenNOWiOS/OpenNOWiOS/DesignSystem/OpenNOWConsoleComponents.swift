@@ -177,7 +177,8 @@ struct OpenNOWGameTile: View {
         .buttonStyle(OpenNOWPressScaleStyle())
         .scaleEffect(focus == .focused && !reduceMotion ? 1.04 : 1)
         .animation(OpenNOWMotionToken.tileScale.animation(reduceMotion: reduceMotion), value: focus)
-        .zIndex(highlighted ? 1 : 0)
+        // No zIndex here: it moves the focused tile to the end of the VoiceOver order. The grid
+        // that lays tiles out raises the focused one and pins the reading order itself.
         .accessibilityLabel(accessibilityTitle)
         .accessibilityHint(accessibilityDetail)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
@@ -281,26 +282,33 @@ struct OpenNOWStoreDisc: View {
 
 // MARK: - Side sheet
 
+enum OpenNOWSideSheetSide {
+    case leading
+    case trailing
+}
+
 /// The console side sheet (`ConsoleSheetFrame.qml`): a full-height panel that slides 48 pt in
 /// from the trailing (or leading) edge over a `sheetScrim`, in 200 ms and out in 160 ms, with no
 /// travel or duration under Reduce Motion. The panel is `shell` lifted with white (72 % in light,
 /// 3 % in dark) with a seam; an optional tone colour draws a 4 pt stripe on its inner edge.
-/// Tapping the scrim, or the VoiceOver escape gesture, closes it.
-struct OpenNOWSideSheet<SheetContent: View>: ViewModifier {
-    enum Side {
-        case leading
-        case trailing
-    }
+/// The content scrolls when it is taller than the panel, following console focus, and an optional
+/// footer stays pinned under it. Tapping the scrim, B (through the console focus navigator) or the
+/// VoiceOver escape gesture closes it.
+struct OpenNOWSideSheet<SheetContent: View, Footer: View>: ViewModifier {
+    typealias Side = OpenNOWSideSheetSide
 
     @Binding var isPresented: Bool
     var side: Side = .trailing
     var tone: Color?
     @ViewBuilder let sheetContent: () -> SheetContent
+    @ViewBuilder let footer: () -> Footer
 
     @Environment(\.openNowTheme) private var theme
     @Environment(\.openNowConsoleMetrics) private var metrics
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.consoleFocusNavigator) private var navigator
+    @State private var dismissToken: UUID?
 
     func body(content: Content) -> some View {
         content.overlay {
@@ -326,6 +334,24 @@ struct OpenNOWSideSheet<SheetContent: View>: ViewModifier {
                            value: isPresented)
             }
         }
+        .onAppear { syncDismiss(isPresented) }
+        .onChangeCompat(of: isPresented) { presented in
+            navigator?.sheetPresentationChanged(presented)
+            syncDismiss(presented)
+        }
+        .onDisappear { syncDismiss(false) }
+    }
+
+    /// While open, B closes the sheet.
+    private func syncDismiss(_ presented: Bool) {
+        if let dismissToken {
+            navigator?.clearSheetDismiss(token: dismissToken)
+            self.dismissToken = nil
+        }
+        if presented, let navigator {
+            let binding = $isPresented
+            dismissToken = navigator.setSheetDismiss { binding.wrappedValue = false }
+        }
     }
 
     private func panel(safe: EdgeInsets, available: CGFloat) -> some View {
@@ -334,33 +360,48 @@ struct OpenNOWSideSheet<SheetContent: View>: ViewModifier {
         let fill = theme.shell
         let lift = Color.white.opacity(colorScheme == .light ? 0.72 : 0.03)
         let shape = RoundedRectangle(cornerRadius: metrics.sheetRadius, style: .continuous)
-        return sheetContent()
-            .padding(.top, (72 * metrics.scale).rounded() + safe.top)
-            .padding(.bottom, (56 * metrics.scale).rounded() + safe.bottom)
-            .padding(side == .trailing ? .leading : .trailing, metrics.sheetInset)
-            .padding(side == .trailing ? .trailing : .leading,
-                     edgeInset + (side == .trailing ? safe.trailing : safe.leading))
-            .frame(width: width + (side == .trailing ? safe.trailing : safe.leading))
-            .frame(maxHeight: .infinity, alignment: .top)
-            .background {
-                ZStack(alignment: side == .trailing ? .trailing : .leading) {
-                    shape.fill(fill).overlay(shape.fill(lift))
-                    shape.strokeBorder(theme.seam, lineWidth: 1)
-                    // The edge side is square: the panel runs off the screen there.
-                    Rectangle().fill(fill).overlay(Rectangle().fill(lift))
-                        .frame(width: metrics.sheetRadius + 2)
+        let inner = side == .trailing ? Edge.Set.leading : .trailing
+        let outer = side == .trailing ? Edge.Set.trailing : .leading
+        let outerInset = edgeInset + (side == .trailing ? safe.trailing : safe.leading)
+        return VStack(spacing: 0) {
+            ScrollViewReader { scroller in
+                ScrollView(.vertical) {
+                    sheetContent()
+                        .padding(.top, (72 * metrics.scale).rounded() + safe.top)
+                        .padding(.bottom, 12)
+                        .padding(inner, metrics.sheetInset)
+                        .padding(outer, outerInset)
                 }
-                .overlay(alignment: side == .trailing ? .topLeading : .topTrailing) {
-                    if let tone {
-                        Capsule().fill(tone)
-                            .frame(width: 4, height: (160 * metrics.scale).rounded())
-                            .padding(.top, (120 * metrics.scale).rounded())
-                    }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .consoleScrollFollowsFocus(navigator, region: .sheet, scroller: scroller)
+            }
+            footer()
+                .padding(inner, metrics.sheetInset)
+                .padding(outer, outerInset)
+                .padding(.bottom, (56 * metrics.scale).rounded() + safe.bottom)
+        }
+        .frame(width: width + (side == .trailing ? safe.trailing : safe.leading))
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background {
+            ZStack(alignment: side == .trailing ? .trailing : .leading) {
+                shape.fill(fill).overlay(shape.fill(lift))
+                shape.strokeBorder(theme.seam, lineWidth: 1)
+                // The edge side is square: the panel runs off the screen there.
+                Rectangle().fill(fill).overlay(Rectangle().fill(lift))
+                    .frame(width: metrics.sheetRadius + 2)
+            }
+            .overlay(alignment: side == .trailing ? .topLeading : .topTrailing) {
+                if let tone {
+                    Capsule().fill(tone)
+                        .frame(width: 4, height: (160 * metrics.scale).rounded())
+                        .padding(.top, (120 * metrics.scale).rounded())
                 }
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isModal)
-            .accessibilityAction(.escape) { isPresented = false }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { isPresented = false }
     }
 }
 
@@ -369,11 +410,24 @@ extension View {
     /// Library options sheets).
     func openNowSideSheet<SheetContent: View>(
         isPresented: Binding<Bool>,
-        side: OpenNOWSideSheet<SheetContent>.Side = .trailing,
+        side: OpenNOWSideSheetSide = .trailing,
         tone: Color? = nil,
         @ViewBuilder content: @escaping () -> SheetContent
     ) -> some View {
-        modifier(OpenNOWSideSheet(isPresented: isPresented, side: side, tone: tone, sheetContent: content))
+        modifier(OpenNOWSideSheet(isPresented: isPresented, side: side, tone: tone,
+                                  sheetContent: content, footer: { EmptyView() }))
+    }
+
+    /// A console side sheet with a footer pinned under its scrolling content.
+    func openNowSideSheet<SheetContent: View, Footer: View>(
+        isPresented: Binding<Bool>,
+        side: OpenNOWSideSheetSide = .trailing,
+        tone: Color? = nil,
+        @ViewBuilder content: @escaping () -> SheetContent,
+        @ViewBuilder footer: @escaping () -> Footer
+    ) -> some View {
+        modifier(OpenNOWSideSheet(isPresented: isPresented, side: side, tone: tone,
+                                  sheetContent: content, footer: footer))
     }
 }
 

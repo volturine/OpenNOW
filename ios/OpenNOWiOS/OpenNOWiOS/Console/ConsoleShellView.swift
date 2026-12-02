@@ -88,11 +88,25 @@ enum ConsolePage: String, CaseIterable, Identifiable {
     /// Library, Store, Details, and Settings with its rows focused.
     var defaultHints: (left: [OpenNOWHint], right: [OpenNOWHint]) {
         switch self {
-        case .home: return ([OpenNOWHint(.y, "Search")], [OpenNOWHint(.x, "Edit tile"), OpenNOWHint(.a, "Details")])
+        case .home: return Self.homeHints(.tile)
         case .library: return ([OpenNOWHint(.view, "Search")], [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Details")])
         case .store: return ([OpenNOWHint(.b, "Back")], [OpenNOWHint(.a, "Details")])
         case .details: return ([OpenNOWHint(.b, "Back")], [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Play")])
         case .settings: return ([OpenNOWHint(.b, "Sections")], [OpenNOWHint(.a, "Select")])
+        }
+    }
+
+    /// Home's hints in each state (`HomeScreen.qml:426-431`): Y Search with X Edit tile and
+    /// A Details on a game tile, A Add a game on the Add tile, B Cancel and A Place in move mode.
+    /// With the Edit Home tile sheet open the left hint goes, as on desktop.
+    static func homeHints(_ state: ConsoleHomeHintState) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+        let search = [OpenNOWHint(.y, "Search")]
+        let tile = [OpenNOWHint(.x, "Edit tile"), OpenNOWHint(.a, "Details")]
+        switch state {
+        case .tile: return (search, tile)
+        case .add: return (search, [OpenNOWHint(.a, "Add a game")])
+        case .move: return ([], [OpenNOWHint(.b, "Cancel"), OpenNOWHint(.a, "Place")])
+        case .editing: return ([], tile)
         }
     }
 }
@@ -170,11 +184,15 @@ final class ConsoleControllerStatus: ObservableObject {
 /// The status bar is hidden and every edge keeps the console margin or the safe area, whichever
 /// is larger. Hints and the pill's LB/RB prompts show only while a controller is connected.
 ///
-/// Pages are placeholders until their console layouts arrive (steps 3d–3g).
+/// Home is console Home (step 3d); the other pages are placeholders until their console layouts
+/// arrive (steps 3e–3g).
 struct ConsoleShellView: View {
     @Binding var page: ConsolePage
     @ObservedObject var controllers: ConsoleControllerStatus
     @ObservedObject var navigator: ConsoleFocusNavigator
+    @ObservedObject var home: ConsoleHomeModel
+    /// Bumped per page when its search should take focus (Y on Home asks Library's).
+    var searchRequests: [ConsolePage: Int] = [:]
     /// The pill's "Touch mode" item.
     let onTouchMode: () -> Void
 
@@ -188,16 +206,25 @@ struct ConsoleShellView: View {
             VStack(spacing: 0) {
                 ConsoleTopBar(title: page.title,
                               battery: controllers.isConnected ? controllers.batteryPercent : nil)
-                ConsolePlaceholderPage(page: $page, navigator: navigator, onTouchMode: onTouchMode)
+                pageContent
+                    .environment(\.openNowSearchRequest, searchRequests[page] ?? 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.vertical, metrics.isPad ? 20 : 10)
                 bottomBar(metrics: metrics)
             }
             .padding(insets)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .consoleFocusFrames(navigator, page: page.rawValue, pillHome: page.pillFocusID)
             .ignoresSafeArea()
         }
+        .openNowSideSheet(isPresented: editSheetPresented) {
+            ConsoleHomeTileMenu(navigator: navigator, home: home, onOpenDetails: openDetails)
+        } footer: {
+            if controllers.isConnected { ConsoleSheetHintFooter() }
+        }
+        // Around the sheet too, so its rows are focus stops.
+        .consoleFocusFrames(navigator, page: page.rawValue, pillHome: page.pillFocusID)
+        .onChangeCompat(of: page) { _ in home.reset() }
+        .onDisappear { home.reset() }
         .background { background }
         .environment(\.consoleFocusNavigator, navigator)
         .environment(\.openNowShellMode, .console)
@@ -207,14 +234,38 @@ struct ConsoleShellView: View {
     }
 
     /// The page's hints, or none without a controller: prompts for buttons nobody can press are
-    /// noise (§5.4).
-    static func hints(for page: ConsolePage, controllerConnected: Bool) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
-        controllerConnected ? page.defaultHints : ([], [])
+    /// noise (§5.4). Home's depend on its state.
+    static func hints(for page: ConsolePage, controllerConnected: Bool,
+                      home: ConsoleHomeHintState = .tile) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+        guard controllerConnected else { return ([], []) }
+        return page == .home ? ConsolePage.homeHints(home) : page.defaultHints
+    }
+
+    @ViewBuilder
+    private var pageContent: some View {
+        if page == .home {
+            ConsoleHomeView(navigator: navigator, home: home, onOpenDetails: openDetails,
+                            onAddGame: { page = .library })
+        } else {
+            ConsolePlaceholderPage(page: $page, navigator: navigator, onTouchMode: onTouchMode)
+        }
+    }
+
+    /// Details for a game. The console Details page arrives in step 3f; until then it is the
+    /// placeholder.
+    private func openDetails(_ game: CloudGame) {
+        page = .details
+    }
+
+    private var editSheetPresented: Binding<Bool> {
+        Binding(get: { page == .home && home.isEditing },
+                set: { if !$0 { home.closeEditMenu() } })
     }
 
     @ViewBuilder
     private func bottomBar(metrics: ConsoleMetrics) -> some View {
-        let hints = Self.hints(for: page, controllerConnected: controllers.isConnected)
+        let homeState = page == .home ? ConsoleHomeView.hintState(store: store, navigator: navigator, home: home) : .tile
+        let hints = Self.hints(for: page, controllerConnected: controllers.isConnected, home: homeState)
         OpenNOWHintBar(leftHints: hints.left, rightHints: hints.right) {
             if page.showsNavPill {
                 OpenNOWConsoleNavPill(selection: page, showsShoulderGlyphs: controllers.isConnected,
@@ -239,8 +290,10 @@ struct ConsoleShellView: View {
         }
     }
 
+    /// The focused tile's art, as desktop's Home backdrop follows the selection.
     private var homeArt: URL? {
-        ConsolePlaceholderPage.homeGames(store: store).first?.detailsArtworkUrl.flatMap(URL.init(string:))
+        guard case .game(let game) = ConsoleHomeView.selection(store: store, navigator: navigator) else { return nil }
+        return game.detailsArtworkUrl.flatMap(URL.init(string:))
     }
 }
 
@@ -525,41 +578,24 @@ struct OpenNOWConsoleNavPill: View {
 
 // MARK: - Placeholder pages
 
-/// What each console page shows until its console layout arrives: Home lays out the pinned games
-/// as square tiles with the Add tile, the first one focused, as desktop opens Home; the others
-/// offer touch mode.
+/// What each console page without its console layout yet shows: a notice offering touch mode.
 struct ConsolePlaceholderPage: View {
     @Binding var page: ConsolePage
     @ObservedObject var navigator: ConsoleFocusNavigator
     let onTouchMode: () -> Void
 
-    @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.openNowConsoleMetrics) private var metrics
 
-    /// The pinned games, in `favoriteGameIds` order (§5.6).
-    static let addFocusID = "home.add"
-
-    static func tileFocusID(_ game: CloudGame) -> String { "home.game.\(game.id)" }
-
-    @MainActor static func homeGames(store: OpenNOWStore) -> [CloudGame] {
-        let byId = store.catalogPresentation.homeFavoriteGamesByID
-        return store.settings.favoriteGameIds.compactMap { byId[$0] }
-    }
-
     var body: some View {
-        if page == .home {
-            homeGrid
-        } else {
-            // The symbol goes first, then the page scrolls, when an iPhone in landscape is short.
-            let id = "\(page.rawValue).touchMode"
-            ViewThatFits(in: .vertical) {
-                notice(systemImage: "gamecontroller", focus: navigator.focus(of: id))
-                notice(systemImage: nil, focus: navigator.focus(of: id))
-                ScrollView { notice(systemImage: nil, focus: navigator.focus(of: id)) }
-            }
-            .consoleFocusable(id: id, onActivate: onTouchMode)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The symbol goes first, then the page scrolls, when an iPhone in landscape is short.
+        let id = "\(page.rawValue).touchMode"
+        ViewThatFits(in: .vertical) {
+            notice(systemImage: "gamecontroller", focus: navigator.focus(of: id))
+            notice(systemImage: nil, focus: navigator.focus(of: id))
+            ScrollView { notice(systemImage: nil, focus: navigator.focus(of: id)) }
         }
+        .consoleFocusable(id: id, onActivate: onTouchMode)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func notice(systemImage: String?, focus: OpenNOWConsoleFocus) -> some View {
@@ -573,55 +609,18 @@ struct ConsolePlaceholderPage: View {
             .openNowFocusFrame(radius: radius, focus: focus, showsIdleBorder: false)
             .frame(maxWidth: 520)
     }
-
-    private var homeGrid: some View {
-        let games = Self.homeGames(store: store)
-        let padding: CGFloat = metrics.isPad ? 17 : 12
-        return GeometryReader { proxy in
-            let usable = proxy.size.width - padding * 2 + metrics.tileGap
-            let columns = max(1, min(8, Int(usable / metrics.tilePitch)))
-            ScrollViewReader { scroller in
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(metrics.squareTile), spacing: metrics.tileGap),
-                                             count: columns),
-                              alignment: .leading, spacing: metrics.tileGap) {
-                        ForEach(games) { game in
-                            let id = Self.tileFocusID(game)
-                            OpenNOWGameTile(kind: .game(game), focus: navigator.focus(of: id)) {
-                                page = .details
-                            }
-                            .consoleFocusable(id: id) { page = .details }
-                        }
-                        OpenNOWGameTile(kind: .add, focus: navigator.focus(of: Self.addFocusID)) {
-                            page = .library
-                        }
-                        .consoleFocusable(id: Self.addFocusID) { page = .library }
-                    }
-                    .padding(padding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .scrollIndicators(.hidden)
-                .onChangeCompat(of: navigator.focusedID) { id in
-                    guard let id, navigator.region == .page else { return }
-                    withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.14)) {
-                        scroller.scrollTo(id)
-                    }
-                }
-            }
-            .openNowGlass(radius: metrics.isPad ? 21 : 16)
-        }
-    }
 }
 
 #if DEBUG
 /// `--opennow-console-page=<page>`: the console shell on that page over the preview catalog, with
-/// every preview game pinned. `--opennow-controller-preview` reports a connected Xbox controller.
+/// every preview game pinned and the first one wide. `--opennow-controller-preview` reports a connected Xbox controller.
 /// The pill's Touch mode item swaps to the touch shell, as console mode will.
 struct ConsoleShellPreview: View {
     @State private var page: ConsolePage
     @State private var showsTouch = false
     @StateObject private var controllers: ConsoleControllerStatus
     @StateObject private var navigator = ConsoleFocusNavigator()
+    @StateObject private var home = ConsoleHomeModel()
 
     init(page: ConsolePage, controllerPreview: Bool) {
         _page = State(initialValue: page)
@@ -632,7 +631,27 @@ struct ConsoleShellPreview: View {
         if showsTouch {
             MainTabView(initialPage: .store)
         } else {
-            ConsoleShellView(page: $page, controllers: controllers, navigator: navigator) { showsTouch = true }
+            ConsoleShellView(page: $page, controllers: controllers, navigator: navigator, home: home) {
+                showsTouch = true
+            }
+            .task { await showHomeState() }
+        }
+    }
+
+    @EnvironmentObject private var store: OpenNOWStore
+
+    /// `--opennow-console-home-state=edit|move`: the Edit Home tile sheet, or move mode, on the
+    /// first pinned game, for screenshots without a controller.
+    private func showHomeState() async {
+        let prefix = "--opennow-console-home-state="
+        guard let state = ProcessInfo.processInfo.arguments.first(where: { $0.hasPrefix(prefix) })?
+            .dropFirst(prefix.count) else { return }
+        // After the preview catalog and pins are installed.
+        try? await Task.sleep(nanoseconds: 600_000_000)
+        guard let game = ConsoleHomeView.homeGames(store: store).first else { return }
+        home.openEditMenu(game)
+        if state == "move" {
+            home.beginMove(pinned: store.settings.favoriteGameIds)
         }
     }
 }

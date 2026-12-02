@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// The two places console focus can be: the page, or the nav pill along the bottom.
+/// The places console focus can be: the page, the nav pill along the bottom, or a side sheet
+/// over both, which holds focus while it is open.
 enum ConsoleFocusRegion: Hashable {
     case page
     case pill
+    case sheet
 }
 
 /// Where a focusable was laid out, in the console shell's space.
@@ -32,7 +34,9 @@ struct ConsoleFocusAnchorKey: PreferenceKey {
 /// `ControllerFocusGraph`, so the D-pad moves through a grid by rows and columns; the nav pill's
 /// items form a row of their own. Down past the page's last row moves to the pill and parks the
 /// page's item, which then draws the parked style; up from the pill takes the parked item back.
-/// Each page remembers the item it last focused and returns to it.
+/// Each page remembers the item it last focused and returns to it. While a side sheet's items are
+/// on screen, focus moves among them only and the page's item is parked; when they go, focus
+/// returns to where it was.
 ///
 /// Focusables register with `.consoleFocusable(id:region:onActivate:onContext:)`; the shell
 /// resolves their anchors and calls `sync(_:page:pillHome:)`. Views draw their state from
@@ -53,6 +57,16 @@ final class ConsoleFocusNavigator: ObservableObject {
 
     private var pageGraph = ControllerFocusGraph<String>(navigation: .spatial)
     private var pillGraph = ControllerFocusGraph<String>(navigation: .readingOrder)
+    private var sheetGraph = ControllerFocusGraph<String>(navigation: .spatial)
+    /// Where focus was when a sheet took it.
+    private var regionBeforeSheet: ConsoleFocusRegion = .page
+    /// The page item to focus once it is laid out (`requestFocus(_:)`).
+    private var pendingFocus: String?
+    /// Closes the open side sheet, for B.
+    private var sheetDismiss: (token: UUID, dismiss: () -> Void)?
+    /// The sheet has been told to close but its items are still on screen, sliding out. Focus has
+    /// already left them, so A cannot choose an option of a sheet that is going.
+    private var sheetClosing = false
     private var known: [ConsoleFocusRegion: Set<String>] = [:]
     private var actions: [String: Actions] = [:]
     private var remembered: [String: String] = [:]
@@ -88,7 +102,7 @@ final class ConsoleFocusNavigator: ObservableObject {
     func sync(_ frames: [ConsoleFocusFrame], page newPage: String, pillHome: String?) {
         self.pillHome = pillHome
         if newPage != page { switchPage(to: newPage) }
-        for region in [ConsoleFocusRegion.page, .pill] {
+        for region in [ConsoleFocusRegion.page, .pill, .sheet] {
             let current = frames.filter { $0.region == region }
             let ids = Set(current.map(\.id))
             for gone in known[region, default: []].subtracting(ids) {
@@ -102,8 +116,48 @@ final class ConsoleFocusNavigator: ObservableObject {
             }
             known[region] = ids
         }
+        if sheetClosing, known[.sheet, default: []].isEmpty { sheetClosing = false }
+        updateSheet()
+        applyPendingFocus()
         settleFocus()
         publish()
+    }
+
+    /// Focuses a page item, now or as soon as it is laid out (a tile that moved, the tile that
+    /// took a removed one's place). Under a sheet or the pill it is parked instead.
+    func requestFocus(_ id: String) {
+        pendingFocus = id
+        applyPendingFocus()
+        publish()
+    }
+
+    /// Registers what B does while a side sheet is open. Returns a token for `clearSheetDismiss`.
+    @discardableResult
+    func setSheetDismiss(_ dismiss: @escaping () -> Void) -> UUID {
+        let token = UUID()
+        sheetDismiss = (token, dismiss)
+        return token
+    }
+
+    func clearSheetDismiss(token: UUID) {
+        if sheetDismiss?.token == token { sheetDismiss = nil }
+    }
+
+    /// A side sheet opened or was told to close. Closing hands focus back at once, while the
+    /// sheet is still sliding out.
+    func sheetPresentationChanged(_ presented: Bool) {
+        sheetClosing = !presented
+        guard !presented else { return }
+        updateSheet()
+        publish()
+    }
+
+    /// B while a side sheet is open: closes it. Returns whether there was one to close.
+    @discardableResult
+    func dismissSheet() -> Bool {
+        guard let sheetDismiss else { return false }
+        sheetDismiss.dismiss()
+        return true
     }
 
     // MARK: Input
@@ -131,6 +185,8 @@ final class ConsoleFocusNavigator: ObservableObject {
             case .down:
                 break
             }
+        case .sheet:
+            _ = sheetGraph.move(direction)
         }
         publish()
     }
@@ -151,7 +207,7 @@ final class ConsoleFocusNavigator: ObservableObject {
 
     /// Focus returns to the page, as LB and RB leave it.
     func focusPage() {
-        guard region != .page else { return }
+        guard region == .pill else { return }
         region = .page
         _ = pageGraph.claimFocus()
         publish()
@@ -163,7 +219,30 @@ final class ConsoleFocusNavigator: ObservableObject {
         switch region {
         case .page: body(&pageGraph)
         case .pill: body(&pillGraph)
+        case .sheet: body(&sheetGraph)
         }
+    }
+
+    /// A sheet's items appearing take focus, parking the page's (or the pill's) item; their
+    /// going returns it.
+    private func updateSheet() {
+        let open = !sheetClosing && !sheetGraph.reachable.isEmpty
+        if open, region != .sheet {
+            regionBeforeSheet = region
+            if region == .page { pageGraph.park() } else { pillGraph.park() }
+            region = .sheet
+            _ = sheetGraph.claimFocus()
+        } else if !open, region == .sheet {
+            region = regionBeforeSheet
+            sheetGraph = ControllerFocusGraph(navigation: .spatial)
+            if region == .page { _ = pageGraph.claimFocus() } else { _ = pillGraph.claimFocus() }
+        }
+    }
+
+    private func applyPendingFocus() {
+        guard let pending = pendingFocus, pageGraph.focus(pending) else { return }
+        pendingFocus = nil
+        if region != .page { pageGraph.park() }
     }
 
     private func switchPage(to newPage: String) {
@@ -174,6 +253,7 @@ final class ConsoleFocusNavigator: ObservableObject {
         pageGraph = ControllerFocusGraph(navigation: .spatial)
         known[.page] = []
         pendingRestore = remembered[newPage]
+        pendingFocus = nil
     }
 
     /// A page with nothing focused focuses its remembered item, or its first. While the pill has
@@ -185,7 +265,7 @@ final class ConsoleFocusNavigator: ObservableObject {
         } else {
             _ = pageGraph.claimFocus()
         }
-        if region == .pill { pageGraph.park() }
+        if region != .page { pageGraph.park() }
     }
 
     private func enterPill() {
@@ -197,9 +277,14 @@ final class ConsoleFocusNavigator: ObservableObject {
     }
 
     private func publish() {
-        let focused = region == .page ? pageGraph.focused : pillGraph.focused
+        let focused: String?
+        switch region {
+        case .page: focused = pageGraph.focused
+        case .pill: focused = pillGraph.focused
+        case .sheet: focused = sheetGraph.focused
+        }
         if focusedID != focused { focusedID = focused }
-        let parked = region == .pill ? pageGraph.parked : nil
+        let parked = region != .page ? pageGraph.parked : nil
         if parkedID != parked { parkedID = parked }
     }
 }
@@ -242,7 +327,37 @@ private struct ConsoleFocusable: ViewModifier {
     }
 }
 
+/// Scrolls the focused item of `region` into view as focus moves (§5.3).
+private struct ConsoleScrollFollowsFocus: ViewModifier {
+    @ObservedObject var navigator: ConsoleFocusNavigator
+    let region: ConsoleFocusRegion
+    let scroller: ScrollViewProxy
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.onChangeCompat(of: navigator.focusedID) { id in
+            guard let id, navigator.region == region else { return }
+            withAnimation(OpenNOWMotionToken.focus.animation(reduceMotion: reduceMotion)) {
+                scroller.scrollTo(id)
+            }
+        }
+    }
+}
+
 extension View {
+    /// Keeps the focused item of `region` scrolled into view. Does nothing without a navigator
+    /// (outside the console shell).
+    @ViewBuilder
+    func consoleScrollFollowsFocus(_ navigator: ConsoleFocusNavigator?, region: ConsoleFocusRegion,
+                                   scroller: ScrollViewProxy) -> some View {
+        if let navigator {
+            modifier(ConsoleScrollFollowsFocus(navigator: navigator, region: region, scroller: scroller))
+        } else {
+            self
+        }
+    }
+
     /// Makes this view a stop for console focus (§5.3): A calls `onActivate`, X or Menu calls
     /// `onContext`. The view's id is `id`, so a `ScrollViewReader` can bring it into view. Read
     /// the drawn state from `ConsoleFocusNavigator.focus(of:)`.

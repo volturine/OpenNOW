@@ -19,7 +19,8 @@ import UIKit
 ///
 /// Console previews: `--opennow-console-page=home|library|store|settings|details` shows
 /// `ConsoleShellView` on that page; `--opennow-controller-preview` treats a controller as
-/// connected, so hints and Xbox glyphs show.
+/// connected, so hints and Xbox glyphs show; `--opennow-console-home-state=edit|move` opens the
+/// Edit Home tile sheet, or move mode, on console Home's first tile.
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
 
@@ -82,7 +83,10 @@ struct ContentView: View {
                 ConsoleShellPreview(page: page, controllerPreview: OpenNOWDebugLaunchOptions.controllerPreview)
                     .task {
                         store.installDebugLibraryPreview()
-                        store.settings.favoriteGameIds = OpenNOWStore.debugStorePreviewGames.map(\.id)
+                        let games = OpenNOWStore.debugStorePreviewGames
+                        store.settings.favoriteGameIds = games.map(\.id)
+                        // One wide tile, so console Home shows both sizes (§12 step 3d).
+                        store.settings.homeTileSizes = [catalogStableGameKey(games[0]): OpenNOWGameTile.Size.wide.rawValue]
                         installDebugShellExtras()
                     }
             } else if OpenNOWDebugLaunchOptions.tab != nil {
@@ -538,8 +542,11 @@ struct MainTabView: View {
     @ObservedObject private var consoleMode = ConsoleModeController.shared
     @StateObject private var controllerInput = ConsoleControllerInput()
     @StateObject private var consoleNavigator = ConsoleFocusNavigator()
+    @StateObject private var consoleHome = ConsoleHomeModel()
     @StateObject private var consoleControllers: ConsoleControllerStatus
     @State private var consolePage: ConsolePage = .home
+    /// Bumped per console page when its search should take focus.
+    @State private var consoleSearchRequests: [ConsolePage: Int] = [:]
     /// The primary page Details returns to.
     @State private var consoleReturnPage: ConsolePage = .home
     @State private var consoleHintVisible = false
@@ -856,7 +863,8 @@ struct MainTabView: View {
     }
 
     private var consoleSurface: some View {
-        ConsoleShellView(page: $consolePage, controllers: consoleControllers, navigator: consoleNavigator) {
+        ConsoleShellView(page: $consolePage, controllers: consoleControllers, navigator: consoleNavigator,
+                         home: consoleHome, searchRequests: consoleSearchRequests) {
             chooseConsole(false)
         }
         .overlay(alignment: .bottom) {
@@ -919,6 +927,21 @@ struct MainTabView: View {
             }
             return
         }
+        // A side sheet holds the controller (`ConsoleChoiceSheet.qml`): the D-pad moves through
+        // its options, A chooses and B closes it; nothing else acts underneath.
+        if consoleNavigator.region == .sheet {
+            switch event {
+            case .move(let direction): consoleNavigator.move(direction)
+            case .press(.a): consoleNavigator.activate()
+            case .press(.b): consoleNavigator.dismissSheet()
+            case .press: break
+            }
+            return
+        }
+        // A picked-up Home tile takes the D-pad, A and B.
+        if consolePage == .home, consoleHome.handleMove(event, store: store) {
+            return
+        }
         switch event {
         case .move(let direction):
             consoleNavigator.move(direction)
@@ -939,9 +962,13 @@ struct MainTabView: View {
             default: consolePage = .home
             }
         case .press(.y):
-            // Y on Home goes to Library (with its search focused once the console Library has
-            // one, step 3e), as on desktop.
-            if consolePage == .home { consolePage = .library }
+            // Y on Home goes to Library with its search focused (`Main.qml:995-1001`). The
+            // request is sent after the switch, so the page is listening for it.
+            if consolePage == .home {
+                consolePage = .library
+                consoleNavigator.focusPage()
+                DispatchQueue.main.async { consoleSearchRequests[.library, default: 0] += 1 }
+            }
         case .press(.view):
             // Library's search, with the console Library (step 3e).
             break
