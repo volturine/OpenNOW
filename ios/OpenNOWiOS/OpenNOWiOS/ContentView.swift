@@ -212,7 +212,7 @@ private struct IntroSetupView: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                CatalogWallpaperBackdrop(settings: store.settings)
+                OpenNOWScreenBackground(settings: store.settings)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 26) {
                         header
@@ -960,29 +960,6 @@ extension View {
             }
         } else {
             self.onChange(of: value, perform: action)
-        }
-    }
-
-    @ViewBuilder
-    func searchableCompat(
-        text: Binding<String>,
-        isPresented: Binding<Bool>,
-        placement: SearchFieldPlacement,
-        prompt: String
-    ) -> some View {
-        if #available(iOS 17.0, tvOS 17.0, macOS 14.0, *) {
-            self.searchable(
-                text: text,
-                isPresented: isPresented,
-                placement: placement,
-                prompt: Text(prompt)
-            )
-        } else {
-            self.searchable(
-                text: text,
-                placement: placement,
-                prompt: Text(prompt)
-            )
         }
     }
 }

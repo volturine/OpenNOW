@@ -7,46 +7,98 @@ import SwiftUI
 /// is stacked under the label at compact width. `trailingOnCompact` keeps a small control, such
 /// as a switch, beside the label on iPhone too.
 ///
+/// `inForm` is the variant Settings applies to a whole `Form` (§6.5): the form already insets
+/// its rows, so the row adds no margins of its own, a bare label (`LabeledContent("Used",
+/// value:)`) gets `rowTitle` and a bare value `textMuted`, and at compact width the control
+/// stays beside the label when both fit there, so short values and pickers read on one line.
+/// `stacksOnCompact` keeps a control that wants the width, such as a slider, under the label.
+///
 /// Use with `LabeledContent { control } label: { OpenNOWSettingLabel(...) }`.
 struct OpenNOWSettingsRowStyle: LabeledContentStyle {
     var trailingOnCompact = false
+    var inForm = false
+    var stacksOnCompact = false
 
     func makeBody(configuration: Configuration) -> some View {
-        RowBody(configuration: configuration, trailingOnCompact: trailingOnCompact)
+        RowBody(configuration: configuration, trailingOnCompact: trailingOnCompact, inForm: inForm,
+                stacksOnCompact: stacksOnCompact)
     }
 
     private struct RowBody: View {
         let configuration: LabeledContentStyleConfiguration
         let trailingOnCompact: Bool
+        let inForm: Bool
+        let stacksOnCompact: Bool
 
         @Environment(\.horizontalSizeClass) private var horizontalSizeClass
         @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+        @Environment(\.openNowTheme) private var theme
 
         private var stacked: Bool {
             dynamicTypeSize.isAccessibilitySize || (horizontalSizeClass != .regular && !trailingOnCompact)
         }
 
+        private var label: some View {
+            configuration.label
+                .font(.openNow.rowTitle)
+                .foregroundStyle(theme.label)
+        }
+
+        private var content: some View {
+            configuration.content
+                .font(.openNow.body)
+                .foregroundStyle(theme.textMuted)
+        }
+
+        private var stackedBody: some View {
+            VStack(alignment: .leading, spacing: inForm ? 10 : 12) {
+                label
+                content.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+
+        private var trailingBody: some View {
+            HStack(spacing: 16) {
+                label.frame(maxWidth: .infinity, alignment: .leading)
+                content
+                    .frame(maxWidth: 300, alignment: .trailing)
+                    .fixedSize(horizontal: trailingOnCompact, vertical: false)
+            }
+        }
+
         var body: some View {
-            Group {
-                if stacked {
-                    VStack(alignment: .leading, spacing: 12) {
-                        configuration.label
-                        configuration.content
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                } else {
-                    HStack(spacing: 16) {
-                        configuration.label
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        configuration.content
-                            .frame(maxWidth: 300, alignment: .trailing)
-                            .fixedSize(horizontal: trailingOnCompact, vertical: false)
+            if inForm {
+                Group {
+                    if dynamicTypeSize.isAccessibilitySize
+                        || (stacksOnCompact && horizontalSizeClass != .regular) {
+                        stackedBody
+                    } else if horizontalSizeClass == .regular || trailingOnCompact {
+                        trailingBody
+                    } else {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 16) {
+                                label.fixedSize()
+                                Spacer(minLength: 0)
+                                content.fixedSize()
+                            }
+                            stackedBody
+                        }
                     }
                 }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.hitTarget, alignment: .leading)
+            } else {
+                Group {
+                    if stacked {
+                        stackedBody
+                    } else {
+                        trailingBody
+                    }
+                }
+                .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
+                .padding(.vertical, OpenNOWSpacing.rowInsetV(horizontalSizeClass))
+                .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.rowMinHeight, alignment: .leading)
             }
-            .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
-            .padding(.vertical, OpenNOWSpacing.rowInsetV(horizontalSizeClass))
-            .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.rowMinHeight, alignment: .leading)
         }
     }
 }
@@ -232,7 +284,10 @@ struct OpenNOWToggleStyle: ToggleStyle {
             let isOn = configuration.isOn
             HStack(spacing: 12) {
                 if showsLabel {
+                    // A default: a label that sets its own font keeps it.
                     configuration.label
+                        .font(.openNow.rowTitle)
+                        .foregroundStyle(theme.label)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Capsule()

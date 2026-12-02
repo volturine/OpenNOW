@@ -97,6 +97,18 @@ struct OpenNOWSearchField: View {
     }
 }
 
+/// The iPad header bar's search field (§4.5): 300 × 44 beside the session and profile chips.
+struct OpenNOWHeaderSearchField: View {
+    @Binding var text: String
+    let prompt: String
+    var focus: FocusState<Bool>.Binding?
+
+    var body: some View {
+        OpenNOWSearchField(text: $text, prompt: prompt, focus: focus)
+            .frame(width: 300)
+    }
+}
+
 /// A 44 × 44 square that sits beside a search field and matches it (`fieldFill`, seam, radius
 /// 10): the field's own filter button, and page actions such as Library's Add Game.
 /// `showsDot` adds the `focus` dot that marks active filters.

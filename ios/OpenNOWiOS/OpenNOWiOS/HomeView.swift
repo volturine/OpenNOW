@@ -642,79 +642,14 @@ struct CachedRemoteImage<Content: View, Placeholder: View, Failure: View>: View 
     }
 }
 
-/// The background behind the catalog pages, per `AppSettings.background`. Game art arrives with
-/// the redesign's screen background; until then it shows the plain shell, as "off" did before.
-struct CatalogWallpaperBackdrop: View {
-    let background: AppBackgroundStyle
-    let managedFilename: String?
-    let imageOpacity: Double
-
-    @Environment(\.openNowTheme) private var theme
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var image: UIImage?
-
-    init(settings: AppSettings) {
-        background = settings.background
-        managedFilename = settings.catalogWallpaperFilename
-        imageOpacity = settings.backgroundImageOpacity
-    }
-
-    var body: some View {
-        GeometryReader { proxy in
-            let targetPixelSize = imageTargetPixelSize(for: proxy.size)
-            let loadID = "\(background.rawValue)-\(managedFilename ?? "none")-\((targetPixelSize + 159) / 160)"
-            ZStack {
-                theme.shell
-                switch background {
-                case .art, .solid:
-                    EmptyView()
-                case .gradient:
-                    // `DesktopBackdrop.qml`: the accent at 22 % fading out by 40 % of the height.
-                    LinearGradient(
-                        stops: [
-                            .init(color: theme.focus.opacity(0.22), location: 0),
-                            .init(color: theme.focus.opacity(0), location: 0.4)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                case .custom:
-                    if let image {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: proxy.size.width, height: proxy.size.height)
-                            .clipped()
-                            .opacity(reduceTransparency ? imageOpacity / 2 : imageOpacity)
-                            .transition(.opacity)
-                    }
-                }
-            }
-            .task(id: loadID) {
-                await loadManagedWallpaper(targetPixelSize: targetPixelSize)
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-
-    @MainActor
-    private func loadManagedWallpaper(targetPixelSize: Int) async {
-        guard background == .custom,
-              let url = CatalogWallpaperStorage.wallpaperURL(for: managedFilename) else {
-            image = nil
-            return
-        }
-        let loaded = await Task.detached(priority: .utility) {
-            OpenNOWImageDecoder.downsample(
-                fileURL: url,
-                targetPixelSize: targetPixelSize
-            )
-        }.value
-        guard !Task.isCancelled else { return }
-        withAnimation(.easeInOut(duration: 0.2)) {
-            image = loaded
-        }
+extension OpenNOWStore {
+    /// The artwork behind the catalog pages when the background is game art (§1.6): the first
+    /// "Jump back in" game's, sized for a full screen. Nil (nothing played yet) shows the
+    /// bundled wallpaper.
+    var screenBackgroundArtURL: URL? {
+        guard let game = catalogPresentation.recentGames.first(where: { !settings.isContinuePlayingDismissed($0) }),
+              let raw = game.detailsArtworkUrl else { return nil }
+        return URL(string: optimizedNvidiaArtworkURL(raw, targetPixelWidth: 1600))
     }
 }
 
@@ -778,7 +713,8 @@ struct HomeView: View {
             .refreshable { await store.refreshCatalog() }
             .openNowRootPageHeader("Home", subtitle: "Your library", showsSessionChip: false)
             .background {
-                CatalogWallpaperBackdrop(settings: store.settings)
+                OpenNOWScreenBackground(settings: store.settings, art: store.screenBackgroundArtURL,
+                                        tint: Color(hex: 0x15253A))
             }
         }
         .presentGameDetailsSheet(selectedGame: $selectedGameForDetails, store: store) { game, option in

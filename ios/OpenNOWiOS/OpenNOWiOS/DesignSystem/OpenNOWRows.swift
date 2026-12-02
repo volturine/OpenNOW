@@ -47,6 +47,7 @@ struct OpenNOWListRow: View {
 
     @Environment(\.openNowTheme) private var theme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         Button(action: action) {
@@ -62,7 +63,8 @@ struct OpenNOWListRow: View {
                         Text(summary)
                             .font(.openNow.caption)
                             .foregroundStyle(theme.textMuted)
-                            .lineLimit(2)
+                            // Two lines, except at accessibility sizes, where it would cut mid-word.
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

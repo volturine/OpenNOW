@@ -10,6 +10,7 @@ struct BrowseView: View {
     @Environment(\.openNowTheme) private var theme
     @Environment(\.openNowSearchRequest) private var searchRequest
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject private var store: OpenNOWStore
     @State private var criteria: StoreScreenCriteria
     @State private var layout = CatalogLayout.grid
@@ -53,10 +54,14 @@ struct BrowseView: View {
                 }
             }
             .openNowRootPageHeader("Store", subtitle: headerSubtitle(selection),
-                                   compactSubtitle: headerCompactSubtitle(selection))
+                                   compactSubtitle: headerCompactSubtitle(selection)) {
+                if searchInHeader {
+                    OpenNOWHeaderSearchField(text: $store.searchText, prompt: "Search games", focus: $searchFocused)
+                }
+            }
             .refreshable { await store.refreshCatalog() }
             .background {
-                CatalogWallpaperBackdrop(settings: store.settings)
+                OpenNOWScreenBackground(settings: store.settings, art: store.screenBackgroundArtURL)
             }
             .sheet(isPresented: $showingFilters) {
                 CatalogFilterSheet(values: filterValues, options: filterOptions(selection), layout: $layout)
@@ -96,9 +101,40 @@ struct BrowseView: View {
     @ViewBuilder
     private func storeHeader(_ selection: StoreCatalogSelection) -> some View {
         CatalogFailureNotice()
-        searchRow
-        if !store.catalogGames.isEmpty {
-            collectionChips(selection)
+        if searchInHeader {
+            headerModeRow(selection)
+        } else {
+            searchRow
+            if !store.catalogGames.isEmpty {
+                collectionChips(selection)
+            }
+        }
+    }
+
+    /// The iPad shell (§4.5) puts the search field in the header bar, as desktop does; the
+    /// page keeps the chips and the filter button in one row under it.
+    private var searchInHeader: Bool {
+        horizontalSizeClass == .regular && verticalSizeClass == .regular
+    }
+
+    private func headerModeRow(_ selection: StoreCatalogSelection) -> some View {
+        HStack(spacing: 8) {
+            if !store.catalogGames.isEmpty {
+                collectionChipsScroller(selection, inset: 0)
+            } else {
+                Spacer(minLength: 0)
+            }
+            if store.isLoadingFullCatalog || store.isSearchingCatalog {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(theme.textMuted)
+                    .frame(minWidth: 20)
+                    .accessibilityLabel(store.isSearchingCatalog ? "Searching games" : "Loading full catalog")
+            }
+            OpenNOWFieldButton(glyph: .sliders, accessibilityLabel: "Filters", showsDot: criteria.hasFilters) {
+                showingFilters = true
+            }
+            .accessibilityValue(criteria.hasFilters ? "Active" : "")
         }
     }
 
@@ -121,6 +157,12 @@ struct BrowseView: View {
     /// "All", "Favourites", then one chip per store in the catalog. Each count is what the grid
     /// would show with that chip chosen, so the chosen chip's count is the header's.
     private func collectionChips(_ selection: StoreCatalogSelection) -> some View {
+        // Bleeds to the screen edges, so chips scroll out under the gutter.
+        collectionChipsScroller(selection, inset: gutter)
+            .padding(.horizontal, -gutter)
+    }
+
+    private func collectionChipsScroller(_ selection: StoreCatalogSelection, inset: CGFloat) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(collections, id: \.self) { collection in
@@ -130,9 +172,8 @@ struct BrowseView: View {
                     }
                 }
             }
-            .padding(.horizontal, gutter)
+            .padding(.horizontal, inset)
         }
-        .padding(.horizontal, -gutter)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Collections")
     }

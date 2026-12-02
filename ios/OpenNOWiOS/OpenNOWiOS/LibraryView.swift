@@ -46,9 +46,13 @@ struct LibraryView: View {
                             if presentation.totalCount > 0, store.catalogError != nil {
                                 CatalogFailureNotice()
                             }
-                            searchRow
-                            if presentation.totalCount > 0 {
-                                collectionChips
+                            if searchInHeader {
+                                headerModeRow
+                            } else {
+                                searchRow
+                                if presentation.totalCount > 0 {
+                                    collectionChips
+                                }
                             }
                             libraryContent
                                 .padding(.top, 4)
@@ -65,10 +69,15 @@ struct LibraryView: View {
                 .onChangeCompat(of: searchRequest) { _ in focusSearch(proxy) }
             }
             .openNowRootPageHeader("Library", subtitle: store.user == nil ? nil : presentation.headerSubtitle,
-                                   compactSubtitle: store.user == nil ? nil : presentation.headerCompactSubtitle)
+                                   compactSubtitle: store.user == nil ? nil : presentation.headerCompactSubtitle) {
+                if searchInHeader && store.user != nil {
+                    OpenNOWHeaderSearchField(text: $criteria.query, prompt: "Search your library",
+                                             focus: $searchFocused)
+                }
+            }
             .refreshable { await store.refreshCatalog() }
             .background {
-                CatalogWallpaperBackdrop(settings: store.settings)
+                OpenNOWScreenBackground(settings: store.settings, art: store.screenBackgroundArtURL)
             }
             .sheet(isPresented: $showingAddGame) { AddLibraryGameSheet().environmentObject(store) }
             .sheet(isPresented: $showingFilters) {
@@ -92,6 +101,33 @@ struct LibraryView: View {
 
     // MARK: Search row and chips
 
+    /// The iPad shell (§4.5) puts the search field in the header bar, as desktop does; the
+    /// page keeps the chips, the filter button and Add Game in one row under it.
+    private var searchInHeader: Bool {
+        horizontalSizeClass == .regular && verticalSizeClass == .regular
+    }
+
+    private var headerModeRow: some View {
+        HStack(spacing: 8) {
+            if presentation.totalCount > 0 {
+                collectionChipsScroller(inset: 0)
+            } else {
+                Spacer(minLength: 0)
+            }
+            if presentation.isUpdating || store.isLoadingGames {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(theme.textMuted)
+                    .accessibilityLabel("Updating library")
+            }
+            OpenNOWFieldButton(glyph: .sliders, accessibilityLabel: "Filters", showsDot: criteria.hasFilters) {
+                showingFilters = true
+            }
+            .accessibilityValue(criteria.hasFilters ? "Active" : "")
+            OpenNOWFieldButton(glyph: .plus, accessibilityLabel: "Add Game") { showingAddGame = true }
+        }
+    }
+
     private var searchRow: some View {
         HStack(spacing: 8) {
             OpenNOWSearchField(text: $criteria.query, prompt: "Search your library",
@@ -111,6 +147,12 @@ struct LibraryView: View {
     /// "All", "Favourites", then one chip per store in the library (§6.2). Each count is what
     /// the grid would show with that chip chosen, so the chosen chip's count is the header's.
     private var collectionChips: some View {
+        // Bleeds to the screen edges, so chips scroll out under the gutter.
+        collectionChipsScroller(inset: gutter)
+            .padding(.horizontal, -gutter)
+    }
+
+    private func collectionChipsScroller(inset: CGFloat) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(collections, id: \.self) { collection in
@@ -120,9 +162,8 @@ struct LibraryView: View {
                     }
                 }
             }
-            .padding(.horizontal, gutter)
+            .padding(.horizontal, inset)
         }
-        .padding(.horizontal, -gutter)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Collections")
     }

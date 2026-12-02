@@ -8,7 +8,7 @@ import PhotosUI
 import UniformTypeIdentifiers
 #endif
 
-private enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
+enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
     case general
     case stream
     case input
@@ -85,6 +85,9 @@ private enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
         }
     }
 
+    /// The landing's categories, in order, after the account card (§6.5). Account has its card.
+    static let landing: [SettingsCategory] = [.stream, .input, .interface, .general, .advanced, .about]
+
     static func containing(_ page: SettingsPage) -> SettingsCategory {
         allCases.first { $0.pages.contains(page) } ?? .general
     }
@@ -143,8 +146,27 @@ private enum SettingsDestination: Hashable {
     case sessionHistory
 }
 
+/// The values Stream › Quality offers (§6.5). Only what the app can request: the plan's frame
+/// rates, the bitrate ladder (0 is Auto) and the resolver's aspect ratios.
+enum SettingsStreamQualityOptions {
+    static let qualities = ["Balanced", "Data Saver", "Quality"]
+    static let aspectRatios = StreamSettingsResolver.aspectRatioOptions
+    static let bitrates = StreamSettingsResolver.bitrateOptionsMbps
+
+    /// Ultimate streams at up to 120 fps; every other plan at 30 or 60.
+    static func frameRates(membershipTier: String?) -> [Int] {
+        StreamSettingsResolver.plan(for: membershipTier) >= .ultimate ? [30, 60, 90, 120] : [30, 60]
+    }
+
+    static func bitrateLabel(_ value: Int) -> String {
+        value == 0 ? "Auto" : "\(value) Mbps"
+    }
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.openNowSearchRequest) private var searchRequest
     @Environment(\.openNowTabReselection) private var reselection
     @AppStorage("OpenNOW.iOS.setupCompletedVersion") private var setupCompletedVersion = 0
@@ -154,13 +176,11 @@ struct SettingsView: View {
     @State private var path = NavigationPath()
     /// The wide layout's own stack: it has no category pages to push, only Session History.
     @State private var widePath = NavigationPath()
-    @State private var isSearchPresented = false
-    /// The category shown beside the sidebar on wide layouts.
+    @FocusState private var searchFocused: Bool
+    /// The category shown in the wide layout's content pane.
     @State private var selectedCategory: SettingsCategory = .stream
     /// The tab last opened in each category, so switching categories does not lose your place.
     @State private var selectedPages: [SettingsCategory: SettingsPage] = [:]
-    /// The column at the leading edge of the wide layout's row, by its id.
-    @State private var wideLeadingColumn: String?
     @State private var bugReportDeck: BugReportPreflightDeck?
     @State private var searchText = ""
     @State private var showingResetConfirmation = false
@@ -181,8 +201,6 @@ struct SettingsView: View {
     @State private var diagnosticsExportStatus: String?
     #endif
 
-    private let qualityValues = ["Balanced", "Data Saver", "Quality"]
-
     private var codecValues: [String] {
         let report = NativeStreamCodecProbe.report()
         var values = ["Auto", "H264"]
@@ -197,9 +215,9 @@ struct SettingsView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            // Wide enough for columns: categories are tabs along the top and every page of the
-            // open one is on screen at once, so nothing sits behind a second tap.
-            if proxy.size.width >= Self.wideLayoutMinimumWidth {
+            // Wide enough for two panes: the categories stay on the left and the open one's
+            // pages fill the right, so nothing sits behind a second tap.
+            if usesWideLayout(width: proxy.size.width) {
                 wideLayout
             } else {
                 stackLayout
@@ -217,7 +235,8 @@ struct SettingsView: View {
         .onChangeCompat(of: searchRequest) { _ in
             path = NavigationPath()
             widePath = NavigationPath()
-            isSearchPresented = true
+            // After the landing is back on screen, so the field exists to take focus.
+            DispatchQueue.main.async { searchFocused = true }
         }
         .confirmationDialog("Reset settings?", isPresented: $showingResetConfirmation, titleVisibility: .visible) {
             Button("Reset Settings", role: .destructive) {
@@ -331,10 +350,20 @@ struct SettingsView: View {
 
     private static let wideLayoutMinimumWidth: CGFloat = 700
 
+    /// The split view's detail column first lays this view out at zero width. A route taken
+    /// then would push onto the narrow stack, which the column adopts and keeps showing (with
+    /// the reader still at zero), so until there is a width the size class decides.
+    private func usesWideLayout(width: CGFloat) -> Bool {
+        width > 0 ? width >= Self.wideLayoutMinimumWidth : horizontalSizeClass == .regular
+    }
+    /// The wide layout's category rail (§6.5).
+    private static let wideRailWidth: CGFloat = 272
+
     private func open(_ route: SettingsRouteTarget) {
         // Search filters the category list, so an inbound route has to clear it or the
         // destination the caller asked for may not be reachable.
         searchText = ""
+        searchFocused = false
         selectedCategory = SettingsCategory(route)
         if route == .sessionHistory {
             path = NavigationPath()
@@ -352,28 +381,38 @@ struct SettingsView: View {
         StreamSessionsView(history: store.sessionHistory)
     }
 
+    // MARK: Stack layout (compact)
+
+    /// The landing (§6.5): the search field, the account card, then the categories as neutral
+    /// list rows; a category opens as one form whose pages are tabs along the top.
     private var stackLayout: some View {
         NavigationStack(path: $path) {
             ScrollViewReader { proxy in
-                List {
-                    accountLandingSection
-                    settingsCategorySection
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -16)
+                        OpenNOWSearchField(text: $searchText, prompt: "Search settings", focus: $searchFocused)
+                        landingContent
+                    }
+                    .padding(.horizontal, OpenNOWSpacing.gutter(horizontalSizeClass))
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                    // A centred column in landscape (§4.4).
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
                 }
-                .overlay { noSearchResultsOverlay }
+                .scrollDismissesKeyboard(.interactively)
                 .onChangeCompat(of: reselection) { _ in
                     // A second tap on Settings goes back to the landing, then to its top.
                     if path.isEmpty {
-                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.25)) {
-                            proxy.scrollTo(landingTopID, anchor: .top)
-                        }
+                        OpenNOWScrollTop.scroll(proxy)
                     } else {
                         path = NavigationPath()
                     }
                 }
             }
+            .background(theme.shell.ignoresSafeArea())
             .openNowRootPageHeader("Settings")
-            .searchableCompat(text: $searchText, isPresented: $isSearchPresented,
-                              placement: .automatic, prompt: "Search settings")
             .navigationDestination(for: SettingsDestination.self) { _ in sessionHistoryPage }
             .navigationDestination(for: SettingsCategory.self) { category in
                 categoryDetail(category)
@@ -381,7 +420,7 @@ struct SettingsView: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
             .navigationDestination(for: SettingsPage.self) { page in
-                Form {
+                SettingsForm {
                     settingsPageContent(for: page)
                 }
                 .navigationTitle(page.title)
@@ -390,272 +429,88 @@ struct SettingsView: View {
         }
     }
 
-    /// One navigation stack for the whole screen. On iPad this view is the detail column of the
-    /// app's split view, which adopts a root stack as its own; a second stack nested inside it
-    /// draws its bar over part of the column and its title across all of it.
-    private var wideLayout: some View {
-        NavigationStack(path: $widePath) {
-            VStack(spacing: 0) {
-                wideHeader
-                GeometryReader { proxy in
-                    wideColumns(in: proxy.size)
-                }
-            }
-            .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            // The stack's title stays the open category, which is what a pushed page goes back
-            // to; the bar itself names the screen, because the tabs below already name the category.
-            .openNowRootPageHeader("Settings", navigationTitle: selectedCategory.title)
-            .searchableCompat(text: $searchText, isPresented: $isSearchPresented,
-                              placement: .automatic, prompt: "Search settings")
-            .navigationDestination(for: SettingsDestination.self) { _ in sessionHistoryPage }
-            .onChangeCompat(of: reselection) { _ in widePath = NavigationPath() }
-        }
-    }
-
-    private static let wideGutter: CGFloat = 24
-    private static let wideColumnMinimumWidth: CGFloat = 330
-    private static let wideColumnMaximumWidth: CGFloat = 520
-
-    private var wideHeader: some View {
-        HStack(spacing: 12) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(landingCategories) { category in
-                        wideCategoryTab(category)
-                    }
-                }
-                .padding(.vertical, 2)
-                .padding(.trailing, 20)
-            }
-            // Tabs that do not fit fade out instead of being cut mid-word.
-            .mask(
-                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.93),
-                                       .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-            )
-            wideAccountButton
-        }
-        .padding(.horizontal, Self.wideGutter)
-        .padding(.top, 10)
-        .padding(.bottom, 14)
-    }
-
-    /// Picking a category is leaving search: clear the query and put the keyboard away.
-    private func endWideSearch() {
-        searchText = ""
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
-
-    private func wideCategoryTab(_ category: SettingsCategory) -> some View {
-        // While searching, the columns are results from every category, so none is "open".
-        let isSelected = !isSearching && selectedCategory == category
-        return Button {
-            endWideSearch()
-            selectedCategory = category
-        } label: {
-            Label(category.title, systemImage: category.symbolName)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                // The accent is dark in light mode and light in dark mode; the page background
-                // colour is the one that reads on both.
-                .foregroundStyle(isSelected ? Color(.systemBackground) : Color.primary)
-                .background(
-                    isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground),
-                    in: Capsule()
-                )
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(category.summary)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    private var wideAccountButton: some View {
-        let isSelected = !isSearching && selectedCategory == .account
-        return Button {
-            endWideSearch()
-            selectedCategory = .account
-        } label: {
-            SettingsAccountAvatar(initial: accountLandingInitial, size: 44, selected: isSelected)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Account, \(accountLandingTitle)")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-
-    /// What one column holds: a page of the open category, or a category that has no pages.
-    private enum WideColumn: Hashable, Identifiable {
-        case page(SettingsPage)
-        case category(SettingsCategory)
-
-        var id: String {
-            switch self {
-            case .page(let page): return "page-\(page.id)"
-            case .category(let category): return "category-\(category.id)"
-            }
-        }
-    }
-
-    private var wideColumnList: [WideColumn] {
-        if isSearching {
-            var columns = matchingPages.map(WideColumn.page)
-            for category in [SettingsCategory.account, .about] where category.matches(searchText) {
-                columns.append(.category(category))
-            }
-            return columns
-        }
-        let pages = selectedCategory.pages
-        return pages.isEmpty ? [.category(selectedCategory)] : pages.map(WideColumn.page)
-    }
-
-    /// Pages sit side by side at an even width. When a category has more than fit, the row
-    /// scrolls sideways a column at a time and a strip of page names jumps straight to one.
-    private func wideColumns(in size: CGSize) -> some View {
-        let columns = wideColumnList
-        let usable = max(1, size.width - Self.wideGutter)
-        let fitting = max(1, Int(usable / Self.wideColumnMinimumWidth))
-        let overflowing = columns.count > fitting
-        let width = min(usable / CGFloat(min(max(columns.count, 1), fitting)), Self.wideColumnMaximumWidth)
-        return ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: 0) {
-                if overflowing {
-                    wideJumpStrip(columns) { column in
-                        withAnimation {
-                            wideLeadingColumn = column.id
-                            proxy.scrollTo(column.id, anchor: .leading)
-                        }
-                    }
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(alignment: .top, spacing: 0) {
-                        ForEach(columns) { column in
-                            wideColumn(column)
-                                .frame(width: width)
-                        }
-                    }
-                    // Directly on the row: the columns are what the scroll view snaps to.
-                    .settingsColumnSnapTargets()
-                    .padding(.horizontal, Self.wideGutter / 2)
-                }
-                .settingsColumnSnapping(position: $wideLeadingColumn)
-                .scrollDisabled(!overflowing)
-            }
-        }
-        .overlay { noSearchResultsOverlay }
-        // Fresh per category or query, so every column opens scrolled to its top.
-        .id(isSearching ? "search" : selectedCategory.id)
-    }
-
-    private func wideJumpStrip(_ columns: [WideColumn], onSelect: @escaping (WideColumn) -> Void) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Text("Jump to")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.trailing, 2)
-                // Identified by value, not by the id the columns use: a scroll request goes to
-                // the first view with a matching id, and it must find the column, not its chip.
-                ForEach(columns, id: \.self) { column in
-                    // Marks the column at the leading edge, so the strip also shows where the
-                    // row has been swiped to.
-                    let isLeading = (wideLeadingColumn ?? columns.first?.id) == column.id
-                    Button {
-                        onSelect(column)
-                    } label: {
-                        Text(wideColumnShortTitle(column))
-                            .font(.footnote.weight(.medium))
-                            .lineLimit(1)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 30)
-                            .foregroundStyle(isLeading ? Color.accentColor : Color.primary)
-                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
-                            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(isLeading ? 0.7 : 0), lineWidth: 1))
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isLeading ? .isSelected : [])
-                }
-            }
-            .padding(.horizontal, Self.wideGutter)
-            .padding(.bottom, 10)
-        }
-    }
-
-    private func wideColumnShortTitle(_ column: WideColumn) -> String {
-        switch column {
-        case .page(let page): return isSearching ? page.title : page.tabTitle
-        case .category(let category): return category.title
-        }
-    }
-
-    private func wideColumn(_ column: WideColumn) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(wideColumnTitle(column))
-                    .font(.title3.weight(.bold))
-                    .lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Text(wideColumnSummary(column))
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2, reservesSpace: true)
-            }
-            // Level with the text inside the cards below, not with their rounded edge.
-            .padding(.horizontal, Self.wideGutter / 2 + 16)
-            .padding(.bottom, 4)
-
-            Form {
-                switch column {
-                case .page(let page):
-                    settingsPageContent(for: page)
-                    // Category-wide extras ride with the first page rather than repeating.
-                    if page == page.category.pages.first {
-                        settingsDetailContent(for: page.category)
-                    }
-                case .category(let category):
-                    settingsDetailContent(for: category)
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .settingsColumnMargins(Self.wideGutter / 2)
-            .environment(\.settingsHidesPageHeaders, true)
-        }
-    }
-
-    private func wideColumnTitle(_ column: WideColumn) -> String {
-        switch column {
-        case .page(let page): return page.title
-        case .category(let category): return category.title
-        }
-    }
-
-    private func wideColumnSummary(_ column: WideColumn) -> String {
-        switch column {
-        case .page(let page): return isSearching ? "\(page.category.title) · \(page.summary)" : page.summary
-        case .category(let category): return category.summary
-        }
-    }
-
     @ViewBuilder
-    private var noSearchResultsOverlay: some View {
-        if isSearching && matchingPages.isEmpty && !accountLandingVisible && !SettingsCategory.about.matches(searchText) {
-            OpenNOWUnavailableView("No Settings Found", systemImage: "magnifyingglass") {
-                Text("Try another search.")
+    private var landingContent: some View {
+        if accountLandingVisible {
+            SettingsAccountCard(summary: OpenNOWProfileSummary(store: store), detail: accountLandingDetail) {
+                path.append(SettingsCategory.account)
+            }
+        }
+        if isSearching {
+            let results = searchResultRows
+            if results.isEmpty {
+                if !accountLandingVisible {
+                    noSearchResults
+                }
+            } else {
+                settingsRowPanel(results) { row in
+                    OpenNOWListRow(title: row.title, summary: row.summary, systemImage: row.systemImage) {
+                        switch row.target {
+                        case .page(let page): path.append(page)
+                        case .category(let category): path.append(category)
+                        }
+                    }
+                }
+            }
+        } else {
+            settingsRowPanel(SettingsCategory.landing) { category in
+                OpenNOWListRow(title: category.title, summary: category.summary, systemImage: category.symbolName) {
+                    path.append(category)
+                }
             }
         }
     }
 
-    private func selectedPage(in category: SettingsCategory) -> SettingsPage? {
-        if let page = selectedPages[category], category.pages.contains(page) { return page }
-        return category.pages.first
+    /// Rows in one panel with inset dividers between them, as desktop groups its settings.
+    private func settingsRowPanel<Item: Identifiable, Row: View>(
+        _ items: [Item],
+        @ViewBuilder row: @escaping (Item) -> Row
+    ) -> some View {
+        VStack(spacing: 0) {
+            ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                if index > 0 {
+                    OpenNOWRowDivider()
+                }
+                row(item)
+            }
+        }
+        .padding(4)
+        .settingsPanel()
+    }
+
+    /// A search result on the landing: a page, or a category with no pages (About).
+    private struct SearchResultRow: Identifiable {
+        enum Target {
+            case page(SettingsPage)
+            case category(SettingsCategory)
+        }
+
+        let id: String
+        let title: String
+        let summary: String
+        let systemImage: String
+        let target: Target
+    }
+
+    private var searchResultRows: [SearchResultRow] {
+        var rows = matchingPages.map { page in
+            SearchResultRow(id: "page-\(page.id)", title: page.title,
+                            summary: "\(page.category.title) · \(page.summary)",
+                            systemImage: page.category.symbolName, target: .page(page))
+        }
+        if SettingsCategory.about.matches(searchText) {
+            rows.append(SearchResultRow(id: "category-about", title: SettingsCategory.about.title,
+                                        summary: SettingsCategory.about.summary,
+                                        systemImage: SettingsCategory.about.symbolName, target: .category(.about)))
+        }
+        return rows
     }
 
     /// Everything in a category on one screen: its pages are tabs along the top instead of a
     /// second list to drill through.
     private func categoryDetail(_ category: SettingsCategory) -> some View {
         let page = selectedPage(in: category)
-        return Form {
+        return SettingsForm {
             if let page {
                 settingsPageContent(for: page)
             }
@@ -665,9 +520,17 @@ struct SettingsView: View {
             if category.pages.count > 1, let page {
                 settingsPageTabs(category.pages, selected: page) { selectedPages[category] = $0 }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.bar)
+                    .background(theme.shell.ignoresSafeArea(edges: .horizontal))
+                    .overlay(alignment: .bottom) {
+                        theme.seamSoft.frame(height: 1).accessibilityHidden(true)
+                    }
             }
         }
+    }
+
+    private func selectedPage(in category: SettingsCategory) -> SettingsPage? {
+        if let page = selectedPages[category], category.pages.contains(page) { return page }
+        return category.pages.first
     }
 
     private func settingsPageTabs(
@@ -679,95 +542,139 @@ struct SettingsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(pages) { page in
-                        let isSelected = page == selected
-                        Button {
+                        OpenNOWChip(page.tabTitle, isSelected: page == selected) {
                             onSelect(page)
-                        } label: {
-                            Text(page.tabTitle)
-                                .font(.subheadline.weight(.semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 36)
-                                // The accent is dark in light mode and light in dark mode; the
-                                // page background colour is the one that reads on both.
-                                .foregroundStyle(isSelected ? Color(.systemBackground) : Color.primary)
-                                .background(
-                                    isSelected ? Color.accentColor : Color(.secondarySystemGroupedBackground),
-                                    in: Capsule()
-                                )
-                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.plain)
                         .id(page)
                         .accessibilityLabel(page.title)
                         .accessibilityHint(page.summary)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 10)
+                .padding(.horizontal, OpenNOWSpacing.gutter(horizontalSizeClass))
+                .padding(.vertical, 6)
             }
             .onChangeCompat(of: selected) { page in
                 withAnimation { proxy.scrollTo(page, anchor: .center) }
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Pages")
     }
 
-    private let landingTopID = "settingsLandingTop"
+    // MARK: Wide layout (two panes)
 
-    @ViewBuilder
-    private var accountLandingSection: some View {
-        if accountLandingVisible {
-            Section {
-                NavigationLink(value: SettingsCategory.account) {
-                    accountLandingLabel(avatarSize: 52)
-                }
-                .id(landingTopID)
+    /// One navigation stack for the whole screen. On iPad this view is the detail column of the
+    /// app's split view, which adopts a root stack as its own; a second stack nested inside it
+    /// draws its bar over part of the column and its title across all of it.
+    ///
+    /// Two panes, as desktop Settings (§6.5): a 272 pt rail with the search field, the account
+    /// card and the categories, and the open category's pages as sections beside it.
+    private var wideLayout: some View {
+        NavigationStack(path: $widePath) {
+            HStack(spacing: 0) {
+                wideRail
+                    .frame(width: Self.wideRailWidth)
+                theme.seamSoft
+                    .frame(width: 1)
+                    .ignoresSafeArea(edges: .bottom)
+                    .accessibilityHidden(true)
+                wideContent
+                    .frame(maxWidth: .infinity)
             }
+            .background(theme.shell.ignoresSafeArea())
+            // The stack's title stays the open category, which is what a pushed page goes back
+            // to; the bar itself names the screen, because the rail already names the category.
+            .openNowRootPageHeader("Settings", navigationTitle: selectedCategory.title)
+            .navigationDestination(for: SettingsDestination.self) { _ in sessionHistoryPage }
+            .onChangeCompat(of: reselection) { _ in widePath = NavigationPath() }
         }
+        .environment(\.settingsUsesWideLayout, true)
     }
 
-    private func accountLandingLabel(avatarSize: CGFloat) -> some View {
-        HStack(spacing: 14) {
-            SettingsAccountAvatar(
-                initial: accountLandingInitial,
-                size: avatarSize,
-                selected: true
-            )
+    /// Picking a category is leaving search: clear the query and put the keyboard away.
+    private func endWideSearch() {
+        searchText = ""
+        searchFocused = false
+    }
 
+    private var wideRail: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                OpenNOWSearchField(text: $searchText, prompt: "Search settings", focus: $searchFocused)
+                    .padding(.bottom, 4)
+                // While searching, the pane shows results from every category, so none is "open".
+                SettingsAccountCard(summary: OpenNOWProfileSummary(store: store), detail: accountLandingDetail,
+                                    compact: true, isSelected: !isSearching && selectedCategory == .account) {
+                    endWideSearch()
+                    selectedCategory = .account
+                }
+                ForEach(SettingsCategory.landing) { category in
+                    OpenNOWListRow(title: category.title, summary: category.summary,
+                                   systemImage: category.symbolName, accessory: .none,
+                                   isSelected: !isSearching && selectedCategory == category) {
+                        endWideSearch()
+                        selectedCategory = category
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private var wideContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(accountLandingTitle)
-                    .font(.body.weight(.semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(accountLandingDetail)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Text(isSearching ? "Search Results" : selectedCategory.title)
+                    .font(.openNow.sheetTitle)
+                    .tracking(OpenNOWTracking.sheetTitle)
+                    .foregroundStyle(theme.label)
+                    .accessibilityAddTraits(.isHeader)
+                Text(isSearching ? "Matching settings from every category" : selectedCategory.summary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 4)
+
+            SettingsForm {
+                if isSearching {
+                    ForEach(matchingPages) { page in
+                        settingsPageContent(for: page)
+                    }
+                    if accountLandingVisible {
+                        settingsDetailContent(for: .account)
+                    }
+                    if SettingsCategory.about.matches(searchText) {
+                        settingsDetailContent(for: .about)
+                    }
+                } else {
+                    ForEach(selectedCategory.pages) { page in
+                        settingsPageContent(for: page)
+                    }
+                    settingsDetailContent(for: selectedCategory)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .overlay {
+            if isSearching && matchingPages.isEmpty && !accountLandingVisible
+                && !SettingsCategory.about.matches(searchText) {
+                noSearchResults
+            }
+        }
+        // Fresh per category or query, so the pane opens scrolled to its top.
+        .id(isSearching ? "search" : selectedCategory.id)
     }
 
-    private var settingsCategorySection: some View {
-        Section {
-            if isSearching {
-                ForEach(matchingPages) { page in
-                    settingsPageLink(page)
-                }
-                if SettingsCategory.about.matches(searchText) {
-                    NavigationLink(value: SettingsCategory.about) {
-                        SettingsCategoryLabel(category: .about)
-                    }
-                }
-            } else {
-                ForEach(landingCategories) { category in
-                    NavigationLink(value: category) {
-                        SettingsCategoryLabel(category: category)
-                    }
-                }
-            }
+    private var noSearchResults: some View {
+        OpenNOWUnavailableView("No Settings Found", systemImage: "magnifyingglass") {
+            Text("Try another search.")
         }
     }
+
+    // MARK: Landing data
 
     private var isSearching: Bool {
         !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -775,24 +682,6 @@ struct SettingsView: View {
 
     private var matchingPages: [SettingsPage] {
         SettingsPage.allCases.filter { $0.matches(searchText) }
-    }
-
-    private func settingsPageLink(_ page: SettingsPage) -> some View {
-        NavigationLink(value: page) {
-            settingsPageLabel(page)
-        }
-    }
-
-    private func settingsPageLabel(_ page: SettingsPage) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(page.title)
-                .font(.body.weight(.medium))
-            Text(page.summary)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(.vertical, 4)
     }
 
     @ViewBuilder
@@ -868,21 +757,11 @@ struct SettingsView: View {
     /// Moved here from the old Sessions tab (§3): what this device has recorded about its streams.
     private var sessionHistorySection: some View {
         Section {
-            // A value link works in both stacks: the narrow one pushes it after Account, the
-            // wide one straight from the Account column.
-            NavigationLink(value: SettingsDestination.sessionHistory) {
-                HStack(spacing: 14) {
-                    OpenNOWIconSquare(systemImage: "clock.arrow.circlepath")
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Session History")
-                            .font(.openNow.rowTitle)
-                        Text("Play time and battery for streams on this device")
-                            .font(.openNow.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(.vertical, 4)
-            }
+            SettingsSessionHistoryRow(
+                openInStack: { path.append(SettingsDestination.sessionHistory) },
+                openInWideLayout: { widePath.append(SettingsDestination.sessionHistory) }
+            )
+            .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
         }
     }
 
@@ -890,21 +769,23 @@ struct SettingsView: View {
         Section {
             if accountRows.isEmpty {
                 Text("No saved accounts on this device.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textMuted)
             } else {
                 ForEach(accountRows) { account in
                     savedAccountRow(account)
                 }
             }
         } header: {
-            Text("Saved Accounts")
+            SettingsPageHeader("Saved Accounts")
         } footer: {
-            Text("Switching accounts updates launches, library sync, cloud storage, and store connections.")
+            SettingsFooter {
+                Text("Switching accounts updates launches, library sync, cloud storage, and store connections.")
+            }
         }
     }
 
     private var accountActionsSection: some View {
-        Section("Account Actions") {
+        Section {
             HStack {
                 Button {
                     showingAddAccountProvider = true
@@ -919,22 +800,22 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         ProgressView()
                         Text("Waiting for NVIDIA")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
+                            .font(.openNow.caption)
+                            .foregroundStyle(theme.textMuted)
                     }
                 }
             }
 
             if store.isAuthenticating {
                 Text("Take your time completing sign-in. OpenNOW will wait up to five minutes for NVIDIA to return to the app.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             }
 
             if let error = store.authError ?? store.accountError, !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.dangerText)
             }
 
             if store.user != nil {
@@ -952,11 +833,13 @@ struct SettingsView: View {
                     Label("Sign Out All Accounts", systemImage: "person.2.slash")
                 }
             }
+        } header: {
+            SettingsPageHeader("Account Actions")
         }
     }
 
     private var storageAddonSection: some View {
-        Section("Cloud Storage") {
+        Section {
             if let storage = store.subscription?.storageAddon {
                 if let size = storage.sizeGb {
                     LabeledContent("Total", value: formatStorageGb(size))
@@ -973,7 +856,7 @@ struct SettingsView: View {
                             Text("Storage usage")
                             Spacer()
                             Text(formatStoragePercent(usage))
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(theme.textMuted)
                         }
                         ProgressView(value: usage)
                             .tint(storageUsageTint(usage))
@@ -983,17 +866,19 @@ struct SettingsView: View {
                     LabeledContent("Location", value: region)
                 }
                 Text("Storage purchases and changes are managed outside OpenNOW in your GeForce NOW account.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             } else {
                 Text("No persistent storage add-on is active for this account.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(theme.textMuted)
             }
+        } header: {
+            SettingsPageHeader("Cloud Storage")
         }
     }
 
     private var playTimeSection: some View {
-        Section("Play Time") {
+        Section {
             LabeledContent("Membership", value: currentMembershipTier ?? "Unknown")
             LabeledContent("Session Limit", value: sessionLimitDescription)
             if let subscription = store.subscription, subscription.totalHours > 0 {
@@ -1013,11 +898,13 @@ struct SettingsView: View {
                         .monospacedDigit()
                 }
             }
+        } header: {
+            SettingsPageHeader("Play Time")
         }
     }
 
     private var accountConnectorsSection: some View {
-        Section("Game Store Connections") {
+        Section {
             if store.loadingAccountConnectors && store.accountConnectors.isEmpty {
                 HStack {
                     ProgressView()
@@ -1040,10 +927,10 @@ struct SettingsView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             Text(connector.label)
-                                .font(.body.weight(.semibold))
+                                .font(.openNow.rowTitle)
                             Text(connectorStatusText(connector))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
+                                .font(.openNow.caption)
+                                .foregroundStyle(theme.textMuted)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -1082,61 +969,114 @@ struct SettingsView: View {
             Link(destination: store.accountHelpURL) {
                 Label("Account Help", systemImage: "questionmark.circle")
             }
+        } header: {
+            SettingsPageHeader("Game Store Connections")
         }
     }
 
     // MARK: Stream
 
+    /// Stream › Quality (§6.5), as inline controls with the values the app can actually request:
+    /// preset tiles, the aspect ratio menu, a resolution stepper, the plan's frame rates, quality,
+    /// the bitrate ladder and Stretch to Fill. HDR, codec and colour stay on the Video page.
     private var streamQualitySection: some View {
         Section {
-            Picker("Preset", selection: streamPresetBinding) {
-                ForEach(StreamPreset.allCases) { preset in
-                    Text(preset.label).tag(preset)
+            VStack(alignment: .leading, spacing: 12) {
+                OpenNOWSettingLabel("Preset")
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top),
+                                         count: horizontalSizeClass == .regular ? 2 : 1),
+                          alignment: .leading, spacing: 8) {
+                    ForEach(StreamPreset.allCases) { preset in
+                        OpenNOWChoiceTile(title: preset.label, detail: preset.detail,
+                                          isSelected: store.settings.streamPreset == preset) {
+                            streamPresetBinding.wrappedValue = preset
+                        }
+                    }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Preset")
             }
+            .padding(.vertical, 6)
 
-            Picker("Aspect Ratio", selection: customStreamBinding(\.preferredAspectRatio)) {
-                ForEach(StreamSettingsResolver.aspectRatioOptions, id: \.self) { value in
-                    Text(value).tag(value)
+            LabeledContent {
+                OpenNOWValuePill(value: store.settings.preferredAspectRatio, accessibilityLabel: "Aspect Ratio") {
+                    Picker("Aspect Ratio", selection: customStreamBinding(\.preferredAspectRatio)) {
+                        ForEach(SettingsStreamQualityOptions.aspectRatios, id: \.self) { value in
+                            Text(value).tag(value)
+                        }
+                    }
                 }
+            } label: {
+                OpenNOWSettingLabel("Aspect Ratio")
             }
 
-            Picker("Resolution", selection: streamResolutionBinding) {
-                Text("Auto").tag("Auto")
-                ForEach(StreamSettingsResolver.choices(forAspectRatio: store.settings.preferredAspectRatio)) { choice in
-                    let available = resolutionAvailable(choice)
-                    Text(resolutionLabel(for: choice, available: available))
-                        .foregroundStyle(available ? .primary : .secondary)
-                        .tag(choice.value)
-                        .disabled(!available)
+            LabeledContent {
+                OpenNOWStepper(selection: streamResolutionBinding, options: resolutionOptions,
+                               accessibilityLabel: "Resolution")
+            } label: {
+                OpenNOWSettingLabel("Resolution")
+            }
+
+            LabeledContent {
+                OpenNOWSegmented(selection: customStreamBinding(\.preferredFPS),
+                                 options: fpsValues.map { OpenNOWOption(value: $0, label: "\($0)") },
+                                 accessibilityLabel: "Frame Rate, frames per second")
+            } label: {
+                OpenNOWSettingLabel("Frame Rate")
+            }
+
+            LabeledContent {
+                OpenNOWSegmented(selection: customStreamBinding(\.preferredQuality),
+                                 options: SettingsStreamQualityOptions.qualities.map { OpenNOWOption(value: $0, label: $0) },
+                                 accessibilityLabel: "Quality")
+            } label: {
+                OpenNOWSettingLabel("Quality")
+            }
+
+            LabeledContent {
+                OpenNOWSlider(value: maxBitrateBinding,
+                              steps: SettingsStreamQualityOptions.bitrates.map(Double.init),
+                              accessibilityLabel: "Max Bitrate") { value in
+                    SettingsStreamQualityOptions.bitrateLabel(Int(value.rounded()))
                 }
+                .frame(minWidth: Self.sliderMinimumWidth)
+            } label: {
+                OpenNOWSettingLabel("Max Bitrate")
             }
-
-            Picker("Frame Rate", selection: customStreamBinding(\.preferredFPS)) {
-                ForEach(fpsValues, id: \.self) { Text("\($0) fps").tag($0) }
-            }
-
-            Picker("Quality", selection: customStreamBinding(\.preferredQuality)) {
-                ForEach(qualityValues, id: \.self) { Text($0).tag($0) }
-            }
-
-            Picker("Max Bitrate", selection: customStreamBinding(\.maxBitrateMbps)) {
-                ForEach(StreamSettingsResolver.bitrateOptionsMbps, id: \.self) { bitrate in
-                    Text(bitrateLabel(for: bitrate)).tag(bitrate)
-                }
-            }
+            .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true, stacksOnCompact: true))
 
             Toggle("Stretch to Fill", isOn: $store.settings.streamerPreferences.stretchStreamToFill)
         } header: {
             SettingsPageHeader("Quality")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(store.settings.streamPreset.detail)
-                Text("Streaming at \(headerSummary) uses about \(dataUsageEstimate).")
-                Text("Resolutions above your plan stay visible but cannot be selected.")
+            SettingsFooter {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(store.settings.streamPreset.detail)
+                    Text("Streaming at \(headerSummary) uses about \(dataUsageEstimate).")
+                    Text("Resolutions above your plan stay visible but cannot be selected.")
+                }
             }
         }
     }
+
+    /// "Auto", then every resolution for the aspect ratio; ones above the plan stay listed,
+    /// disabled, with the plan they need, and the stepper's chevrons skip them.
+    private var resolutionOptions: [OpenNOWOption<String>] {
+        [OpenNOWOption(value: "Auto", label: "Auto")]
+            + StreamSettingsResolver.choices(forAspectRatio: store.settings.preferredAspectRatio).map { choice in
+                let available = resolutionAvailable(choice)
+                return OpenNOWOption(value: choice.value, label: resolutionLabel(for: choice, available: available),
+                                     isEnabled: available)
+            }
+    }
+
+    private var maxBitrateBinding: Binding<Double> {
+        let bitrate = customStreamBinding(\.maxBitrateMbps)
+        return Binding(get: { Double(bitrate.wrappedValue) }, set: { bitrate.wrappedValue = Int($0.rounded()) })
+    }
+
+    /// A slider beside its label (regular width) needs room to be dragged.
+    private static let sliderMinimumWidth: CGFloat = 200
 
     private var streamVideoSection: some View {
         Section {
@@ -1155,27 +1095,27 @@ struct SettingsView: View {
                 .disabled(!hdrAvailable)
 
             Text("Selecting 8-bit turns HDR off. Color and HDR changes apply to a new session; resuming keeps the host's existing format.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.openNow.caption).foregroundStyle(theme.textMuted)
 
             if store.settings.experimentalNativeNVSTEnabled || store.settings.preferredColorQuality == StreamColorQuality.tenBit444.rawValue {
                 Text("4:4:4 uses H.265 and the native receiver. Enable HDR separately. The host and device must support 10-bit 4:4:4; unsupported or downgraded streams report an error. The Color status shows the received output.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             }
 
             if NativeStreamVideoCodec.normalized(store.settings.preferredCodec) == .h264 {
                 Text("H.264 streams use 8-bit SDR. Select H.265 or AV1 for 10-bit HDR.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             }
 
             Toggle("Metal 4 Rendering", isOn: $store.settings.metal4Enabled)
             Text("Opt in to Metal 4 on supported devices running iOS 26 or later. Off uses compatible Metal rendering; HDR and MetalFX remain available.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.openNow.caption).foregroundStyle(theme.textMuted)
 
             Toggle("Even Frame Pacing", isOn: $store.settings.evenFramePacing)
             Text("On a 120 Hz screen, holds each frame of a slower stream for the same time, which can add up to one screen refresh of delay. Off shows every frame as soon as it arrives.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.openNow.caption).foregroundStyle(theme.textMuted)
 
             Toggle("MetalFX Upscaling", isOn: $store.settings.metalFXUpscalingEnabled)
             if store.settings.metalFXUpscalingEnabled {
@@ -1186,38 +1126,28 @@ struct SettingsView: View {
                     }
                 }
                 Text(metalFXResolutionSummary)
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.openNow.caption).foregroundStyle(theme.textMuted)
             }
             Text("Quality preserves more detail; Balanced and Performance request smaller streams to reduce decode work. Presets select the nearest eligible resolution available on your plan. Resolution changes apply to a fresh session. Manual keeps your selected resolution. HDR, codec and FPS stay unchanged.")
-                .font(.footnote).foregroundStyle(.secondary)
+                .font(.openNow.caption).foregroundStyle(theme.textMuted)
             Toggle("Stream Sharpening", isOn: $store.settings.streamSharpeningEnabled)
 
             if store.settings.streamSharpeningEnabled {
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent(
-                        "Sharpness",
-                        value: "\(Int((store.settings.streamSharpeningAmount * 100).rounded()))%"
-                    )
-                    .monospacedDigit()
-                    Slider(value: $store.settings.streamSharpeningAmount, in: 0...1, step: 0.05)
-                        .accessibilityLabel("Sharpness amount")
-                        .accessibilityValue("\(Int((store.settings.streamSharpeningAmount * 100).rounded())) percent")
-                }
+                settingsSlider("Sharpness", value: $store.settings.streamSharpeningAmount,
+                               range: 0...1, step: 0.05, format: percentLabel)
             }
 
-            HStack {
-                Text("Video Decoder")
-                Spacer()
-                Text("Native").foregroundStyle(.secondary)
-            }
+            LabeledContent("Video Decoder", value: "Native")
         } header: {
             SettingsPageHeader("Video")
         } footer: {
-            VStack(alignment: .leading, spacing: 4) {
-                if !hdrAvailable {
-                    Text(hdrUnavailableReason)
+            SettingsFooter {
+                VStack(alignment: .leading, spacing: 4) {
+                    if !hdrAvailable {
+                        Text(hdrUnavailableReason)
+                    }
+                    Text("Streaming uses the native decoder. Check Codec Diagnostics under Advanced for hardware codec support.")
                 }
-                Text("Streaming uses the native decoder. Check Codec Diagnostics under Advanced for hardware codec support.")
             }
         }
     }
@@ -1241,7 +1171,7 @@ struct SettingsView: View {
                 Toggle("Native NVST Receiver (Experimental)", isOn: $store.settings.experimentalNativeNVSTEnabled)
                 if store.settings.experimentalNativeNVSTEnabled {
                     Text("Uses a dedicated video receiver and native timing feedback. Start or resume a session after changing this option.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.openNow.caption).foregroundStyle(theme.textMuted)
                 }
             }
 
@@ -1266,7 +1196,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Connection")
         } footer: {
-            Text("A session proxy routes launch requests through a server you control. Leave it off unless you know you need it — a wrong address stops games from starting.")
+            SettingsFooter {
+                Text("A session proxy routes launch requests through a server you control. Leave it off unless you know you need it — a wrong address stops games from starting.")
+            }
         }
     }
 
@@ -1303,9 +1235,11 @@ struct SettingsView: View {
                 set: { store.settings.streamerPreferences.audioMuted = !$0 }
             ))
         } header: {
-            Text("Audio")
+            SettingsPageHeader("Audio")
         } footer: {
-            Text("Sets the audio preference for new sessions. You can also mute or unmute the current game from stream controls.")
+            SettingsFooter {
+                Text("Sets the audio preference for new sessions. You can also mute or unmute the current game from stream controls.")
+            }
         }
     }
 
@@ -1329,9 +1263,11 @@ struct SettingsView: View {
                 set: { store.settings.streamKeyboardClearConfirmationDisabled = !$0 }
             ))
         } header: {
-            Text("Keyboard")
+            SettingsPageHeader("Keyboard")
         } footer: {
-            Text("These defaults apply to new sessions. Paste sends your clipboard to the game as typed text. The keyboard layout has to match the one the game expects, not the one on your device. Clear in the stream keyboard selects all text in the focused game field and deletes it.")
+            SettingsFooter {
+                Text("These defaults apply to new sessions. Paste sends your clipboard to the game as typed text. The keyboard layout has to match the one the game expects, not the one on your device. Clear in the stream keyboard selects all text in the focused game field and deletes it.")
+            }
         }
     }
 
@@ -1374,7 +1310,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Pointer")
         } footer: {
-            Text("Controller mouse mode maps the left stick to the cursor, the right stick to scrolling, A to click and B to right-click. You can also switch it on for a single session from the stream controls.")
+            SettingsFooter {
+                Text("Controller mouse mode maps the left stick to the cursor, the right stick to scrolling, A to click and B to right-click. You can also switch it on for a single session from the stream controls.")
+            }
         }
     }
 
@@ -1391,8 +1329,8 @@ struct SettingsView: View {
                 Toggle("Native Touch with 4:4:4 (Experimental)",
                        isOn: $store.settings.experimentalDesktop444TouchEnabled)
                 Text("Requests native touch with 4:4:4. Choose Always, then start a new session. Host support is unverified. If the host sends 4:2:0, turn this off and start a new session to restore 4:4:4.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             }
 
             if store.settings.touch.nativeTouchMode != .never {
@@ -1415,7 +1353,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Native Touch")
         } footer: {
-            Text("Automatic sends native touch only to games that advertise touchscreen support. Other games use the finger mouse or on-screen controller you enable. Always requests native touch for every game. Session provisioning can require starting a new session.")
+            SettingsFooter {
+                Text("Automatic sends native touch only to games that advertise touchscreen support. Other games use the finger mouse or on-screen controller you enable. Always requests native touch for every game. Session provisioning can require starting a new session.")
+            }
         }
     }
 
@@ -1432,7 +1372,7 @@ struct SettingsView: View {
                 }
                 if !store.settings.touch.controllerPreset.supportsControlModeSelection {
                     Text("Virtual sticks")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textMuted)
                 } else {
                     Picker("Control layout", selection: $store.settings.touch.controlMode) {
                         ForEach(TouchControlMode.allCases) { mode in
@@ -1442,7 +1382,7 @@ struct SettingsView: View {
                 }
                 if store.settings.touch.controllerPreset.supportsControlModeSelection && store.settings.touch.controlMode == .splitTouchpad {
                     Text("Drag the left half to move and the right half to look.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.openNow.caption).foregroundStyle(theme.textMuted)
                     settingsSlider(
                         "Touchpad Sensitivity",
                         value: $store.settings.touch.touchpadSensitivity,
@@ -1453,7 +1393,7 @@ struct SettingsView: View {
                 }
                 if store.settings.touch.controllerPreset.usesIndependentControls {
                     Text("Outlined controls with separate sticks and stick-click buttons. The center gamepad opens stream controls. Edit the layout to move each control.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.openNow.caption).foregroundStyle(theme.textMuted)
                 }
                 if !store.settings.touch.controllerPreset.usesIndependentControls {
                     Picker("Style", selection: $store.settings.touch.style) {
@@ -1534,7 +1474,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("On-Screen Controller")
         } footer: {
-            Text("Size and position controls adjust the default layout. Game-specific layouts are kept. To move individual controls while playing, choose Edit Layout in stream controls. Native touch can take priority over the on-screen controller in supported games.")
+            SettingsFooter {
+                Text("Size and position controls adjust the default layout. Game-specific layouts are kept. To move individual controls while playing, choose Edit Layout in stream controls. Native touch can take priority over the on-screen controller in supported games.")
+            }
         }
     }
 
@@ -1554,9 +1496,11 @@ struct SettingsView: View {
                     Label("Steam Controller", systemImage: "dot.radiowaves.left.and.right")
                 }
             } header: {
-                Text("Game Input")
+                SettingsPageHeader("Game Input")
             } footer: {
-                Text("Controllers connect automatically. These defaults apply to new sessions. You can also change controller input from stream controls during a game.")
+                SettingsFooter {
+                    Text("Controllers connect automatically. These defaults apply to new sessions. You can also change controller input from stream controls during a game.")
+                }
             }
 
             Section {
@@ -1564,9 +1508,11 @@ struct SettingsView: View {
                     range: NativeStreamControllerRumbleGain.range, step: 0.64, format: NativeStreamControllerRumbleGain.label)
                 Toggle("Phone Vibration", isOn: $store.settings.phoneRumbleFallback)
             } header: {
-                Text("Vibration")
+                SettingsPageHeader("Vibration")
             } footer: {
-                Text("Set strength to 0% to turn vibration off. Phone vibration is used when the controller has no vibration support.")
+                SettingsFooter {
+                    Text("Set strength to 0% to turn vibration off. Phone vibration is used when the controller has no vibration support.")
+                }
             }
 
             if store.settings.controllerTouchPromptDismissed {
@@ -1575,7 +1521,9 @@ struct SettingsView: View {
                         store.settings.controllerTouchPromptDismissed = false
                     }
                 } footer: {
-                    Text("Ask about on-screen controls in a new session when a physical controller is connected and touch controls are enabled.")
+                    SettingsFooter {
+                        Text("Ask about on-screen controls in a new session when a physical controller is connected and touch controls are enabled.")
+                    }
                 }
             }
         }
@@ -1612,8 +1560,9 @@ struct SettingsView: View {
         }
     }
 
-    /// One slider row shape, so a label, its value and its accessibility value never drift apart.
-    /// Stacks at accessibility sizes rather than letting the label and slider collide.
+    /// One slider row shape, so a label, its value and its accessibility value never drift apart:
+    /// the settings row with `OpenNOWSlider`, which shows the value itself. The row puts it beside
+    /// the label where there is room and under it otherwise.
     private func settingsSlider(
         _ title: String,
         value: Binding<Double>,
@@ -1621,62 +1570,55 @@ struct SettingsView: View {
         step: Double,
         format: @escaping (Double) -> String
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ViewThatFits(in: .horizontal) {
-                HStack {
-                    Text(title)
-                        .fixedSize(horizontal: true, vertical: false)
-                    Spacer(minLength: 12)
-                    Text(format(value.wrappedValue))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(format(value.wrappedValue))
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                }
-            }
-            .accessibilityHidden(true)
-            Slider(value: value, in: range, step: step)
-                .accessibilityLabel(title)
-                .accessibilityValue(format(value.wrappedValue))
+        LabeledContent {
+            OpenNOWSlider(value: value, in: range, step: step, accessibilityLabel: title, format: format)
+                .frame(minWidth: Self.sliderMinimumWidth)
+        } label: {
+            OpenNOWSettingLabel(title)
         }
+        .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true, stacksOnCompact: true))
     }
 
     // MARK: Interface
 
+    /// Interface › Appearance (§6.5): Auto · Light · Dark, the accent swatches, and the background
+    /// with its custom photo rows.
     private var interfaceAppearanceSection: some View {
         let hasCustomBackground = store.settings.catalogWallpaperFilename != nil
+        let pack = ThemePack.pack(id: store.settings.themePack)
         return Section {
-            Picker("Appearance", selection: $store.settings.appTheme) {
-                ForEach(AppThemeMode.allCases) { mode in
-                    Text(mode.label).tag(mode)
-                }
+            LabeledContent {
+                OpenNOWSegmented(selection: $store.settings.appTheme,
+                                 options: AppThemeMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                 accessibilityLabel: "Appearance")
+            } label: {
+                OpenNOWSettingLabel("Appearance")
             }
-            .pickerStyle(.segmented)
 
-            Picker("Accent", selection: $store.settings.accentChoice) {
-                ForEach(ThemeAccentChoice.allCases) { choice in
-                    Label {
-                        Text(choice.label)
-                    } icon: {
-                        Circle().fill(choice.color(pack: ThemePack.pack(id: store.settings.themePack)))
+            VStack(alignment: .leading, spacing: 10) {
+                OpenNOWSettingLabel("Accent")
+                OpenNOWWrapLayout {
+                    ForEach(ThemeAccentChoice.allCases) { choice in
+                        SettingsAccentSwatch(choice: choice, color: choice.color(pack: pack),
+                                             isSelected: store.settings.accentChoice == choice) {
+                            store.settings.accentChoice = choice
+                        }
                     }
-                    .tag(choice)
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Accent")
+            }
+            .padding(.vertical, 6)
+
+            LabeledContent {
+                OpenNOWSegmented(selection: $store.settings.background,
+                                 options: AppBackgroundStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                 accessibilityLabel: "Background")
+            } label: {
+                OpenNOWSettingLabel("Background")
             }
 
-            Picker("Background", selection: $store.settings.background) {
-                ForEach(AppBackgroundStyle.allCases) { style in
-                    Text(style.label).tag(style)
-                }
-            }
-
-            #if os(iOS)
+        #if os(iOS)
             if store.settings.background == .custom {
                 PhotosPicker(selection: $selectedCatalogWallpaperItem, matching: .images) {
                     Label(
@@ -1693,13 +1635,13 @@ struct SettingsView: View {
                 if catalogWallpaperImportInProgress {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("Preparing image…").foregroundStyle(.secondary)
+                        Text("Preparing image…").foregroundStyle(theme.textMuted)
                     }
                 }
 
                 if hasCustomBackground {
                     settingsSlider(
-                        "Image Opacity",
+                        "Image opacity",
                         value: $store.settings.backgroundImageOpacity,
                         range: 0...1,
                         step: 0.05,
@@ -1712,15 +1654,17 @@ struct SettingsView: View {
 
                 if let catalogWallpaperImportError {
                     Text(catalogWallpaperImportError)
-                        .font(.footnote)
-                        .foregroundStyle(OpenNOWPalette.statusPoor)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.dangerText)
                 }
             }
             #endif
         } header: {
             SettingsPageHeader("Appearance")
         } footer: {
-            Text("Auto follows the system's light or dark setting. Theme uses the accent that comes with the theme.")
+            SettingsFooter {
+                Text("Auto follows the system's light or dark setting. Theme uses the accent that comes with the theme.")
+            }
         }
     }
 
@@ -1746,7 +1690,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Catalog")
         } footer: {
-            Text("Turning card titles off leaves posters as pure box art. The pinned badge puts a star on games pinned to Home.")
+            SettingsFooter {
+                Text("Turning card titles off leaves posters as pure box art. The pinned badge puts a star on games pinned to Home.")
+            }
         }
     }
 
@@ -1775,7 +1721,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Stats HUD")
         } footer: {
-            Text("Choose which numbers appear over the game. Immersive mode in Stream Controls can hide the HUD even when statistics are enabled.")
+            SettingsFooter {
+                Text("Choose which numbers appear over the game. Immersive mode in Stream Controls can hide the HUD even when statistics are enabled.")
+            }
         }
     }
 
@@ -1786,7 +1734,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Stream Controls")
         } footer: {
-            Text("Immersive mode hides stream controls, stats, and the system status bar. Double tap near the top to show or hide them. Keeping the session awake nudges the cursor by a pixel after two idle minutes; a dot in the corner shows while it is doing that.")
+            SettingsFooter {
+                Text("Immersive mode hides stream controls, stats, and the system status bar. Double tap near the top to show or hide them. Keeping the session awake nudges the cursor by a pixel after two idle minutes; a dot in the corner shows while it is doing that.")
+            }
         }
     }
 
@@ -1804,12 +1754,10 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Sessions")
         } footer: {
-            Text("The session report appears after a stream ends and scores how the connection held up. Sending session reports gives the developers of this build each session's measurements, the game's name and your device model, and nothing else. The chime plays once when a rig frees up, so you can put the phone down while you wait for a long queue.")
+            SettingsFooter {
+                Text("The session report appears after a stream ends and scores how the connection held up. Sending session reports gives the developers of this build each session's measurements, the game's name and your device model, and nothing else. The chime plays once when a rig frees up, so you can put the phone down while you wait for a long queue.")
+            }
         }
-    }
-
-    private var landingCategories: [SettingsCategory] {
-        [.stream, .input, .interface, .general, .advanced, .about]
     }
 
     private var privacySection: some View {
@@ -1823,7 +1771,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Privacy")
         } footer: {
-            Text("OpenNOW does not run usage analytics. Diagnostics leave this device only when you choose to export, upload logs, submit a problem report, or turn on Send Session Reports.")
+            SettingsFooter {
+                Text("OpenNOW does not run usage analytics. Diagnostics leave this device only when you choose to export, upload logs, submit a problem report, or turn on Send Session Reports.")
+            }
         }
     }
 
@@ -1833,7 +1783,9 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Experimental")
         } footer: {
-            Text("L4S is negotiated with the server and may be refused. If a game stops launching after you turn it on, turn it off again first.")
+            SettingsFooter {
+                Text("L4S is negotiated with the server and may be refused. If a game stops launching after you turn it on, turn it off again first.")
+            }
         }
     }
 
@@ -1845,7 +1797,9 @@ struct SettingsView: View {
                 Label("Report a Problem", systemImage: "ladybug")
             }
         } footer: {
-            Text("Sends what OpenNOW already knows about this device and your last session, so you don't have to remember your settings.")
+            SettingsFooter {
+                Text("Sends what OpenNOW already knows about this device and your last session, so you don't have to remember your settings.")
+            }
         }
     }
 
@@ -1917,18 +1871,18 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     ProgressView()
                     Text("Sanitizing app, API, queue, and stream logs…")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(theme.textMuted)
                 }
             }
             if let diagnosticsExportStatus {
                 Text(diagnosticsExportStatus)
-                    .font(.footnote)
-                    .foregroundStyle(.green)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.successText)
             }
             if let diagnosticsExportError {
                 Text(diagnosticsExportError)
-                    .font(.footnote)
-                    .foregroundStyle(.red)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.dangerText)
             }
             #else
             ShareLink(item: store.diagnosticsReport) {
@@ -1936,14 +1890,16 @@ struct SettingsView: View {
             }
             #endif
         } header: {
-            Text("Codec Diagnostics")
+            SettingsPageHeader("Codec Diagnostics")
         } footer: {
-            Text("Includes detailed redacted API requests and responses, launch, queue, stream, codec, device, settings, telemetry, and recent OpenNOW logs. Uploads use an unlisted public paste that expires after 7 days. Credentials, tokens, cookies, OAuth values, email addresses, local user paths, identifiers, IP addresses, and long opaque values are removed or fingerprinted before upload. Only the compact summary and paste link are copied.")
+            SettingsFooter {
+                Text("Includes detailed redacted API requests and responses, launch, queue, stream, codec, device, settings, telemetry, and recent OpenNOW logs. Uploads use an unlisted public paste that expires after 7 days. Credentials, tokens, cookies, OAuth values, email addresses, local user paths, identifiers, IP addresses, and long opaque values are removed or fingerprinted before upload. Only the compact summary and paste link are copied.")
+            }
         }
     }
 
     private var dataSection: some View {
-        Section("Data") {
+        Section {
             Button {
                 setupCompletedVersion = 0
             } label: {
@@ -1990,11 +1946,13 @@ struct SettingsView: View {
             } label: {
                 Label("Reset App", systemImage: "arrow.triangle.2.circlepath")
             }
+        } header: {
+            SettingsPageHeader("Data")
         }
     }
 
     private var aboutSection: some View {
-        Section("About") {
+        Section {
             Button {
                 bugReportDeck = store.bugReportPreflightDeck()
             } label: {
@@ -2013,14 +1971,18 @@ struct SettingsView: View {
             Link(destination: URL(string: "https://github.com/zortos293")!) {
                 Label("Zortos", systemImage: "person.crop.circle")
             }
+        } header: {
+            SettingsPageHeader("About")
         }
     }
 
     private var thanksSection: some View {
-        Section("Thanks") {
+        Section {
             Text("Thanks to the people helping improve OpenNOW for everyone.")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.textMuted)
             LabeledContent("DarkevilPT", value: "Community support")
+        } header: {
+            SettingsPageHeader("Thanks")
         }
     }
 
@@ -2029,19 +1991,15 @@ struct SettingsView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                SettingsAccountAvatar(
-                    initial: accountInitial(account),
-                    size: 38,
-                    selected: selected
-                )
+                OpenNOWAvatar(initial: accountInitial(account), size: 38)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(account.displayName.isEmpty ? "NVIDIA Account" : account.displayName)
-                        .font(.body.weight(.semibold))
+                        .font(.openNow.rowTitle)
                         .lineLimit(1)
                     Text(accountSubtitle(account))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                         .lineLimit(1)
                 }
 
@@ -2052,8 +2010,8 @@ struct SettingsView: View {
                         .accessibilityLabel("Switching account")
                 } else if selected {
                     Text("Active")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
+                        .font(.openNow.small)
+                        .foregroundStyle(theme.successText)
                 } else {
                     Button("Switch") {
                         Task { await store.switchAccount(to: account.userId) }
@@ -2115,29 +2073,13 @@ struct SettingsView: View {
         accountRows.first { $0.userId == store.user?.userId } ?? accountRows.first
     }
 
-    private var accountLandingTitle: String {
-        landingAccount?.displayName.nonEmpty
-            ?? store.user?.displayName.nonEmpty
-            ?? "NVIDIA Account"
-    }
-
+    /// The account card's detail line: the email, or what the card leads to. The tier has
+    /// its own badge on the card.
     private var accountLandingDetail: String {
-        let email = landingAccount?.email?.nonEmpty ?? store.user?.email?.nonEmpty
-        let tier = store.subscription?.membershipTier.nonEmpty
-            ?? landingAccount?.membershipTier.nonEmpty
-            ?? store.user?.membershipTier.nonEmpty
-        let detail = [email, tier].compactMap { $0 }.joined(separator: " - ")
-        if !detail.isEmpty {
-            return detail
+        if let email = landingAccount?.email?.nonEmpty ?? store.user?.email?.nonEmpty {
+            return email
         }
         return store.user == nil && landingAccount == nil ? "Sign in to sync your GeForce NOW account" : "Manage account"
-    }
-
-    private var accountLandingInitial: String {
-        if let first = accountLandingTitle.first {
-            return String(first).uppercased()
-        }
-        return "N"
     }
 
     private func accountInitial(_ account: SavedAccount) -> String {
@@ -2169,9 +2111,9 @@ struct SettingsView: View {
     }
 
     private func storageUsageTint(_ value: Double) -> Color {
-        if value >= 0.9 { return .red }
-        if value >= 0.75 { return .orange }
-        return .accentColor
+        if value >= 0.9 { return theme.coral }
+        if value >= 0.75 { return theme.ledAmber }
+        return theme.focus
     }
 
     private func connectorStatusText(_ connector: AccountConnector) -> String {
@@ -2244,9 +2186,7 @@ struct SettingsView: View {
     }
 
     private var fpsValues: [Int] {
-        StreamSettingsResolver.plan(for: currentMembershipTier) >= .ultimate
-            ? [30, 60, 90, 120]
-            : [30, 60]
+        SettingsStreamQualityOptions.frameRates(membershipTier: currentMembershipTier)
     }
 
     private var streamPresetBinding: Binding<StreamPreset> {
@@ -2332,12 +2272,14 @@ struct SettingsView: View {
         return "\(status): \(profile.width) × \(profile.height) → \(Int(target.width.rounded())) × \(Int(target.height.rounded())). Landscape estimate; the stream status shows the actual output area. MetalFX requires a supported physical device."
     }
 
-    private func customStreamBinding<Value>(
+    private func customStreamBinding<Value: Equatable>(
         _ keyPath: WritableKeyPath<AppSettings, Value>
     ) -> Binding<Value> {
         Binding(
             get: { store.settings[keyPath: keyPath] },
             set: { value in
+                // Choosing the value already chosen is not a custom setting.
+                guard store.settings[keyPath: keyPath] != value else { return }
                 var settings = store.settings
                 settings[keyPath: keyPath] = value
                 settings.streamPreset = .custom
@@ -2418,10 +2360,6 @@ struct SettingsView: View {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
     }
 
-    private func bitrateLabel(for value: Int) -> String {
-        value == 0 ? "Auto" : "\(value) Mbps"
-    }
-
     private func resolutionAvailable(_ choice: StreamSettingsResolver.StreamResolutionChoice) -> Bool {
         StreamSettingsResolver.isResolutionAvailable(choice, membershipTier: currentMembershipTier)
     }
@@ -2499,14 +2437,16 @@ private struct StatsMetricsPicker: View {
     @Binding var showClock: Bool
 
     var body: some View {
-        Form {
-            Section("Connection") {
+        SettingsForm {
+            Section {
                 metricToggle("Frame Rate", \.fps)
                 metricToggle("Displayed FPS", \.displayedFPS)
                 metricToggle("Ping", \.ping)
                 metricToggle("Decode Time", \.latency)
                 metricToggle("Bitrate", \.bitrate)
                 metricToggle("Packet Loss", \.packetLoss)
+            } header: {
+                SettingsPageHeader("Connection")
             }
 
             Section {
@@ -2520,9 +2460,11 @@ private struct StatsMetricsPicker: View {
                 metricToggle("Network Type", \.connection)
                 Toggle("Clock", isOn: $showClock)
             } header: {
-                Text("Session")
+                SettingsPageHeader("Session")
             } footer: {
-                Text("At least one metric stays on. To hide the HUD entirely, turn off Show Stats While Streaming.")
+                SettingsFooter {
+                    Text("At least one metric stays on. To hide the HUD entirely, turn off Show Stats While Streaming.")
+                }
             }
         }
         .navigationTitle("Stats Metrics")
@@ -2545,32 +2487,44 @@ private struct StatsMetricsPicker: View {
 
 private struct OpenNOWPrivacyPolicyView: View {
     var body: some View {
-        List {
-            Section("Overview") {
+        SettingsForm {
+            Section {
                 Text("OpenNOW is a client for a GeForce NOW account you provide. OpenNOW does not sell personal information, serve its own advertising, or run usage analytics.")
+            } header: {
+                SettingsPageHeader("Overview")
             }
 
-            Section("Information on This Device") {
+            Section {
                 Text("Account authorization tokens are stored in Apple Keychain. App preferences, a selected catalog wallpaper, a random device identifier, catalog cache, favorites, launcher choices, and resumable-session state are stored locally so the app can work reliably across launches.")
+            } header: {
+                SettingsPageHeader("Information on This Device")
             }
 
-            Section("Services You Contact") {
+            Section {
                 Text("When you sign in, browse games, link stores, or start a stream, the app communicates directly with NVIDIA and the selected GeForce NOW alliance provider. Those services receive the account, device, network, and session information needed to provide their service under their own privacy terms.")
                 Text("Free-tier server selection can contact PrintedWaste queue endpoints. OpenNOW does not send OAuth passwords to PrintedWaste.")
                 Text("If you explicitly choose Upload Redacted Logs, OpenNOW sends a strictly sanitized diagnostic artifact to paste.rtech.support. The unlisted paste expires after seven days. The app does not upload diagnostics automatically.")
                 Text("If you submit a problem report, your description, sanitized diagnostics and the last session's measurements are sent to the developers of this build through GitHub. If you turn on Send Session Reports, each session's measurements, the game's name and your device model are sent the same way.")
+            } header: {
+                SettingsPageHeader("Services You Contact")
             }
 
-            Section("Apple Features") {
+            Section {
                 Text("If enabled, queue status can be shown using local notifications and Live Activities. These features are processed by the app and Apple system services on your device.")
+            } header: {
+                SettingsPageHeader("Apple Features")
             }
 
-            Section("Your Choices") {
+            Section {
                 Text("You can sign out one or all accounts, clear cached images and catalog data, reset settings, or reset the entire app from Settings. Resetting removes locally stored OpenNOW data and Keychain credentials.")
+            } header: {
+                SettingsPageHeader("Your Choices")
             }
 
-            Section("Contact") {
+            Section {
                 Link("Open an OpenNOW privacy issue", destination: URL(string: "https://github.com/volturine/OpenNOW/issues")!)
+            } header: {
+                SettingsPageHeader("Contact")
             }
         }
         .navigationTitle("Privacy Policy")
@@ -2578,81 +2532,223 @@ private struct OpenNOWPrivacyPolicyView: View {
     }
 }
 
-private struct SettingsHidesPageHeadersKey: EnvironmentKey {
+private struct SettingsUsesWideLayoutKey: EnvironmentKey {
     static let defaultValue = false
 }
 
 private extension EnvironmentValues {
-    var settingsHidesPageHeaders: Bool {
-        get { self[SettingsHidesPageHeadersKey.self] }
-        set { self[SettingsHidesPageHeadersKey.self] = newValue }
+    /// True inside the two-pane layout, whose own stack pushes Session History.
+    var settingsUsesWideLayout: Bool {
+        get { self[SettingsUsesWideLayoutKey.self] }
+        set { self[SettingsUsesWideLayoutKey.self] = newValue }
     }
 }
 
-/// The header of a page's only section, which says the same thing as the page's name. A column
-/// already shows that name above it, so there the header is left out.
-private struct SettingsPageHeader: View {
-    @Environment(\.settingsHidesPageHeaders) private var hidden
-    let title: LocalizedStringKey
+/// Every settings page's form, styled in one place (§6.5): the flat `shell` page, `panel` rows
+/// with `seamSoft` separators, Nunito text, the touch switch and the settings row style.
+///
+/// Rows sit on `panel` rather than `glass`: Settings has no artwork behind it (§1.6), and
+/// `glass` is `shell` at 72 %, which on a flat `shell` page would leave the rows invisible.
+private struct SettingsForm<Content: View>: View {
+    @ViewBuilder let content: Content
 
-    init(_ title: LocalizedStringKey) { self.title = title }
-
-    var body: some View {
-        if !hidden { Text(title) }
-    }
-}
-
-private struct SettingsCategoryLabel: View {
-    let category: SettingsCategory
-
-    var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(category.title)
-                    .font(.body.weight(.medium))
-                Text(category.summary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        } icon: {
-            Image(systemName: category.symbolName)
-                .frame(width: 28)
-        }
-        .padding(.vertical, 4)
-    }
-}
-
-private struct SettingsAccountAvatar: View {
     @Environment(\.openNowTheme) private var theme
-    let initial: String
-    let size: CGFloat
-    let selected: Bool
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.08, green: 0.14, blue: 0.10),
-                            Color(red: 0.035, green: 0.07, blue: 0.055),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            Circle()
-                .stroke(
-                    selected ? theme.focus.opacity(0.90) : Color.white.opacity(0.18),
-                    lineWidth: selected ? 2 : 1
-                )
-            Text(initial)
-                .font(.system(size: size * 0.38, weight: .bold, design: .rounded))
-                .foregroundStyle(Color.white)
+        Form {
+            Group { content }
+                .listRowBackground(theme.panel)
+                .listRowSeparatorTint(theme.seamSoft)
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .background(theme.shell.ignoresSafeArea())
+        .font(.openNow.body)
+        .tint(theme.focus)
+        .toggleStyle(.openNow)
+        .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true))
+    }
+}
+
+/// A section's header (§6.5: `SettingsPageHeader` → `OpenNOWSectionHeader`).
+private struct SettingsPageHeader: View {
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        OpenNOWSectionHeader(title)
+    }
+}
+
+/// A section's footer in `caption` `textMuted`. The form sets Nunito body text for its rows,
+/// which would otherwise reach the footer too.
+private struct SettingsFooter<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        content
+            .font(.openNow.caption)
+            .foregroundStyle(theme.textMuted)
+    }
+}
+
+/// Account › Session History (§6.5): a list row that pushes the page on whichever stack is
+/// showing, the narrow one after Account or the wide one from the content pane.
+private struct SettingsSessionHistoryRow: View {
+    let openInStack: () -> Void
+    let openInWideLayout: () -> Void
+
+    @Environment(\.settingsUsesWideLayout) private var usesWideLayout
+
+    var body: some View {
+        OpenNOWListRow(title: "Session History", summary: "Play time and battery for streams on this device",
+                       systemImage: "clock.arrow.circlepath") {
+            if usesWideLayout { openInWideLayout() } else { openInStack() }
+        }
+    }
+}
+
+/// The account card (§6.5): the avatar (52 with a 3 pt ring on the landing), the name in Nunito
+/// Black, the tier badge and a detail line. `compact` is the wide layout's rail card, which is
+/// selected while Account is open.
+private struct SettingsAccountCard: View {
+    let summary: OpenNOWProfileSummary
+    let detail: String
+    var compact = false
+    var isSelected = false
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let lineLimit = dynamicTypeSize.isAccessibilitySize ? nil : 2
+        return Button(action: action) {
+            HStack(spacing: 14) {
+                OpenNOWAvatar(initial: summary.initial, size: compact ? 40 : 52, ringWidth: compact ? 2 : 3)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(summary.name)
+                        .font(OpenNOWFont.nunito(compact ? 16 : 20, .black, relativeTo: compact ? .body : .title3))
+                        .foregroundStyle(theme.label)
+                        .lineLimit(lineLimit)
+                    if let tier = summary.tier {
+                        OpenNOWTierBadge(tier: tier)
+                    }
+                    Text(detail)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
+                        .lineLimit(lineLimit)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .multilineTextAlignment(.leading)
+                if !compact {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(theme.textMuted)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, compact ? OpenNOWSpacing.rowInsetH(horizontalSizeClass) - 4 : 16)
+            .padding(.vertical, compact ? 10 : 14)
+            .frame(maxWidth: .infinity, minHeight: compact ? 64 : 80, alignment: .leading)
+        }
+        .buttonStyle(AccountCardStyle(compact: compact, isSelected: isSelected))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([summary.name, summary.tier, detail].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint("Opens account settings")
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private struct AccountCardStyle: ButtonStyle {
+        let compact: Bool
+        let isSelected: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            AccountCardBody(configuration: configuration, compact: compact, isSelected: isSelected)
+        }
+    }
+
+    private struct AccountCardBody: View {
+        let configuration: ButtonStyleConfiguration
+        let compact: Bool
+        let isSelected: Bool
+
+        @Environment(\.openNowTheme) private var theme
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.card, style: .continuous)
+            Group {
+                if compact {
+                    // A rail row: clear at rest, like the category rows under it.
+                    configuration.label
+                        .background(isSelected ? theme.raisedStrong
+                                    : configuration.isPressed ? theme.raised : Color.clear, in: shape)
+                } else {
+                    configuration.label
+                        .background(configuration.isPressed ? theme.raised : Color.clear, in: shape)
+                        .settingsPanel()
+                }
+            }
+            .contentShape(shape)
+            .openNowInteractive(shape, isPressed: configuration.isPressed, showsHover: !isSelected)
+        }
+    }
+}
+
+/// An accent choice (§6.5): a swatch of the accent as the current appearance draws it, and its
+/// name, on a chip. Drawn from the live theme, so it changes with the appearance at once.
+private struct SettingsAccentSwatch: View {
+    let choice: ThemeAccentChoice
+    let color: Color
+    let isSelected: Bool
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(color)
+                    .frame(width: 18, height: 18)
+                    .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
+                    .overlay {
+                        if isSelected {
+                            // Every accent takes the same ink in an appearance (`contrastText`).
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(theme.focusText)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                Text(choice.label)
+            }
+        }
+        .buttonStyle(OpenNOWChipStyle(isSelected: isSelected))
+        .accessibilityLabel(choice.label)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private extension View {
+    /// A settings panel outside a form: `panel` with a 1 pt `seam`, radius `card`.
+    func settingsPanel() -> some View {
+        modifier(SettingsPanelBackground())
+    }
+}
+
+private struct SettingsPanelBackground: ViewModifier {
+    @Environment(\.openNowTheme) private var theme
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.card, style: .continuous)
+        content
+            .background(theme.panel, in: shape)
+            .overlay(shape.strokeBorder(theme.seam, lineWidth: 1))
     }
 }
 
@@ -2684,34 +2780,5 @@ private extension String {
     var nonEmpty: String? {
         let trimmed = trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-}
-
-private extension View {
-    /// A column is narrow, so its form gives up the wide default margins of a full-width list.
-    @ViewBuilder
-    func settingsColumnMargins(_ horizontal: CGFloat) -> some View {
-        if #available(iOS 17.0, *) {
-            contentMargins(.horizontal, horizontal, for: .scrollContent)
-                .contentMargins(.top, 4, for: .scrollContent)
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func settingsColumnSnapTargets() -> some View {
-        if #available(iOS 17.0, *) { scrollTargetLayout() } else { self }
-    }
-
-    /// Snaps to whole columns and lets a column be scrolled to by name. Before iOS 17 the row
-    /// still scrolls freely and the caller's `ScrollViewReader` does the jumping.
-    @ViewBuilder
-    func settingsColumnSnapping(position: Binding<String?>) -> some View {
-        if #available(iOS 17.0, *) {
-            scrollTargetBehavior(.viewAligned).scrollPosition(id: position, anchor: .leading)
-        } else {
-            self
-        }
     }
 }

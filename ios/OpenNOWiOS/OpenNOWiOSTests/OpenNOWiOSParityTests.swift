@@ -92,6 +92,48 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertFalse(SettingsPage.allCases.contains { $0.matches("gyroscope") })
     }
 
+    /// §6.5: the account card, then these categories in this order, with their summaries verbatim.
+    func testSettingsLandingOrder() {
+        XCTAssertEqual(SettingsCategory.landing.map(\.title),
+                       ["Stream", "Input", "Interface", "General", "Advanced", "About"])
+        XCTAssertEqual(SettingsCategory.landing.map(\.summary), [
+            "Resolution, codec, HDR, region",
+            "Mouse, keyboard, touch, controller",
+            "Appearance, catalog, stats, and sessions",
+            "Privacy, welcome tour, and app data",
+            "Experimental features and diagnostics",
+            "Version, links, and thanks",
+        ])
+        XCTAssertEqual(SettingsCategory.landing.map(\.symbolName),
+                       ["play.rectangle", "keyboard", "paintpalette", "gearshape", "flask", "info.circle"])
+        XCTAssertFalse(SettingsCategory.landing.contains(.account), "Account is the card, not a second row")
+    }
+
+    /// §6.5: Stream › Quality offers only values the app can request.
+    func testQualityControlsUseResolverValues() {
+        XCTAssertEqual(SettingsStreamQualityOptions.frameRates(membershipTier: "ULTIMATE"), [30, 60, 90, 120])
+        XCTAssertEqual(SettingsStreamQualityOptions.frameRates(membershipTier: "PERFORMANCE"), [30, 60])
+        XCTAssertEqual(SettingsStreamQualityOptions.frameRates(membershipTier: "FREE"), [30, 60])
+        XCTAssertEqual(SettingsStreamQualityOptions.frameRates(membershipTier: nil), [30, 60])
+        XCTAssertEqual(SettingsStreamQualityOptions.bitrates, [0, 5, 10, 15, 20, 25, 30, 35, 40, 50, 60, 75, 100])
+        XCTAssertEqual(SettingsStreamQualityOptions.bitrateLabel(0), "Auto")
+        XCTAssertEqual(SettingsStreamQualityOptions.bitrateLabel(75), "75 Mbps")
+        XCTAssertEqual(SettingsStreamQualityOptions.aspectRatios,
+                       ["16:9", "16:10", "4:3", "5:4", "20:9", "21:9", "24:10", "32:9"])
+        XCTAssertEqual(SettingsStreamQualityOptions.qualities, ["Balanced", "Data Saver", "Quality"])
+    }
+
+    /// §1.6: a migrated custom wallpaper is drawn by the screen background at 30 %.
+    func testCustomBackgroundRendersAtThirtyPercent() throws {
+        let legacy = try JSONDecoder().decode(AppSettings.self, from: Data(
+            #"{"catalogWallpaperEnabled":true,"catalogWallpaperFilename":"a.jpg"}"#.utf8))
+        let background = OpenNOWScreenBackground(settings: legacy)
+        XCTAssertEqual(background.style, .custom)
+        XCTAssertEqual(background.customFilename, "a.jpg")
+        XCTAssertEqual(background.imageOpacity, 0.30, accuracy: 0.0001)
+        XCTAssertEqual(OpenNOWScreenBackground(settings: .default).imageOpacity, 0.30, accuracy: 0.0001)
+    }
+
     func testDefaultTouchLayoutResetPreservesOtherPreferencesAndProfiles() {
         var settings = AppSettings.default
         var layout = TouchControlLayout.standard
