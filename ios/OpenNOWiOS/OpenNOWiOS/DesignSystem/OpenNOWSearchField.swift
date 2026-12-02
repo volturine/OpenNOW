@@ -92,15 +92,32 @@ struct OpenNOWSearchField: View {
     }
 
     private func filterButton(_ action: @escaping () -> Void) -> some View {
+        OpenNOWFieldButton(glyph: .sliders, accessibilityLabel: "Filters", showsDot: isFilterActive, action: action)
+            .accessibilityValue(isFilterActive ? "Active" : "")
+    }
+}
+
+/// A 44 × 44 square that sits beside a search field and matches it (`fieldFill`, seam, radius
+/// 10): the field's own filter button, and page actions such as Library's Add Game.
+/// `showsDot` adds the `focus` dot that marks active filters.
+struct OpenNOWFieldButton: View {
+    let glyph: OpenNOWGlyph
+    let accessibilityLabel: String
+    var showsDot = false
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
         let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous)
-        return Button(action: action) {
-            OpenNOWIcon(.sliders, size: 18)
+        Button(action: action) {
+            OpenNOWIcon(glyph, size: 18)
                 .foregroundStyle(theme.label)
                 .frame(width: 44, height: 44)
                 .background(theme.fieldFill, in: shape)
                 .overlay(shape.strokeBorder(theme.seam, lineWidth: 1))
                 .overlay(alignment: .topTrailing) {
-                    if isFilterActive {
+                    if showsDot {
                         Circle()
                             .fill(theme.focus)
                             .frame(width: 8, height: 8)
@@ -111,7 +128,6 @@ struct OpenNOWSearchField: View {
                 .openNowInteractive(shape)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Filters")
-        .accessibilityValue(isFilterActive ? "Active" : "")
+        .accessibilityLabel(accessibilityLabel)
     }
 }

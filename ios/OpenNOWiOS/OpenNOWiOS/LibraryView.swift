@@ -1,58 +1,79 @@
 import SwiftUI
 
+/// Library (§6.2): the header counts the games the grid is showing; under it the search row
+/// (search field, the filter button that opens `CatalogFilterSheet`, Add Game), the collection
+/// chips with their counts, then a poster grid, or a list at accessibility text sizes or when
+/// the list layout is chosen.
 struct LibraryView: View {
     @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.openNowSearchRequest) private var searchRequest
+    @Environment(\.openNowTabReselection) private var reselection
     @StateObject private var presentation = LibraryPresentationModel()
-    @State private var criteria = LibraryScreenCriteria()
-    @State private var layout = LibraryLayout.grid
+    @State private var criteria: LibraryScreenCriteria
+    @State private var layout = CatalogLayout.grid
     @State private var showingFilters = false
     @State private var showingAddGame = false
     @State private var pendingLaunchRequest: GameLaunchRequest?
     @State private var selectedGameForDetails: CloudGame?
     @State private var selectedGameForLauncher: CloudGame?
-    @State private var isSearchPresented = false
-    @Environment(\.openNowSearchRequest) private var searchRequest
-    @Environment(\.openNowTabReselection) private var reselection
+    @FocusState private var searchFocused: Bool
 
-    private var edge: CGFloat { OpenNOWSpacing.screenEdge(sizeClass) }
-    private var effectiveLayout: LibraryLayout { dynamicTypeSize.isAccessibilitySize ? .list : layout }
+    init(initialCriteria: LibraryScreenCriteria = LibraryScreenCriteria()) {
+        _criteria = State(initialValue: initialCriteria)
+    }
+
+    private var gutter: CGFloat { OpenNOWSpacing.gutter(horizontalSizeClass) }
+    private var effectiveLayout: CatalogLayout { dynamicTypeSize.isAccessibilitySize ? .list : layout }
 
     var body: some View {
         NavigationStack {
             ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: OpenNOWSpacing.xl) {
-                    Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -OpenNOWSpacing.xl)
-                    if store.user == nil {
-                        OpenNOWUnavailableView("Sign In to See Your Library", systemImage: "person.crop.circle")
-                            .frame(maxWidth: .infinity, minHeight: 320)
-                    } else {
-                        libraryHeader
-                        libraryContent
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -12)
+                        if store.user == nil {
+                            OpenNOWEmptyState("Sign In to See Your Library", systemImage: "person.crop.circle") {
+                                EmptyView()
+                            } actions: {
+                                EmptyView()
+                            }
+                            .frame(minHeight: 320)
+                        } else {
+                            if presentation.totalCount > 0, store.catalogError != nil {
+                                CatalogFailureNotice()
+                            }
+                            searchRow
+                            if presentation.totalCount > 0 {
+                                collectionChips
+                            }
+                            libraryContent
+                                .padding(.top, 4)
+                        }
                     }
+                    .padding(.horizontal, gutter)
+                    .padding(.top, 8)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: 1120)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, edge)
-                .padding(.top, OpenNOWSpacing.sm)
-                .padding(.bottom, OpenNOWSpacing.xl)
-                .frame(maxWidth: 1120)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
+                .scrollDismissesKeyboard(.interactively)
+                .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
+                .onChangeCompat(of: searchRequest) { _ in focusSearch(proxy) }
             }
             .openNowRootPageHeader("Library", subtitle: store.user == nil ? nil : presentation.headerSubtitle)
-            .searchableCompat(text: $criteria.query, isPresented: $isSearchPresented,
-                              placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search your games")
             .refreshable { await store.refreshCatalog() }
             .background {
                 CatalogWallpaperBackdrop(settings: store.settings)
             }
             .sheet(isPresented: $showingAddGame) { AddLibraryGameSheet().environmentObject(store) }
-            .sheet(isPresented: $showingFilters) { filterSheet }
+            .sheet(isPresented: $showingFilters) {
+                CatalogFilterSheet(values: filterValues, options: filterOptions, layout: $layout)
+            }
         }
-        .onChangeCompat(of: searchRequest) { _ in isSearchPresented = true }
         .onAppear { updatePresentation() }
         .onChangeCompat(of: store.catalogRevision) { _ in updatePresentation() }
         .onChangeCompat(of: store.user?.userId) { _ in updatePresentation() }
@@ -68,338 +89,204 @@ struct LibraryView: View {
         .printedWasteLaunchSheet(pendingLaunchRequest: $pendingLaunchRequest)
     }
 
-    private var libraryHeader: some View {
-        VStack(alignment: .leading, spacing: OpenNOWSpacing.lg) {
-            if let session = store.activeSession {
-                currentSession(session)
+    // MARK: Search row and chips
+
+    private var searchRow: some View {
+        HStack(spacing: 8) {
+            OpenNOWSearchField(text: $criteria.query, prompt: "Search your library",
+                               isFilterActive: criteria.hasFilters, focus: $searchFocused) {
+                showingFilters = true
             }
-
-            if presentation.totalCount > 0, store.catalogError != nil {
-                CatalogFailureNotice()
+            if presentation.isUpdating || store.isLoadingGames {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(theme.textMuted)
+                    .accessibilityLabel("Updating library")
             }
-
-            if dynamicTypeSize.isAccessibilitySize {
-                collectionPicker.pickerStyle(.menu)
-            } else {
-                collectionPicker.pickerStyle(.segmented)
-            }
-
-            HStack(spacing: OpenNOWSpacing.sm) {
-                VStack(alignment: .leading, spacing: OpenNOWSpacing.xs) {
-                    Text(criteria.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                         ? (criteria.favoritesOnly ? "Favorites" : "Your Games") : "Search Results")
-                        .font(OpenNOWFont.sectionHead)
-                        .foregroundStyle(OpenNOWPalette.textPrimary)
-                    Text(presentation.countLabel)
-                        .font(.subheadline)
-                        .foregroundStyle(OpenNOWPalette.textMuted)
-                }
-
-                Spacer(minLength: OpenNOWSpacing.sm)
-
-                if presentation.isUpdating || store.isLoadingGames {
-                    ProgressView().controlSize(.small).accessibilityLabel("Updating library")
-                }
-
-                Button { showingFilters = true } label: {
-                    Image(systemName: criteria.hasFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                        .font(.title3)
-                        .minimumHitTarget()
-                }
-                .accessibilityLabel("Filter Library")
-                .accessibilityValue(criteria.hasFilters ? "Filters active" : "No filters")
-                libraryOptions
-                // Here rather than in the header, whose trailing room belongs to the session
-                // and profile chips.
-                Button { showingAddGame = true } label: {
-                    Image(systemName: "plus")
-                        .font(.title3)
-                        .minimumHitTarget()
-                }
-                .accessibilityLabel("Add Game")
-            }
-
-            if presentation.stores.count > 1 || criteria.storefront != nil {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: OpenNOWSpacing.sm) {
-                        launcherChip(nil, title: "All Launchers")
-                        ForEach(filterOptions(presentation.stores, selected: criteria.storefront), id: \.self) { storefront in
-                            launcherChip(storefront, title: storeDisplayName(storefront))
-                        }
-                    }
-                }
-                .accessibilityLabel("Filter by launcher")
-            }
-
-            if criteria.genre != nil || criteria.platform != nil || criteria.touchOnly {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: OpenNOWSpacing.sm) {
-                        if let genre = criteria.genre {
-                            filterChip(genre) { criteria.genre = nil }
-                        }
-                        if let platform = criteria.platform {
-                            filterChip(platform) { criteria.platform = nil }
-                        }
-                        if criteria.touchOnly {
-                            filterChip("Touch controls") { criteria.touchOnly = false }
-                        }
-                        Button("Clear Filters") { criteria.clearFilters() }
-                            .font(.subheadline)
-                            .minimumHitTarget()
-                    }
-                }
-            }
+            OpenNOWFieldButton(glyph: .plus, accessibilityLabel: "Add Game") { showingAddGame = true }
         }
     }
 
-    private var collectionPicker: some View {
-        Picker("Library collection", selection: $criteria.favoritesOnly) {
-            Text("All Games").tag(false)
-            Text("Favorites").tag(true)
+    /// "All", "Favourites", then one chip per store in the library (§6.2). Each count is what
+    /// the grid would show with that chip chosen, so the chosen chip's count is the header's.
+    private var collectionChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(collections, id: \.self) { collection in
+                    OpenNOWChip(collection.title, count: presentation.counts.count(for: collection),
+                                store: collection.storeMark, isSelected: criteria.isShowing(collection)) {
+                        criteria = criteria.showing(collection)
+                    }
+                }
+            }
+            .padding(.horizontal, gutter)
+        }
+        .padding(.horizontal, -gutter)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Collections")
+    }
+
+    private var collections: [LibraryCollection] {
+        var stores = presentation.stores
+        if let selected = criteria.storefront, !stores.contains(selected) { stores.append(selected) }
+        return [.all, .favourites] + stores.map(LibraryCollection.store)
+    }
+
+    // MARK: Filter sheet
+
+    private var filterValues: Binding<CatalogFilterValues<LibraryOrder>> {
+        Binding {
+            CatalogFilterValues(sort: criteria.order, store: criteria.storefront, genre: criteria.genre,
+                                platform: criteria.platform, touchOnly: criteria.touchOnly)
+        } set: { values in
+            var updated = criteria
+            // A store chosen here is the same choice as its chip, which shows the whole library.
+            if values.store != nil, values.store != updated.storefront { updated.favoritesOnly = false }
+            updated.order = values.sort
+            updated.storefront = values.store
+            updated.genre = values.genre
+            updated.platform = values.platform
+            updated.touchOnly = values.touchOnly
+            criteria = updated
         }
     }
+
+    private var filterOptions: CatalogFilterOptions<LibraryOrder> {
+        CatalogFilterOptions(
+            sorts: LibraryOrder.allCases.map { OpenNOWOption(value: $0, label: $0.title) },
+            defaultSort: LibraryScreenCriteria().order,
+            stores: presentation.stores.map {
+                CatalogFilterChoice(id: $0, title: storeDisplayName($0), store: $0,
+                                    count: presentation.counts.stores[$0] ?? 0)
+            },
+            genres: presentation.genres.map { CatalogFilterChoice(id: $0, title: $0) },
+            platforms: presentation.platforms.map { CatalogFilterChoice(id: $0, title: $0) },
+            offersTouchFilter: true
+        )
+    }
+
+    // MARK: Content
 
     @ViewBuilder
     private var libraryContent: some View {
         if presentation.totalCount == 0 && (store.isLoadingGames || presentation.isUpdating) {
             loadingLibrary
         } else if presentation.totalCount == 0, let error = store.catalogError {
-            OpenNOWUnavailableView("Couldn’t Load Your Library", systemImage: "wifi.exclamationmark") {
+            OpenNOWEmptyState("Couldn’t Load Your Library", systemImage: "wifi.exclamationmark") {
                 Text(error)
             } actions: {
                 Button(recoveryTitle, action: recoverLibrary)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.openNowPrimary)
             }
-            .frame(maxWidth: .infinity, minHeight: 300)
+            .frame(minHeight: 300)
         } else if presentation.items.isEmpty {
             emptyLibrary
         } else if effectiveLayout == .grid {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 160 : 136, maximum: 220), spacing: OpenNOWSpacing.lg, alignment: .top)],
-                alignment: .leading,
-                spacing: OpenNOWSpacing.xl
-            ) {
+            LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
                 ForEach(presentation.items) { item in
-                    gameTile(item)
+                    CatalogPosterCard(
+                        game: item.game,
+                        qaSource: "library",
+                        onOpenDetails: { selectedGameForDetails = $0 },
+                        onPlay: launchFromCard,
+                        onChooseLauncher: { selectedGameForLauncher = $0 }
+                    )
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Games")
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(presentation.items) { item in
-                    gameTile(item)
-                        .padding(.vertical, OpenNOWSpacing.md)
-                    Divider().padding(.leading, 76)
+                    LibraryGameRow(
+                        item: item,
+                        onDetails: { selectedGameForDetails = item.game },
+                        onPlay: { launchFromCard(item.game) },
+                        onFavorite: { store.toggleFavorite(item.game) },
+                        onChooseLauncher: { selectedGameForLauncher = item.game }
+                    )
+                    .equatable()
+                    OpenNOWRowDivider()
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Games")
         }
     }
 
-    private func gameTile(_ item: LibraryGameItem) -> some View {
-        LibraryGameTile(
-            item: item,
-            layout: effectiveLayout,
-            onDetails: { selectedGameForDetails = item.game },
-            onPlay: { launchFromCard(item.game) },
-            onFavorite: { store.toggleFavorite(item.game) },
-            onChooseLauncher: { selectedGameForLauncher = item.game }
-        )
-        .equatable()
+    /// Three columns on an iPhone in portrait; adaptive columns in landscape (104–132 pt, §4.4)
+    /// and on iPad (from 132 pt).
+    private var gridColumns: [GridItem] {
+        let spacing = OpenNOWSpacing.shelfGap(horizontalSizeClass)
+        if verticalSizeClass == .compact {
+            return [GridItem(.adaptive(minimum: 104, maximum: 132), spacing: spacing, alignment: .top)]
+        }
+        if horizontalSizeClass == .regular {
+            return [GridItem(.adaptive(minimum: 132, maximum: 176), spacing: spacing, alignment: .top)]
+        }
+        return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: 3)
     }
 
     private var loadingLibrary: some View {
-        VStack(alignment: .leading, spacing: OpenNOWSpacing.lg) {
-            Text("Loading your games…")
-                .font(.subheadline)
-                .foregroundStyle(OpenNOWPalette.textMuted)
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: sizeClass == .regular ? 160 : 136, maximum: 220), spacing: OpenNOWSpacing.lg)],
-                spacing: OpenNOWSpacing.xl
-            ) {
-                ForEach(0..<6, id: \.self) { _ in
-                    VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
-                        RoundedRectangle(cornerRadius: OpenNOWRadius.md)
-                            .fill(OpenNOWPalette.surfaceInset)
-                            .aspectRatio(2.0 / 3.0, contentMode: .fit)
-                        RoundedRectangle(cornerRadius: OpenNOWRadius.xs)
-                            .fill(OpenNOWPalette.surfaceInset)
-                            .frame(height: 14)
-                            .padding(.trailing, 24)
-                    }
-                    .accessibilityHidden(true)
-                }
+        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 16) {
+            ForEach(0..<9, id: \.self) { _ in
+                OpenNOWPosterSkeleton()
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Loading your games")
     }
 
     private var emptyLibrary: some View {
-        OpenNOWUnavailableView(emptyTitle, systemImage: emptySymbol) {
+        OpenNOWEmptyState(emptyTitle, systemImage: emptySymbol) {
             Text(emptyDescription)
         } actions: {
-            if criteria.isNarrowed {
-                Button(criteria.favoritesOnly && !criteria.hasFilters && criteria.query.isEmpty ? "Show All Games" : "Clear Search and Filters") {
-                    criteria.clearNarrowing()
+            VStack(spacing: 10) {
+                if criteria.isNarrowed {
+                    Button(criteria.favoritesOnly && !criteria.hasFilters && criteria.query.isEmpty
+                           ? "Show All Games" : "Clear Search and Filters") {
+                        criteria.clearNarrowing()
+                    }
+                    .buttonStyle(.openNowPrimary)
+                } else if store.accountConnectors.contains(where: \.isLinked) {
+                    Button("Refresh Library") { Task { await store.refreshCatalog() } }
+                        .buttonStyle(.openNowPrimary)
+                    Button("Add a Game") { showingAddGame = true }
+                        .buttonStyle(.openNowSecondary)
+                } else {
+                    Button("Link a Game Store") { store.pendingSettingsRoute = .account }
+                        .buttonStyle(.openNowPrimary)
+                    Button("Add a Game") { showingAddGame = true }
+                        .buttonStyle(.openNowSecondary)
                 }
-                .buttonStyle(.borderedProminent)
-            } else if store.accountConnectors.contains(where: \.isLinked) {
-                Button("Refresh Library") { Task { await store.refreshCatalog() } }
-                    .buttonStyle(.borderedProminent)
-                Button("Add a Game") { showingAddGame = true }
-                    .buttonStyle(.bordered)
-            } else {
-                Button("Link a Game Store") { store.pendingSettingsRoute = .account }
-                    .buttonStyle(.borderedProminent)
-                Button("Add a Game") { showingAddGame = true }
-                    .buttonStyle(.bordered)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 300)
+        .frame(minHeight: 300)
     }
 
     private var emptyTitle: String {
         if !criteria.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "No Games Found" }
         if criteria.hasFilters { return "No Games Match These Filters" }
-        if criteria.favoritesOnly { return "No Favorites Yet" }
+        if criteria.favoritesOnly { return "No Favourites Yet" }
         return "Make This Library Yours"
     }
 
     private var emptySymbol: String {
         if !criteria.query.isEmpty { return "magnifyingglass" }
         if criteria.hasFilters { return "line.3.horizontal.decrease.circle" }
-        return criteria.favoritesOnly ? "heart" : "gamecontroller"
+        return criteria.favoritesOnly ? "star" : "gamecontroller"
     }
 
     private var emptyDescription: String {
         if !criteria.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return "Try another title, or clear your filters to search all the games in your library."
         }
-        if criteria.hasFilters { return "Try a different launcher or remove a filter to see more of your games." }
-        if criteria.favoritesOnly { return "Add a favorite from a game’s details or its touch-and-hold menu. It’ll be waiting here." }
+        if criteria.hasFilters { return "Try a different store or remove a filter to see more of your games." }
+        if criteria.favoritesOnly { return "Pin a game to Home from its details or its touch-and-hold menu. It’ll be waiting here." }
         if store.accountConnectors.contains(where: \.isLinked) {
             return "Your linked stores haven’t returned any owned games yet. Refresh your library, or add a game manually."
         }
         return "Link your game stores to bring your owned games together, or add a GeForce NOW game manually."
-    }
-
-    private var libraryOptions: some View {
-        Menu {
-            Picker("Sort By", selection: $criteria.order) {
-                ForEach(LibraryOrder.allCases) { order in
-                    Label(order.title, systemImage: order.symbol).tag(order)
-                }
-            }
-            if !dynamicTypeSize.isAccessibilitySize {
-                Picker("View As", selection: $layout) {
-                    Label("Grid", systemImage: "square.grid.2x2").tag(LibraryLayout.grid)
-                    Label("List", systemImage: "list.bullet").tag(LibraryLayout.list)
-                }
-            }
-        } label: {
-            Image(systemName: "arrow.up.arrow.down")
-                .font(.title3)
-                .minimumHitTarget()
-        }
-        .accessibilityLabel("Library Sort and View")
-        .accessibilityValue("\(criteria.order.title), \(effectiveLayout == .grid ? "Grid" : "List")")
-    }
-
-    private func launcherChip(_ storefront: String?, title: String) -> some View {
-        let selected = criteria.storefront == storefront
-        return Button {
-            criteria.storefront = storefront
-        } label: {
-            Text(title)
-                .font(.subheadline.weight(selected ? .semibold : .regular))
-                .foregroundStyle(selected ? OpenNOWPalette.textPrimary : OpenNOWPalette.textMuted)
-                .padding(.horizontal, OpenNOWSpacing.md)
-                .frame(minHeight: OpenNOWSpacing.hitTarget)
-                .background(selected ? OpenNOWPalette.surfaceInset : .clear, in: Capsule())
-                .overlay(Capsule().strokeBorder(selected ? OpenNOWPalette.hairline : .clear, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func filterChip(_ title: String, remove: @escaping () -> Void) -> some View {
-        Button(action: remove) {
-            Label(title, systemImage: "xmark.circle.fill")
-                .font(.subheadline)
-                .minimumHitTarget()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Remove \(title) filter")
-    }
-
-    private var filterSheet: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Launcher", selection: optionalBinding($criteria.storefront)) {
-                        Text("All Launchers").tag("")
-                        ForEach(filterOptions(presentation.stores, selected: criteria.storefront), id: \.self) { Text(storeDisplayName($0)).tag($0) }
-                    }
-                    Toggle("Touch controls", isOn: $criteria.touchOnly)
-                } footer: {
-                    Text("Touch controls shows games whose catalog lists native touchscreen support.")
-                }
-                Section("Game Details") {
-                    Picker("Genre", selection: optionalBinding($criteria.genre)) {
-                        Text("All Genres").tag("")
-                        ForEach(filterOptions(presentation.genres, selected: criteria.genre), id: \.self) { Text($0).tag($0) }
-                    }
-                    if presentation.platforms.count > 1 || criteria.platform != nil {
-                        Picker("Platform", selection: optionalBinding($criteria.platform)) {
-                            Text("All Platforms").tag("")
-                            ForEach(filterOptions(presentation.platforms, selected: criteria.platform), id: \.self) { Text($0).tag($0) }
-                        }
-                    }
-                }
-                if criteria.hasFilters {
-                    Section { Button("Reset Filters") { criteria.clearFilters() } }
-                }
-            }
-            .navigationTitle("Filter Library")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showingFilters = false }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-
-    private func currentSession(_ session: ActiveSession) -> some View {
-        let state = SessionScreenPresentation(session: session, availability: store.sessionAvailability, isStreaming: store.streamSession != nil)
-        return Button { store.jumpBackToSession() } label: {
-            HStack(spacing: OpenNOWSpacing.md) {
-                GameArtworkView(game: session.game, iconSize: 20)
-                    .frame(width: 46, height: 62)
-                    .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.sm))
-                VStack(alignment: .leading, spacing: OpenNOWSpacing.xs) {
-                    Text(session.game.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(OpenNOWPalette.textPrimary)
-                        .lineLimit(2)
-                    Text(state.status)
-                        .font(.caption)
-                        .foregroundStyle(OpenNOWPalette.textMuted)
-                }
-                Spacer(minLength: OpenNOWSpacing.sm)
-                if state.isChecking {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: state.symbol).font(.title2)
-                }
-            }
-            .padding(OpenNOWSpacing.md)
-            .openNowCard(bordered: true)
-        }
-        .buttonStyle(.plain)
-        .disabled(state.isChecking || store.isEndingSession)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(session.game.title), \(state.status)")
-        .accessibilityHint(state.actionTitle)
     }
 
     private var recoveryTitle: String {
@@ -415,13 +302,12 @@ struct LibraryView: View {
         }
     }
 
-    private func optionalBinding(_ value: Binding<String?>) -> Binding<String> {
-        Binding(get: { value.wrappedValue ?? "" }, set: { value.wrappedValue = $0.isEmpty ? nil : $0 })
-    }
-
-    private func filterOptions(_ options: [String], selected: String?) -> [String] {
-        guard let selected, !options.contains(selected) else { return options }
-        return options + [selected]
+    /// The pill's Search (and Home's, which comes here): back to the top, where the field is,
+    /// then focus it once the scroll has started.
+    private func focusSearch(_ proxy: ScrollViewProxy) {
+        guard store.user != nil else { return }
+        OpenNOWScrollTop.scroll(proxy)
+        DispatchQueue.main.async { searchFocused = true }
     }
 
     private func updatePresentation() {
@@ -442,9 +328,24 @@ struct LibraryView: View {
     }
 }
 
-private enum LibraryLayout: Hashable {
-    case grid
-    case list
+/// A Library chip: the whole library, the pinned set, or one store's games.
+enum LibraryCollection: Hashable, Sendable {
+    case all
+    case favourites
+    case store(String)
+
+    var title: String {
+        switch self {
+        case .all: return "All"
+        case .favourites: return "Favourites"
+        case let .store(id): return storeDisplayName(id)
+        }
+    }
+
+    var storeMark: String? {
+        if case let .store(id) = self { return id }
+        return nil
+    }
 }
 
 enum LibraryOrder: String, CaseIterable, Identifiable, Hashable, Sendable {
@@ -478,6 +379,42 @@ struct LibraryScreenCriteria: Equatable, Sendable {
         clearFilters()
         query = ""
         favoritesOnly = false
+    }
+
+    /// These criteria with a chip chosen. Chips are one choice: All clears the favourites and
+    /// store narrowing, Favourites shows the pinned set from every store, a store shows all of
+    /// that store's games. Search, genre, platform and touch filters are kept.
+    func showing(_ collection: LibraryCollection) -> LibraryScreenCriteria {
+        var criteria = self
+        switch collection {
+        case .all:
+            criteria.favoritesOnly = false
+            criteria.storefront = nil
+        case .favourites:
+            criteria.favoritesOnly = true
+            criteria.storefront = nil
+        case let .store(id):
+            criteria.favoritesOnly = false
+            criteria.storefront = id
+        }
+        return criteria
+    }
+
+    func isShowing(_ collection: LibraryCollection) -> Bool { showing(collection) == self }
+}
+
+/// What each Library chip would show under the current search and filters.
+struct LibraryCollectionCounts: Equatable, Sendable {
+    var all = 0
+    var favourites = 0
+    var stores: [String: Int] = [:]
+
+    func count(for collection: LibraryCollection) -> Int {
+        switch collection {
+        case .all: return all
+        case .favourites: return favourites
+        case let .store(id): return stores[id] ?? 0
+        }
     }
 }
 
@@ -543,17 +480,12 @@ struct LibraryCatalogIndex: Sendable {
     }
 
     func items(matching criteria: LibraryScreenCriteria, favoriteIDs: Set<String>) throws -> [LibraryGameItem] {
-        let terms = criteria.query.split(whereSeparator: \.isWhitespace).map(String.init)
+        let terms = Self.searchTerms(criteria)
         var matches: [LibraryGameItem] = []
         for entry in entries {
             try Task.checkCancellation()
             let favorite = favoriteIDs.contains(entry.game.id)
-            guard !criteria.favoritesOnly || favorite,
-                  !criteria.touchOnly || entry.supportsTouch,
-                  criteria.storefront.map({ entry.storefronts.contains($0) }) ?? true,
-                  criteria.genre.map({ entry.game.genre == $0 }) ?? true,
-                  criteria.platform.map({ entry.game.platform == $0 }) ?? true,
-                  terms.allSatisfy({ entry.searchableText.localizedCaseInsensitiveContains($0) }) else { continue }
+            guard Self.entry(entry, favorite: favorite, matches: criteria, terms: terms) else { continue }
             matches.append(LibraryGameItem(entry: entry, isFavorite: favorite))
         }
         var comparisons = 0
@@ -566,6 +498,37 @@ struct LibraryCatalogIndex: Sendable {
             return $0.game.title.localizedCaseInsensitiveCompare($1.game.title) == .orderedAscending
         }
     }
+
+    /// Each chip's count, from the same test `items(matching:)` uses with that chip chosen.
+    func collectionCounts(matching criteria: LibraryScreenCriteria, favoriteIDs: Set<String>) throws
+        -> LibraryCollectionCounts {
+        let base = criteria.showing(.all)
+        let terms = Self.searchTerms(base)
+        var counts = LibraryCollectionCounts()
+        for entry in entries {
+            try Task.checkCancellation()
+            let favorite = favoriteIDs.contains(entry.game.id)
+            guard Self.entry(entry, favorite: favorite, matches: base, terms: terms) else { continue }
+            counts.all += 1
+            if favorite { counts.favourites += 1 }
+            for store in Set(entry.storefronts) { counts.stores[store, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    private static func searchTerms(_ criteria: LibraryScreenCriteria) -> [String] {
+        criteria.query.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    private static func entry(_ entry: LibraryCatalogEntry, favorite: Bool, matches criteria: LibraryScreenCriteria,
+                              terms: [String]) -> Bool {
+        (!criteria.favoritesOnly || favorite)
+            && (!criteria.touchOnly || entry.supportsTouch)
+            && (criteria.storefront.map { entry.storefronts.contains($0) } ?? true)
+            && (criteria.genre.map { entry.game.genre == $0 } ?? true)
+            && (criteria.platform.map { entry.game.platform == $0 } ?? true)
+            && terms.allSatisfy { entry.searchableText.localizedCaseInsensitiveContains($0) }
+    }
 }
 
 @MainActor
@@ -575,6 +538,9 @@ private final class LibraryPresentationModel: ObservableObject {
     @Published private(set) var stores: [String] = []
     @Published private(set) var genres: [String] = []
     @Published private(set) var platforms: [String] = []
+    @Published private(set) var counts = LibraryCollectionCounts()
+    /// Whether `items` came from criteria that narrow the library.
+    @Published private(set) var isNarrowed = false
     @Published private(set) var isUpdating = true
 
     private struct Key: Equatable {
@@ -587,6 +553,7 @@ private final class LibraryPresentationModel: ObservableObject {
     private struct Calculation: Sendable {
         let index: LibraryCatalogIndex
         let items: [LibraryGameItem]
+        let counts: LibraryCollectionCounts
     }
 
     private var key: Key?
@@ -596,17 +563,12 @@ private final class LibraryPresentationModel: ObservableObject {
     private var generation = UUID()
     private var computation: Task<Calculation, Error>?
 
-    var countLabel: String {
-        if isUpdating && totalCount == 0 { return "Gathering your games" }
-        return items.count == 1 ? "1 game" : "\(items.count) games"
-    }
-
     /// The header subtitle, counted from the same `items` the grid shows (§4.4): "N games", or
-    /// "N of M games" while a search or filter narrows the library. Nil until the first count.
+    /// "N of M games" while a search, chip or filter narrows the library. Nil until the first count.
     var headerSubtitle: String? {
         if isUpdating && totalCount == 0 { return nil }
-        if items.count == totalCount { return countLabel }
-        return "\(items.count) of \(totalCount) games"
+        if isNarrowed { return "\(items.count) of \(totalCount) \(totalCount == 1 ? "game" : "games")" }
+        return items.count == 1 ? "1 game" : "\(items.count) games"
     }
 
     func update(games: [CloudGame], sourceRevision: UUID, accountID: String?, favoriteIDs: [String], criteria: LibraryScreenCriteria) {
@@ -626,14 +588,18 @@ private final class LibraryPresentationModel: ObservableObject {
             stores = []
             genres = []
             platforms = []
+            counts = LibraryCollectionCounts()
+            isNarrowed = false
         }
         isUpdating = true
         let reusableIndex = indexedRevision == sourceRevision && indexedAccountID == accountID ? index : nil
         let computation = Task.detached(priority: .userInitiated) {
             let index = try reusableIndex ?? LibraryCatalogIndex(games: games)
-            let items = try index.items(matching: criteria, favoriteIDs: Set(favoriteIDs))
+            let favorites = Set(favoriteIDs)
+            let items = try index.items(matching: criteria, favoriteIDs: favorites)
+            let counts = try index.collectionCounts(matching: criteria, favoriteIDs: favorites)
             try Task.checkCancellation()
-            return Calculation(index: index, items: items)
+            return Calculation(index: index, items: items, counts: counts)
         }
         self.computation = computation
         Task { [weak self] in
@@ -644,6 +610,8 @@ private final class LibraryPresentationModel: ObservableObject {
                 self.indexedRevision = sourceRevision
                 self.indexedAccountID = accountID
                 self.items = result.items
+                self.counts = result.counts
+                self.isNarrowed = criteria.isNarrowed
                 self.totalCount = result.index.entries.count
                 self.stores = result.index.stores
                 self.genres = result.index.genres
@@ -667,7 +635,11 @@ private final class LibraryPresentationModel: ObservableObject {
     deinit { computation?.cancel() }
 }
 
-private struct LibraryGameTile: View, Equatable {
+/// A Library game in the list layout, used at accessibility text sizes or when List is chosen:
+/// 60 × 80 art, the title in `rowTitle` and its stores in `caption` `textMuted`, at least
+/// `rowMinHeight` tall. Like the poster, a tap opens details and the long-press menu holds Play,
+/// Pin to Home / Remove from Home and Choose Launcher.
+private struct LibraryGameRow: View, Equatable {
     @EnvironmentObject private var shortcuts: CatalogControllerShortcutCoordinator
     @Environment(\.gameDetailsTransition) private var transition
     @Environment(\.openNowTheme) private var theme
@@ -677,56 +649,65 @@ private struct LibraryGameTile: View, Equatable {
     @State private var sourceID = UUID()
     @State private var shortcutOwner = UUID()
     let item: LibraryGameItem
-    let layout: LibraryLayout
     let onDetails: () -> Void
     let onPlay: () -> Void
     let onFavorite: () -> Void
     let onChooseLauncher: () -> Void
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item && lhs.layout == rhs.layout }
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item }
 
     private var isFocused: Bool { focused || legacyFocused }
     private var canPlay: Bool { OpenNOWPlatform.supportsEmbeddedStreamer && !item.game.launchOptions.isEmpty }
 
     var body: some View {
         Button(action: openDetails) {
-            Group {
-                if layout == .grid {
-                    VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
-                        artwork.aspectRatio(2.0 / 3.0, contentMode: .fit)
-                        caption
-                    }
-                } else {
-                    HStack(spacing: OpenNOWSpacing.lg) {
-                        artwork.frame(width: 60, height: 80)
-                        caption
-                        Spacer(minLength: OpenNOWSpacing.sm)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(OpenNOWPalette.textFaint)
+            HStack(spacing: 14) {
+                artwork
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.game.title)
+                        .font(.openNow.rowTitle)
+                        .foregroundStyle(theme.label)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !item.entry.subtitle.isEmpty {
+                        Text(item.entry.subtitle)
+                            .font(.openNow.caption)
+                            .foregroundStyle(theme.textMuted)
+                            .multilineTextAlignment(.leading)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if item.isFavorite {
+                    OpenNOWIcon(.star, size: 14, relativeTo: .caption)
+                        .foregroundStyle(theme.textMuted)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(theme.textMuted)
+                    .accessibilityHidden(true)
             }
+            .padding(.vertical, 10)
+            .frame(minHeight: OpenNOWSpacing.rowMinHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .controllerFocusableCompat(fallbackActivation: openDetails, onLegacyFocusChange: { legacyFocused = $0 })
         .focused($focused)
         .accessibilityLabel(item.game.title)
-        .accessibilityValue([item.entry.subtitle, item.isFavorite ? "Favorite" : nil, item.entry.supportsTouch ? "Touch controls" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue([item.entry.subtitle, item.isFavorite ? "pinned" : nil,
+                             item.entry.supportsTouch ? "Touch controls" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint("Opens game details")
         .contextMenu {
             if canPlay {
                 Button(action: onPlay) { Label("Play", systemImage: "play.fill") }
-                if item.game.launchOptions.count > 1 {
-                    Button(action: onChooseLauncher) { Label("Choose Launcher", systemImage: "rectangle.stack") }
-                }
             }
             Button(action: onFavorite) {
                 Label(item.isFavorite ? "Remove from Home" : "Pin to Home",
                       systemImage: item.isFavorite ? "star.slash" : "star")
             }
-            Button(action: openDetails) { Label("Game Details", systemImage: "info.circle") }
+            if canPlay, item.game.launchOptions.count > 1 {
+                Button(action: onChooseLauncher) { Label("Choose Launcher", systemImage: "rectangle.stack") }
+            }
         }
         .onChangeCompat(of: isFocused) { registerShortcuts($0) }
         .onChangeCompat(of: shortcuts.isEnabled) { registerShortcuts($0 && isFocused) }
@@ -734,44 +715,15 @@ private struct LibraryGameTile: View, Equatable {
     }
 
     private var artwork: some View {
-        GameArtworkView(game: item.game, iconSize: layout == .grid ? 38 : 20)
-            .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.md, style: .continuous))
-            .gameDetailsArtworkSource(id: sourceID, cornerRadius: OpenNOWRadius.md)
-            .overlay(alignment: .topTrailing) {
-                if item.isFavorite && layout == .grid {
-                    Image(systemName: "heart.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(8)
-                        .background(.black.opacity(0.72), in: Circle())
-                        .padding(8)
-                        .accessibilityHidden(true)
-                }
-            }
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous)
+        return GameArtworkView(game: item.game, iconSize: 20)
+            .frame(width: 60, height: 80)
+            .clipShape(shape)
+            .gameDetailsArtworkSource(id: sourceID, cornerRadius: OpenNOWRadius.control)
             .overlay {
-                RoundedRectangle(cornerRadius: OpenNOWRadius.md, style: .continuous)
-                    .strokeBorder(isFocused ? theme.focus : OpenNOWPalette.hairline, lineWidth: isFocused ? 2 : 0.5)
+                shape.strokeBorder(isFocused ? theme.focus : theme.seam, lineWidth: isFocused ? 2 : 1)
             }
-            .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isFocused)
-    }
-
-    private var caption: some View {
-        VStack(alignment: .leading, spacing: OpenNOWSpacing.xs) {
-            Text(item.game.title)
-                .font(layout == .grid ? .subheadline.weight(.semibold) : .headline)
-                .foregroundStyle(OpenNOWPalette.textPrimary)
-                .lineLimit(layout == .grid ? 2 : nil)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if !item.entry.subtitle.isEmpty {
-                Text(item.entry.subtitle)
-                    .font(.caption)
-                    .foregroundStyle(OpenNOWPalette.textMuted)
-                    .lineLimit(layout == .grid ? 1 : nil)
-                    .multilineTextAlignment(.leading)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(OpenNOWMotionToken.focus.animation(reduceMotion: reduceMotion), value: isFocused)
     }
 
     private func openDetails() {
@@ -785,9 +737,12 @@ private struct LibraryGameTile: View, Equatable {
     }
 }
 
+/// Add a game by name, GeForce NOW link or app ID, and remove ones added before. Drawn on
+/// `shell` with `panel` rows and the redesign type, like the restyled Settings pages.
 private struct AddLibraryGameSheet: View {
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openNowTheme) private var theme
     @State private var input = ""
     @State private var title = ""
     @State private var storefront = "STEAM"
@@ -795,6 +750,8 @@ private struct AddLibraryGameSheet: View {
     @State private var isLookingUp = false
     @State private var error: String?
     @State private var gameToRemove: CloudGame?
+
+    private var canFind: Bool { !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLookingUp }
 
     var body: some View {
         NavigationStack {
@@ -816,57 +773,96 @@ private struct AddLibraryGameSheet: View {
                     } label: {
                         HStack {
                             Text("Find Game")
+                                .font(.openNow.button)
+                                .foregroundStyle(canFind ? theme.focus : theme.textMuted)
                             if isLookingUp { Spacer(); ProgressView() }
                         }
                     }
-                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isLookingUp)
+                    .disabled(!canFind)
                 } header: {
-                    Text("Find a Game")
+                    OpenNOWSectionHeader("Find a Game")
                 } footer: {
                     Text("Added games stay in this account’s Library. A GeForce NOW app ID is different from a Steam store ID. NVIDIA still controls game availability.")
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                 }
+                .listRowBackground(theme.panel)
                 if let error {
-                    Section { Text(error).foregroundStyle(.red) }
+                    Section {
+                        Text(error)
+                            .font(.openNow.body)
+                            .foregroundStyle(theme.dangerText)
+                    }
+                    .listRowBackground(theme.panel)
                 }
                 if !results.isEmpty {
-                    Section("Results") {
+                    Section {
                         ForEach(results) { game in
                             Button {
                                 store.addImportedGame(game)
                                 dismiss()
                             } label: {
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(game.title).foregroundStyle(.primary)
-                                        Text(game.platform).font(.caption).foregroundStyle(.secondary)
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(game.title)
+                                            .font(.openNow.rowTitle)
+                                            .foregroundStyle(theme.label)
+                                        Text(game.platform)
+                                            .font(.openNow.caption)
+                                            .foregroundStyle(theme.textMuted)
                                     }
                                     Spacer()
-                                    Image(systemName: "plus.circle")
+                                    OpenNOWIcon(.plus, size: 18)
+                                        .foregroundStyle(theme.focus)
                                 }
+                                .frame(minHeight: OpenNOWSpacing.hitTarget)
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityLabel("Add \(game.title)")
                         }
+                    } header: {
+                        OpenNOWSectionHeader("Results")
                     }
+                    .listRowBackground(theme.panel)
                 }
                 if !store.importedGames.isEmpty {
-                    Section("Added Games") {
+                    Section {
                         ForEach(store.importedGames) { game in
                             HStack {
                                 Text(game.title)
+                                    .font(.openNow.rowTitle)
+                                    .foregroundStyle(theme.label)
                                 Spacer()
                                 Button(role: .destructive) { gameToRemove = game } label: {
                                     Image(systemName: "minus.circle")
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundStyle(theme.dangerText)
                                         .minimumHitTarget()
                                 }
                                 .buttonStyle(.borderless)
                                 .accessibilityLabel("Remove \(game.title) from added games")
                             }
                         }
+                    } header: {
+                        OpenNOWSectionHeader("Added Games")
                     }
+                    .listRowBackground(theme.panel)
                 }
             }
+            .font(.openNow.body)
+            .foregroundStyle(theme.label)
+            .scrollContentBackground(.hidden)
+            .listRowSeparatorTint(theme.seamSoft)
+            .background(theme.shell.ignoresSafeArea())
             .navigationTitle("Add Game")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-            .onChange(of: input) { _ in results = []; error = nil }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }
+                        .font(.openNow.button)
+                }
+            }
+            .onChangeCompat(of: input) { _ in results = []; error = nil }
             .confirmationDialog(
                 "Remove Added Game?",
                 isPresented: Binding(
@@ -885,6 +881,7 @@ private struct AddLibraryGameSheet: View {
                 Text("Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
             }
         }
+        .presentationBackground(theme.shell)
     }
 
     @MainActor private func findGames() async {

@@ -7952,3 +7952,203 @@ extension OpenNOWiOSParityTests {
         XCTAssertFalse(fresh.showFavoriteIconOnGameCards, "the pinned badge stays off by default")
     }
 }
+
+// MARK: - Redesign step 1e: Library and the shared filter sheet
+
+extension OpenNOWiOSParityTests {
+    @MainActor
+    func testLibraryChipCountsMatchTheirFilteredItems() throws {
+        let games = OpenNOWStore.debugStorePreviewGames
+        let index = try LibraryCatalogIndex(games: games)
+        let favorites: Set<String> = [games[3].id, games[0].id]
+        var narrowed = LibraryScreenCriteria()
+        narrowed.genre = "Action"
+        var searched = LibraryScreenCriteria()
+        searched.query = "night"
+        var favouritesFirst = LibraryScreenCriteria()
+        favouritesFirst.favoritesOnly = true
+        for criteria in [LibraryScreenCriteria(), narrowed, searched, favouritesFirst] {
+            let counts = try index.collectionCounts(matching: criteria, favoriteIDs: favorites)
+            let collections = [LibraryCollection.all, .favourites] + index.stores.map(LibraryCollection.store)
+            for collection in collections {
+                let shown = try index.items(matching: criteria.showing(collection), favoriteIDs: favorites)
+                XCTAssertEqual(counts.count(for: collection), shown.count, "\(collection) with \(criteria)")
+                XCTAssertTrue(criteria.showing(collection).isShowing(collection))
+            }
+        }
+        // Chips are one choice; search and the sheet's filters survive a chip change.
+        var criteria = narrowed
+        criteria.query = "a"
+        let epic = criteria.showing(.store("EPIC"))
+        XCTAssertEqual(epic.storefront, "EPIC")
+        XCTAssertFalse(epic.favoritesOnly)
+        XCTAssertEqual(epic.genre, "Action")
+        XCTAssertEqual(epic.query, "a")
+        XCTAssertFalse(epic.isShowing(.all))
+        XCTAssertNil(epic.showing(.favourites).storefront)
+    }
+
+    @MainActor
+    func testLibrarySubtitleMatchesDisplayedCount() async throws {
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        let titles = Set(store.allGames.map(\.title))
+
+        func library(_ criteria: LibraryScreenCriteria = LibraryScreenCriteria()) -> some View {
+            LibraryView(initialCriteria: criteria).environmentObject(store)
+                .environmentObject(CatalogControllerShortcutCoordinator())
+                .openNowTheme(store.settings)
+        }
+
+        struct Shown {
+            var subtitle: (shown: Int, total: Int?)?
+            var posters = 0
+            var chips: [String: Int] = [:]
+            var chipElements: [String: NSObject] = [:]
+        }
+
+        func read(_ host: UIViewController) -> Shown {
+            var shown = Shown()
+            for element in accessibilityElements(in: host.view) {
+                let label = element.accessibilityLabel ?? ""
+                if label.hasPrefix("Library, "), element.accessibilityTraits.contains(.header) {
+                    let numbers = label.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                    shown.subtitle = numbers.first.map { ($0, numbers.count > 1 ? numbers[1] : nil) }
+                } else if element.accessibilityHint == "Opens game details",
+                          titles.contains(String(label.prefix { $0 != "," })) {
+                    shown.posters += 1
+                } else if element.accessibilityTraits.contains(.button),
+                          let comma = label.range(of: ", ", options: .backwards),
+                          let count = Int(label[comma.upperBound...]) {
+                    let title = String(label[..<comma.lowerBound])
+                    shown.chips[title] = count
+                    shown.chipElements[title] = element
+                }
+            }
+            return shown
+        }
+
+        func settle(_ host: UIViewController) async throws {
+            try await Task.sleep(nanoseconds: 700_000_000)
+            host.view.layoutIfNeeded()
+        }
+
+        let (window, host) = try hostInWindow(library(), size: CGSize(width: 393, height: 1400))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await settle(host)
+
+        let all = read(host)
+        let steam = storeDisplayName("STEAM"), epic = storeDisplayName("EPIC")
+        XCTAssertEqual(Set(all.chips.keys), ["All", "Favourites", steam, epic], "chips: \(all.chips)")
+        XCTAssertEqual(all.subtitle?.shown, all.posters, "All: the subtitle counts what the grid shows")
+        XCTAssertNil(all.subtitle?.total, "nothing is narrowed, so there is no \"of\"")
+        XCTAssertEqual(all.chips["All"], all.posters)
+
+        // Each chip, chosen: the header and its own count both equal the posters shown.
+        for chip in ["Favourites", epic, steam, "All"] {
+            let element = try XCTUnwrap(read(host).chipElements[chip], "no \(chip) chip")
+            let expected = try XCTUnwrap(all.chips[chip])
+            XCTAssertTrue(element.accessibilityActivate(), "\(chip) chip did not activate")
+            try await settle(host)
+            let shown = read(host)
+            XCTAssertEqual(shown.posters, expected, "\(chip): the chip's count is what the grid shows")
+            XCTAssertEqual(shown.subtitle?.shown, shown.posters, "\(chip): the subtitle counts the grid")
+            XCTAssertEqual(shown.subtitle?.total, chip == "All" ? nil : all.posters, "\(chip): \(String(describing: shown.subtitle))")
+            XCTAssertTrue(element.accessibilityTraits.contains(.selected) || read(host).chipElements[chip]?
+                .accessibilityTraits.contains(.selected) == true, "\(chip) shows as selected")
+        }
+
+        // A search narrows the grid, the subtitle and every chip's count together.
+        var query = LibraryScreenCriteria()
+        query.query = "Night"
+        let (searchWindow, searchHost) = try hostInWindow(library(query), size: CGSize(width: 393, height: 1400))
+        defer { searchWindow.isHidden = true; searchWindow.rootViewController = nil }
+        try await settle(searchHost)
+        let searched = read(searchHost)
+        XCTAssertEqual(searched.posters, 1)
+        XCTAssertEqual(searched.subtitle?.shown, searched.posters)
+        XCTAssertEqual(searched.subtitle?.total, all.posters)
+        XCTAssertEqual(searched.chips["All"], searched.posters)
+        XCTAssertEqual(searched.chips["Favourites"], 1, "Night Drive is the pinned preview game")
+    }
+
+    @MainActor
+    func testLibraryHasOneFilterEntryPointAndListsAtAccessibilitySizes() async throws {
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        func library(_ size: DynamicTypeSize) -> some View {
+            LibraryView().environmentObject(store)
+                .environmentObject(CatalogControllerShortcutCoordinator())
+                .environment(\.dynamicTypeSize, size)
+                .openNowTheme(store.settings)
+        }
+        func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+
+        let (window, host) = try hostInWindow(library(.large), size: CGSize(width: 393, height: 1400))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        host.view.layoutIfNeeded()
+        let elements = accessibilityElements(in: host.view)
+        let labels = elements.compactMap(\.accessibilityLabel)
+        XCTAssertEqual(labels.filter { $0 == "Filters" }.count, 1, "one filter entry point: \(labels)")
+        for retired in ["Filter Library", "Library Sort and View", "Library collection", "Filter by launcher", "All Launchers"] {
+            XCTAssertFalse(labels.contains(retired), "\(retired) is replaced by the filter sheet and chips")
+        }
+        XCTAssertTrue(descendants(host.view).compactMap { $0 as? UISegmentedControl }.isEmpty,
+                      "no segmented All / Favorites control")
+        XCTAssertTrue(descendants(host.view).compactMap { $0 as? UISearchBar }.isEmpty, "search is the inline field")
+        XCTAssertTrue(labels.contains("Search your library"))
+
+        // Grid rows hold three posters side by side; the list puts one game per row.
+        func posterFrames(_ host: UIViewController) -> [CGRect] {
+            accessibilityElements(in: host.view)
+                .filter { $0.accessibilityHint == "Opens game details" }
+                .map(\.accessibilityFrame)
+        }
+        let gridFrames = posterFrames(host)
+        XCTAssertEqual(Set(gridFrames.map { $0.minY.rounded() }).count, 2, "six posters in two rows of three")
+
+        let (largeWindow, largeHost) = try hostInWindow(library(.accessibility3), size: CGSize(width: 393, height: 3000))
+        defer { largeWindow.isHidden = true; largeWindow.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 700_000_000)
+        largeHost.view.layoutIfNeeded()
+        let listFrames = posterFrames(largeHost)
+        XCTAssertFalse(listFrames.isEmpty)
+        XCTAssertEqual(Set(listFrames.map { $0.minY.rounded() }).count, listFrames.count, "the list has one game per row")
+    }
+
+    @MainActor
+    func testCatalogFilterSheetResetAndLayoutLock() async throws {
+        var values = CatalogFilterValues(sort: LibraryOrder.title, store: "STEAM", genre: "Action")
+        var layout = CatalogLayout.grid
+        let options = CatalogFilterOptions(
+            sorts: LibraryOrder.allCases.map { OpenNOWOption(value: $0, label: $0.title) },
+            defaultSort: .recent,
+            stores: [CatalogFilterChoice(id: "STEAM", title: "Steam", store: "STEAM", count: 6)],
+            genres: [CatalogFilterChoice(id: "Action", title: "Action")],
+            offersTouchFilter: true)
+        let sheet = CatalogFilterSheet(values: Binding(get: { values }, set: { values = $0 }), options: options,
+                                       layout: Binding(get: { layout }, set: { layout = $0 }))
+            .openNowTheme(AppSettings.default)
+        let (window, host) = try hostInWindow(sheet)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        host.view.layoutIfNeeded()
+
+        let elements = accessibilityElements(in: host.view)
+        let labels = elements.compactMap(\.accessibilityLabel)
+        for expected in ["Filter & sort", "Recently Played", "Title", "All stores", "Steam, 6", "All genres", "Action",
+                         "Touch controls", "Grid", "List", "Reset filters", "Done"] {
+            XCTAssertTrue(labels.contains(expected), "\(expected) missing from \(labels)")
+        }
+        for element in elements where element.accessibilityTraits.contains(.button) {
+            XCTAssertGreaterThanOrEqual(element.accessibilityFrame.height, 44 - 0.5, element.accessibilityLabel ?? "")
+        }
+        let reset = try XCTUnwrap(elements.first { $0.accessibilityLabel == "Reset filters" })
+        XCTAssertTrue(reset.accessibilityActivate())
+        XCTAssertEqual(values, CatalogFilterValues(sort: .recent))
+        let list = try XCTUnwrap(elements.first { $0.accessibilityLabel == "List" })
+        XCTAssertTrue(list.accessibilityActivate())
+        XCTAssertEqual(layout, .list)
+    }
+}
