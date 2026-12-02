@@ -286,8 +286,10 @@ final class ConsoleFocusNavigator: ObservableObject {
     }
 
     /// A page with nothing focused focuses its remembered item, or its first. While the pill has
-    /// focus that item is parked instead.
+    /// focus that item is parked instead. An open sheet whose focused item went (Reset all once
+    /// nothing is left to reset) focuses its first.
     private func settleFocus() {
+        if region == .sheet, sheetGraph.focused == nil { _ = sheetGraph.claimFocus() }
         guard pageGraph.focused == nil, pageGraph.parked == nil, !pageGraph.reachable.isEmpty else { return }
         if let restore = pendingRestore, pageGraph.focus(restore) {
             pendingRestore = nil

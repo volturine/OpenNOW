@@ -230,6 +230,51 @@ final class ConsoleLibraryTests: XCTestCase {
         XCTAssertTrue(closed)
     }
 
+    func testSheetKeepsFocusWhenTheFocusedRowGoes() {
+        let navigator = ConsoleFocusNavigator()
+        let page = [frame(ConsoleLibraryModel.filterFocusID)]
+        let sections = ConsoleLibraryModel.FilterSection.allCases.map(\.focusID) + [ConsoleLibraryModel.sheetResetFocusID]
+        func rows(_ ids: [String]) -> [ConsoleFocusFrame] {
+            ids.enumerated().map { frame($0.element, region: .sheet, x: 800, y: CGFloat($0.offset) * 60) }
+        }
+        navigator.sync(page, page: "library", pillHome: nil)
+        navigator.sync(page + rows(sections), page: "library", pillHome: nil)
+        navigator.requestSheetFocus(ConsoleLibraryModel.sheetResetFocusID)
+        XCTAssertEqual(navigator.focusedID, ConsoleLibraryModel.sheetResetFocusID)
+        // Reset all leaves nothing to reset, so its row goes: the sheet keeps a focused row.
+        navigator.sync(page + rows(Array(sections.dropLast())), page: "library", pillHome: nil)
+        XCTAssertEqual(navigator.region, .sheet)
+        XCTAssertEqual(navigator.focusedID, ConsoleLibraryModel.FilterSection.sort.focusID)
+    }
+
+    func testUnpinningUnderFavouritesFocusesThePosterThatTakesItsPlace() async {
+        XCTAssertEqual(ConsoleLibraryModel.neighbour(of: "b", in: ["a", "b", "c"]), "c")
+        XCTAssertEqual(ConsoleLibraryModel.neighbour(of: "c", in: ["a", "b", "c"]), "b", "the last falls back")
+        XCTAssertNil(ConsoleLibraryModel.neighbour(of: "a", in: ["a"]))
+
+        let store = previewStore()
+        let games = OpenNOWStore.debugStorePreviewGames
+        store.settings.favoriteGameIds = [games[1].id, games[3].id, games[5].id]
+        let library = ConsoleLibraryModel()
+        library.choose(.show, "favourites")
+        await settle(library, store: store)
+        let ids = library.posterIDs
+        XCTAssertEqual(ids.count, 3)
+        let navigator = ConsoleFocusNavigator()
+        navigator.sync(ids.enumerated().map { frame($0.element, x: CGFloat($0.offset) * 120) },
+                       page: "library", pillHome: nil)
+        navigator.requestFocus(ids[1])
+        let removed = library.games[1]
+        library.focusPastUnpinned(removed, store: store, navigator: navigator)
+        XCTAssertEqual(navigator.focusedID, ids[2], "the poster that moves into its place")
+
+        // Under All library games the poster stays, and so does focus.
+        library.choose(.show, ConsoleLibraryModel.allOptionID)
+        navigator.requestFocus(ids[1])
+        library.focusPastUnpinned(removed, store: store, navigator: navigator)
+        XCTAssertEqual(navigator.focusedID, ids[1])
+    }
+
     func testFilterPillTruncatesItsSummary() {
         let summary = "Favourites · Ubisoft Connect · Massively Multiplayer Online · Recently Played"
         for metrics in [ConsoleMetrics.pad, .phone] {

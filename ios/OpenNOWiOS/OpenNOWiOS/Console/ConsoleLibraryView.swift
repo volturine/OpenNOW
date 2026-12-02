@@ -213,6 +213,23 @@ final class ConsoleLibraryModel: ObservableObject {
         selectedID = String(id.dropFirst(Self.posterPrefix.count))
     }
 
+    /// Y is about to take `game` off Home. While Show is Favourites its poster then leaves the grid,
+    /// so focus goes first to the poster that moves into its place (the last one when it was last),
+    /// as desktop keeps its grid focused and clamps `currentIndex`.
+    func focusPastUnpinned(_ game: CloudGame, store: OpenNOWStore, navigator: ConsoleFocusNavigator) {
+        let id = Self.posterID(game)
+        guard criteria.favoritesOnly, store.isFavorite(game), navigator.region == .page,
+              navigator.focusedID == id, let next = Self.neighbour(of: id, in: posterIDs) else { return }
+        navigator.requestFocus(next)
+    }
+
+    /// The poster after `id`, or before it when it is the last.
+    nonisolated static func neighbour(of id: String, in ids: [String]) -> String? {
+        guard let index = ids.firstIndex(of: id) else { return nil }
+        if index + 1 < ids.count { return ids[index + 1] }
+        return index > 0 ? ids[index - 1] : nil
+    }
+
     @MainActor func hintState(store: OpenNOWStore) -> ConsoleGridHintState {
         if isSearching { return .searching }
         guard let game = selectedGame else { return .none }
@@ -442,6 +459,13 @@ struct ConsoleLibraryView: View {
         }
     }
 
+    /// How a page item draws. While the search field takes text the keyboard has focus, so the
+    /// item the navigator holds draws parked (`LibraryScreen.qml:368-369`): one ring, the capsule's.
+    private func pageFocus(of id: String) -> OpenNOWConsoleFocus {
+        let focus = navigator.focus(of: id)
+        return library.isSearching && focus == .focused ? .parked : focus
+    }
+
     private func focusGrid() {
         guard !library.isSearching, let game = library.selectedGame else { return }
         navigator.requestFocus(ConsoleLibraryModel.posterID(game))
@@ -476,11 +500,9 @@ struct ConsoleLibraryView: View {
         let height = metrics.controlHeight
         return HStack(spacing: metrics.isPad ? 10 : 8) {
             if controllerConnected {
-                Button { library.beginSearch() } label: {
-                    ControllerGlyph(button: .view, size: metrics.isPad ? 21 : 18)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true)
+                // A label for the View button, not a target: a tap anywhere on the capsule searches.
+                ControllerGlyph(button: .view, size: metrics.isPad ? 21 : 18)
+                    .accessibilityHidden(true)
             }
             OpenNOWIcon(.search, size: metrics.isPad ? 15 : 14, relativeTo: .subheadline)
                 .foregroundStyle(theme.textMuted)
@@ -500,13 +522,14 @@ struct ConsoleLibraryView: View {
         .background(theme.glass, in: Capsule())
         .openNowFocusFrame(radius: height / 2, focus: focus)
         .contentShape(Capsule())
+        .onTapGesture { library.beginSearch() }
         .consoleFocusable(id: id, onActivate: { library.beginSearch() })
     }
 
     private var filterPill: some View {
         let id = ConsoleLibraryModel.filterFocusID
         // Parked while its sheet is open (`LibraryScreen.qml:245-249`), however the sheet was opened.
-        let focus: OpenNOWConsoleFocus = library.isFilterOpen ? .parked : navigator.focus(of: id)
+        let focus: OpenNOWConsoleFocus = library.isFilterOpen ? .parked : pageFocus(of: id)
         return ConsoleFilterPill(summary: library.filterSummary, focus: focus) {
             library.openFilters()
         }
@@ -540,7 +563,7 @@ struct ConsoleLibraryView: View {
 
     private func poster(_ game: CloudGame, showsTitle: Bool) -> some View {
         let id = ConsoleLibraryModel.posterID(game)
-        let focus = navigator.focus(of: id)
+        let focus = pageFocus(of: id)
         let pinned = store.isFavorite(game)
         return OpenNOWConsolePoster(game: game, isPinned: pinned, showsTitle: showsTitle && focus.isHighlighted,
                                     focus: focus) {
@@ -554,6 +577,7 @@ struct ConsoleLibraryView: View {
 
     private func togglePin(_ game: CloudGame) {
         let pinned = store.isFavorite(game)
+        library.focusPastUnpinned(game, store: store, navigator: navigator)
         store.toggleFavorite(game)
         UIAccessibility.post(notification: .announcement, argument: pinned ? "Removed from Home" : "Pinned to Home")
     }
@@ -578,7 +602,7 @@ struct ConsoleLibraryView: View {
                 let id = ConsoleLibraryModel.retryFocusID
                 Button("Try again") { Task { await store.refreshCatalog() } }
                     .buttonStyle(.openNowPrimary)
-                    .openNowFocusFrame(radius: 26, focus: navigator.focus(of: id), showsIdleBorder: false)
+                    .openNowFocusFrame(radius: 26, focus: pageFocus(of: id), showsIdleBorder: false)
                     .consoleFocusable(id: id, onActivate: { Task { await store.refreshCatalog() } })
                     .fixedSize()
                     .padding(.top, 6)
@@ -777,9 +801,8 @@ struct ConsoleLibraryFilterSheet: View {
                     }
                     if library.canReset {
                         row(ConsoleLibraryModel.sheetResetFocusID, "Reset all",
-                            summary: "Every filter and the sort go back to their defaults", accessory: .none) {
-                            library.resetFilters()
-                        }
+                            summary: "Every filter and the sort go back to their defaults", accessory: .none,
+                            action: reset)
                     }
                 }
             }
@@ -791,8 +814,17 @@ struct ConsoleLibraryFilterSheet: View {
                      action: @escaping () -> Void) -> some View {
         OpenNOWListRow(title: title, summary: summary, systemImage: systemImage, accessory: accessory,
                        isSelected: isSelected, consoleFocus: navigator.focus(of: id), action: action)
-            .consoleFocusable(id: id, region: .sheet, onActivate: action,
-                              onContext: { [library] in library.resetFilters() })
+            .consoleFocusable(id: id, region: .sheet, onActivate: action, onContext: reset)
+    }
+
+    /// A on Reset all, or X anywhere: the row goes once nothing is left to reset, so focus moves
+    /// first to the section above it.
+    private func reset() {
+        if navigator.focusedID == ConsoleLibraryModel.sheetResetFocusID,
+           let last = ConsoleLibraryModel.FilterSection.allCases.last {
+            navigator.requestSheetFocus(last.focusID)
+        }
+        library.resetFilters()
     }
 }
 
