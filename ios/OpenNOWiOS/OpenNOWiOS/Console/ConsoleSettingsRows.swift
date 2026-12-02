@@ -531,32 +531,61 @@ private struct SettingsInlineButton: ViewModifier {
 
 // MARK: - Picker
 
-/// A settings choice from a list. Touch Settings draws the system `Picker` (a menu in the form);
-/// console Settings draws `SettingRow.qml`'s rows: up to six options as a cycler (‹ value ›
+/// A settings choice from a list. Touch Settings draws it as a row (§2, step 4b): a short list
+/// that does not change (five options at most) as an `OpenNOWSegmented` control under or beside
+/// the label, and a longer or changing list as an `OpenNOWValuePill` that opens every option as a
+/// menu. Console Settings draws `SettingRow.qml`'s rows: up to six options as a cycler (‹ value ›
 /// with a dot per option) that Left and Right step through, more as a value pill. A opens every
 /// option in a side sheet. Both write `selection`.
 struct OpenNOWSettingsPicker<Value: Hashable>: View {
+    /// How touch Settings shows the options.
+    enum Presentation {
+        /// Every option visible as a segment: for five options or fewer that do not change.
+        case segmented
+        /// The current value in a pill that opens every option as a menu.
+        case menu
+    }
+
     let title: String
+    var description: String?
     @Binding var selection: Value
     let options: [OpenNOWOption<Value>]
+    let presentation: Presentation
 
     @Environment(\.consoleSettings) private var context
 
-    init(_ title: String, selection: Binding<Value>, options: [OpenNOWOption<Value>]) {
+    init(_ title: String, description: String? = nil, selection: Binding<Value>,
+         options: [OpenNOWOption<Value>], presentation: Presentation) {
         self.title = title
+        self.description = description
         _selection = selection
         self.options = options
+        self.presentation = presentation
     }
+
+    private var currentLabel: String { options.first { $0.value == selection }?.label ?? "—" }
 
     var body: some View {
         if let context {
-            ConsoleSettingsPickerRow(title: title, selection: $selection, options: options, model: context.model)
+            ConsoleSettingsPickerRow(title: title, description: description, selection: $selection,
+                                     options: options, model: context.model)
         } else {
-            Picker(title, selection: $selection) {
-                ForEach(options) { option in
-                    Text(option.label).tag(option.value)
-                        .disabled(!option.isEnabled)
+            LabeledContent {
+                switch presentation {
+                case .segmented:
+                    OpenNOWSegmented(selection: $selection, options: options, accessibilityLabel: title)
+                case .menu:
+                    OpenNOWValuePill(value: currentLabel, accessibilityLabel: title) {
+                        Picker(title, selection: $selection) {
+                            ForEach(options) { option in
+                                Text(option.label).tag(option.value)
+                                    .disabled(!option.isEnabled)
+                            }
+                        }
+                    }
                 }
+            } label: {
+                OpenNOWSettingLabel(title, description: description)
             }
         }
     }
@@ -564,6 +593,7 @@ struct OpenNOWSettingsPicker<Value: Hashable>: View {
 
 private struct ConsoleSettingsPickerRow<Value: Hashable>: View {
     let title: String
+    let description: String?
     @Binding var selection: Value
     let options: [OpenNOWOption<Value>]
     let model: ConsoleSettingsModel
@@ -611,8 +641,13 @@ private struct ConsoleSettingsPickerRow<Value: Hashable>: View {
         }
     }
 
+    @ViewBuilder
     private var titleText: some View {
-        Text(title).consoleSettingsTitle()
+        if let description {
+            OpenNOWSettingLabel(title, description: description)
+        } else {
+            Text(title).consoleSettingsTitle()
+        }
     }
 
     @ViewBuilder

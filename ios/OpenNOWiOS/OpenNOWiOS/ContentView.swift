@@ -346,23 +346,21 @@ private struct IntroSetupView: View {
                 Text("Theme").font(.openNow.rowTitle)
                 OpenNOWThemePackPicker(selection: $store.settings.themePackChoice)
                 Text("Accent").font(.openNow.rowTitle)
-                Picker("Accent", selection: $store.settings.accentChoice) {
-                    ForEach(ThemeAccentChoice.allCases) { choice in
-                        Text(choice.label).tag(choice)
+                OpenNOWValuePill(value: store.settings.accentChoice.label, accessibilityLabel: "Accent") {
+                    Picker("Accent", selection: $store.settings.accentChoice) {
+                        ForEach(ThemeAccentChoice.allCases) { choice in
+                            Text(choice.label).tag(choice)
+                        }
                     }
                 }
-                .pickerStyle(.menu)
                 Text("Background").font(.openNow.rowTitle)
-                Picker("Background", selection: $store.settings.background) {
-                    // A custom photo is chosen in Settings; offer it here only once one exists.
-                    ForEach(AppBackgroundStyle.allCases.filter {
-                        $0 != .custom || store.settings.background == .custom
-                            || store.settings.catalogWallpaperFilename != nil
-                    }) { style in
-                        Text(style.label).tag(style)
-                    }
-                }
-                .pickerStyle(.menu)
+                // A custom photo is chosen in Settings; offer it here only once one exists.
+                OpenNOWSegmented(selection: $store.settings.background,
+                                 options: AppBackgroundStyle.allCases.filter {
+                                     $0 != .custom || store.settings.background == .custom
+                                         || store.settings.catalogWallpaperFilename != nil
+                                 }.map { OpenNOWOption(value: $0, label: $0.label) },
+                                 accessibilityLabel: "Background")
             }
         case .streaming:
             introCard {

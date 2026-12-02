@@ -1243,14 +1243,18 @@ struct SettingsView: View {
     private var streamVideoSection: some View {
         Section {
             OpenNOWSettingsPicker("Codec", selection: codecSelectionBinding,
-                                  options: codecValues.map { OpenNOWOption(value: $0, label: $0) })
+                                  options: codecValues.map { OpenNOWOption(value: $0, label: $0) },
+                                  presentation: .segmented)
 
-            OpenNOWSettingsPicker("Color", selection: streamColorBinding,
+            // "Experimental" moves from the 4:4:4 option to the row, so the three options fit as
+            // segments. A saved 4:4:4 stays enabled, so it still shows as selected.
+            OpenNOWSettingsPicker("Color", description: "4:4:4 is experimental.", selection: streamColorBinding,
                                   options: [StreamColorQuality.eightBit420, .tenBit420, .tenBit444].map { color in
-                                      OpenNOWOption(value: color.rawValue,
-                                                    label: color.label + (color == .tenBit444 ? " (Experimental)" : ""),
-                                                    isEnabled: color != .tenBit444 || store.settings.experimentalNativeNVSTEnabled)
-                                  })
+                                      OpenNOWOption(value: color.rawValue, label: color.label,
+                                                    isEnabled: color != .tenBit444 || store.settings.experimentalNativeNVSTEnabled
+                                                        || streamColorBinding.wrappedValue == color.rawValue)
+                                  },
+                                  presentation: .segmented)
 
             Toggle("HDR", isOn: streamHDRBinding)
                 .disabled(!hdrAvailable)
@@ -1283,8 +1287,10 @@ struct SettingsView: View {
                 OpenNOWSettingsPicker("MetalFX Quality", selection: metalFXQualityBinding,
                                       options: MetalFXQualityPreset.allCases.map { preset in
                                           OpenNOWOption(value: preset, label: metalFXPresetLabel(preset),
-                                                        isEnabled: preset == .manual || metalFXChoice(preset) != nil)
-                                      })
+                                                        isEnabled: preset == .manual || metalFXChoice(preset) != nil
+                                                            || store.settings.metalFXQualityPreset == preset)
+                                      },
+                                      presentation: .segmented)
                 Text(metalFXResolutionSummary)
                     .font(.openNow.caption).foregroundStyle(theme.textMuted)
             }
@@ -1314,7 +1320,8 @@ struct SettingsView: View {
 
     private var streamConnectionSection: some View {
         Section {
-            OpenNOWSettingsPicker("Region", selection: $store.settings.preferredRegion, options: regionOptions)
+            OpenNOWSettingsPicker("Region", selection: $store.settings.preferredRegion, options: regionOptions,
+                                  presentation: .menu)
 
             Toggle("Skip Server Selector", isOn: $store.settings.hideServerSelector)
 
@@ -1411,12 +1418,14 @@ struct SettingsView: View {
             OpenNOWSettingsPicker("Keyboard Layout", selection: $store.settings.keyboardLayout,
                                   options: StreamSettingsResolver.keyboardLayoutOptions.map {
                                       OpenNOWOption(value: $0.value, label: $0.label)
-                                  })
+                                  },
+                                  presentation: .menu)
 
             OpenNOWSettingsPicker("Game Language", selection: $store.settings.gameLanguage,
                                   options: StreamSettingsResolver.gameLanguageOptions.map {
                                       OpenNOWOption(value: $0.value, label: $0.label)
-                                  })
+                                  },
+                                  presentation: .menu)
 
             Toggle("Paste Into Games", isOn: $store.settings.clipboardPasteEnabled)
             Toggle("Confirm Before Clearing Game Text", isOn: Binding(
@@ -1444,7 +1453,8 @@ struct SettingsView: View {
 
             OpenNOWSettingsPicker("Mouse Acceleration", selection: $store.settings.mouseAcceleration,
                                   options: [OpenNOWOption(value: 0, label: "Off"), OpenNOWOption(value: 1, label: "Standard"),
-                                            OpenNOWOption(value: 2, label: "High")])
+                                            OpenNOWOption(value: 2, label: "High")],
+                                  presentation: .segmented)
 
             settingsSlider(
                 "Scroll Sensitivity",
@@ -1479,7 +1489,8 @@ struct SettingsView: View {
         Section {
             #if !os(tvOS)
             OpenNOWSettingsPicker("Touch Mode", selection: $store.settings.touch.nativeTouchMode,
-                                  options: NativeTouchMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                  options: NativeTouchMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                  presentation: .segmented)
 
             if StreamSettingsResolver.requiresDesktopColorProvisioning(for: store.settings) {
                 Toggle("Native Touch with 4:4:4 (Experimental)",
@@ -1522,13 +1533,15 @@ struct SettingsView: View {
 
             if store.settings.streamerPreferences.touchControllerVisible {
                 OpenNOWSettingsPicker("Preset", selection: $store.settings.touch.controllerPreset,
-                                      options: TouchControllerPreset.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                      options: TouchControllerPreset.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                      presentation: .segmented)
                 if !store.settings.touch.controllerPreset.supportsControlModeSelection {
                     Text("Virtual sticks")
                         .foregroundStyle(theme.textMuted)
                 } else {
                     OpenNOWSettingsPicker("Control layout", selection: $store.settings.touch.controlMode,
-                                          options: TouchControlMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                          options: TouchControlMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                          presentation: .segmented)
                 }
                 if store.settings.touch.controllerPreset.supportsControlModeSelection && store.settings.touch.controlMode == .splitTouchpad {
                     Text("Drag the left half to move and the right half to look.")
@@ -1547,12 +1560,15 @@ struct SettingsView: View {
                 }
                 if !store.settings.touch.controllerPreset.usesIndependentControls {
                     OpenNOWSettingsPicker("Style", selection: $store.settings.touch.style,
-                                          options: TouchControllerStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                          options: TouchControllerStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                          presentation: .segmented)
                 }
                 OpenNOWSettingsPicker("Joystick", selection: $store.settings.touch.joystickMode,
-                                      options: TouchJoystickMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                      options: TouchJoystickMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                      presentation: .segmented)
                 OpenNOWSettingsPicker("Aim Lock", selection: $store.settings.touch.aimMode,
-                                      options: TouchAimMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                      options: TouchAimMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                      presentation: .segmented)
                 settingsSlider(
                     "Dead Zone",
                     value: $store.settings.touch.joystickDeadZone,
@@ -1823,7 +1839,8 @@ struct SettingsView: View {
     private var interfaceCatalogSection: some View {
         Section {
             OpenNOWSettingsPicker("Open App To", selection: $store.settings.launchPage,
-                                  options: AppLaunchPage.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                  options: AppLaunchPage.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                  presentation: .segmented)
             Toggle("Compact Cards", isOn: $store.settings.compactGameCards)
             Toggle("Card Titles", isOn: $store.settings.showCardTitles)
             Toggle("Store Labels", isOn: $store.settings.showGameStoreLabels)
@@ -1884,9 +1901,11 @@ struct SettingsView: View {
 
             if store.settings.showStatsOverlay {
                 OpenNOWSettingsPicker("Style", selection: $store.settings.streamerPreferences.statsStyle,
-                                      options: StreamStatsStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                      options: StreamStatsStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                      presentation: .segmented)
                 OpenNOWSettingsPicker("Position", selection: $store.settings.streamerPreferences.statsPosition,
-                                      options: StreamStatsPosition.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                                      options: StreamStatsPosition.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
+                                      presentation: .segmented)
                 SettingsSubpageLink(title: "Stats Metrics") {
                     StatsMetricsPicker(metrics: $store.settings.streamStatsMetrics,
                                        showClock: $store.settings.streamerPreferences.showStatsClock)
