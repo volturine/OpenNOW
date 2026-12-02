@@ -8642,11 +8642,13 @@ extension OpenNOWiOSParityTests {
 
 extension OpenNOWiOSParityTests {
     @MainActor
-    private func makeDrawerCoordinator(onClose: @escaping () -> Void = {},
+    private func makeDrawerCoordinator(settings: AppSettings = .default,
+                                       onClose: @escaping () -> Void = {},
+                                       onReopen: (() -> Void)? = nil,
                                        onEndSession: @escaping () -> Void = {}) -> NativeStreamCoordinator {
         NativeStreamCoordinator(
             session: Self.makeActiveSession(game: Self.makeGame(title: "Drawer", controls: []), status: 3),
-            settings: .default, membershipTier: "ULTIMATE", sessionHistory: nil,
+            settings: settings, membershipTier: "ULTIMATE", sessionHistory: nil,
             onTouchLayoutChange: { _, _ in }, onStreamerPreferencesChange: { _ in },
             onStreamSharpeningChange: { _, _ in }, onFingerMouseEnabledChange: { _ in },
             onPhoneRumbleFallbackChange: { _ in }, onStreamTutorialCompleted: {},
@@ -8654,14 +8656,16 @@ extension OpenNOWiOSParityTests {
             onTransportStable: {}, onSelectedVideoProfileRetry: { _ in }, onRuntimeSample: { _ in },
             onSettingsChange: { _ in }, onBuildBugReportDeck: { BugReportPreflightDeck() },
             onSubmitBugReport: { _, _ in .failure(BugReportError.invalid("Test")) },
-            onClose: onClose, onRetry: nil, onEndSession: onEndSession)
+            onClose: onClose, onRetry: nil, onReopen: onReopen, onEndSession: onEndSession)
     }
 
     @MainActor
     private func hostDrawer(_ coordinator: NativeStreamCoordinator, size: DynamicTypeSize,
-                            page: NativeStreamControlsPanel.Tab = .quick) async throws
+                            page: NativeStreamControlsPanel.Tab = .quick,
+                            navigator: NativeStreamControllerHUDNavigator? = nil) async throws
         -> (UIWindow, UIHostingController<AnyView>) {
-        let drawer = AnyView(NativeStreamControlsPanel(coordinator: coordinator, initialPage: page)
+        let drawer = AnyView(NativeStreamControlsPanel(coordinator: coordinator, initialPage: page,
+                                                       controllerNavigator: navigator)
             .dynamicTypeSize(size)
             .openNowTheme(AppSettings.default))
         // iPhone 17 Pro in landscape, where streaming always runs.
@@ -8856,5 +8860,134 @@ extension OpenNOWiOSParityTests {
         coordinator.controllerHUDInput = NativeStreamControllerHUDInput(command: .back)
         try await Task.sleep(nanoseconds: 400_000_000)
         XCTAssertFalse(coordinator.controlsPanelVisible, "B on the root closes the drawer")
+    }
+
+    /// A choice row acts on the value it shows now: pressing A twice moves two options on, not
+    /// one option on from the value the row first appeared with.
+    @MainActor
+    func testControllerChoiceRowStepsFromCurrentSelection() async throws {
+        let coordinator = makeDrawerCoordinator()
+        coordinator.controlsPanelVisible = true
+        let navigator = NativeStreamControllerHUDNavigator()
+        let (window, host) = try await hostDrawer(coordinator, size: .large, page: .stats, navigator: navigator)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        XCTAssertEqual(coordinator.streamerPreferences.statsPosition, .right)
+        let position = try XCTUnwrap(accessibilityElements(in: host.view).first {
+            ($0.accessibilityLabel ?? "").hasSuffix("Right")
+        }).accessibilityFrame
+        for _ in 0..<40 {
+            navigator.handle(.down)
+            if let selected = navigator.selected, let frame = navigator.frame(of: selected),
+               frame.contains(CGPoint(x: position.midX, y: position.midY)) { break }
+        }
+        navigator.handle(.activate)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(coordinator.streamerPreferences.statsPosition, .left)
+        navigator.handle(.activate)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(coordinator.streamerPreferences.statsPosition, .center)
+        navigator.handle(.right)
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(coordinator.streamerPreferences.statsPosition, .right)
+    }
+
+    @MainActor
+    func testDrawerEverySubPageOpensAndReturns() async throws {
+        let coordinator = makeDrawerCoordinator()
+        let (window, host) = try await hostDrawer(coordinator, size: .large)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        for page in NativeStreamControlsPanel.Tab.subPages {
+            // The row, not the toggle tile that shares a word with it ("Stats", "Touch pad").
+            let row = try XCTUnwrap(accessibilityElements(in: host.view).last {
+                ($0.accessibilityLabel ?? "").hasPrefix(page.title)
+            }, "\(page) row missing")
+            XCTAssertTrue(row.accessibilityActivate(), "\(page)")
+            try await Task.sleep(nanoseconds: 400_000_000)
+            let elements = accessibilityElements(in: host.view)
+            XCTAssertTrue(elements.contains {
+                $0.accessibilityLabel == page.title && $0.accessibilityTraits.contains(.header)
+            }, "\(page) page title missing: \(elements.compactMap(\.accessibilityLabel))")
+            XCTAssertNil(drawerElement("Back to game", in: host), "\(page) replaces the root")
+            XCTAssertTrue(try XCTUnwrap(drawerElement("Back", in: host), "\(page)").accessibilityActivate())
+            try await Task.sleep(nanoseconds: 400_000_000)
+            XCTAssertNotNil(drawerElement("Back to game", in: host), "Back from \(page) returns to the root")
+        }
+    }
+
+    @MainActor
+    func testDrawerStreamPageBitrateReadsAutoWithMbps() async throws {
+        var settings = AppSettings.default
+        settings.maxBitrateMbps = 0
+        let coordinator = makeDrawerCoordinator(settings: settings, onReopen: {})
+        XCTAssertTrue(coordinator.liveStreamQualityAvailable)
+        let (window, host) = try await hostDrawer(coordinator, size: .large, page: .stream)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let slider = try XCTUnwrap(drawerElement("Max bitrate", in: host))
+        XCTAssertTrue(slider.accessibilityTraits.contains(.adjustable))
+        XCTAssertEqual(slider.accessibilityValue, "Auto (\(coordinator.liveBitrateMbps(for: 0)) Mbps)")
+        XCTAssertGreaterThanOrEqual(slider.accessibilityFrame.height, 48 - 0.5)
+        XCTAssertNil(drawerElement("Apply", in: host), "Apply appears only after a change")
+
+        slider.accessibilityIncrement()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(slider.accessibilityValue, "5 Mbps")
+        let apply = try XCTUnwrap(drawerElement("Apply", in: host))
+        XCTAssertNotNil(drawerElement("Reset", in: host))
+        XCTAssertGreaterThanOrEqual(apply.accessibilityFrame.height, 48 - 0.5)
+        XCTAssertTrue(try XCTUnwrap(drawerElement("Reset", in: host)).accessibilityActivate())
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertNil(drawerElement("Apply", in: host))
+        XCTAssertEqual(try XCTUnwrap(drawerElement("Max bitrate", in: host)).accessibilityValue,
+                       "Auto (\(coordinator.liveBitrateMbps(for: 0)) Mbps)")
+    }
+
+    /// Every control on every drawer page sits inside something the D-pad can select.
+    @MainActor
+    func testControllerFocusCoversEveryDrawerControl() async throws {
+        for page in NativeStreamControlsPanel.Tab.allCases {
+            let coordinator = makeDrawerCoordinator(onReopen: {})
+            coordinator.setFingerMouseEnabled(true)
+            let navigator = NativeStreamControllerHUDNavigator()
+            let (window, host) = try await hostDrawer(coordinator, size: .large, page: page, navigator: navigator)
+            defer { window.isHidden = true; window.rootViewController = nil }
+            if page == .stream {
+                // Show Reset and Apply too.
+                try XCTUnwrap(drawerElement("Max bitrate", in: host)).accessibilityIncrement()
+                try await Task.sleep(nanoseconds: 400_000_000)
+                XCTAssertNotNil(drawerElement("Apply", in: host))
+            }
+            let frames = navigator.focusableFrames
+            let controls = accessibilityElements(in: host.view).filter { element in
+                let traits = element.accessibilityTraits
+                return (traits.contains(.button) || traits.contains(.adjustable)) && !traits.contains(.notEnabled)
+            }
+            XCTAssertGreaterThan(controls.count, 3, "\(page)")
+            for control in controls {
+                let frame = control.accessibilityFrame
+                let centre = CGPoint(x: frame.midX, y: frame.midY)
+                XCTAssertTrue(frames.contains { $0.insetBy(dx: -0.5, dy: -0.5).contains(centre) },
+                              "\(page): \(control.accessibilityLabel ?? "?") at \(frame) has no controller focus")
+            }
+        }
+    }
+
+    /// A drawer switch is one VoiceOver stop, named by its title, read with its state and
+    /// toggled by activating it.
+    @MainActor
+    func testDrawerToggleRowIsOneAccessibleSwitch() async throws {
+        let coordinator = makeDrawerCoordinator()
+        let (window, host) = try await hostDrawer(coordinator, size: .large, page: .stats)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let before = coordinator.showStatsOverlay
+        let matches = accessibilityElements(in: host.view).filter { $0.accessibilityLabel == "Stream stats" }
+        XCTAssertEqual(matches.count, 1, "the title is not read again as loose text")
+        let row = try XCTUnwrap(matches.first)
+        XCTAssertEqual(row.accessibilityValue, before ? "Shown" : "Hidden")
+        XCTAssertGreaterThanOrEqual(row.accessibilityFrame.height, 48 - 0.5)
+        XCTAssertFalse(accessibilityElements(in: host.view).contains { $0.accessibilityLabel == (before ? "Shown" : "Hidden") },
+                       "the state is the switch's value, not a separate element")
+        XCTAssertTrue(row.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(coordinator.showStatsOverlay, !before)
     }
 }

@@ -267,17 +267,20 @@ struct OpenNOWOption<Value: Hashable>: Identifiable {
 /// Segmented control (§2): `controlTrack` track with a seam and 4 pt padding; chips are 36 pt
 /// drawn inside 44 pt hit areas, at least 64 wide, and wrap on a 44 pt pitch with balanced rows.
 /// Touch selection is `focus` / `focusText`; console selection is `face` / `faceText`.
+/// `hitHeight` raises the hit area and row pitch, for the stream drawer's 48 pt targets.
 struct OpenNOWSegmented<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [OpenNOWOption<Value>]
     var accessibilityLabel: String = ""
+    var hitHeight: CGFloat = OpenNOWSpacing.hitTarget
 
     @Environment(\.openNowTheme) private var theme
 
     var body: some View {
-        OpenNOWWrapLayout(spacing: 4, uniformColumns: true) {
+        OpenNOWWrapLayout(spacing: 4, rowPitch: hitHeight, uniformColumns: true) {
             ForEach(options) { option in
-                SegmentButton(option: option, isSelected: option.value == selection && option.isEnabled) {
+                SegmentButton(option: option, isSelected: option.value == selection && option.isEnabled,
+                              hitHeight: hitHeight) {
                     selection = option.value
                 }
             }
@@ -292,13 +295,14 @@ struct OpenNOWSegmented<Value: Hashable>: View {
     private struct SegmentButton: View {
         let option: OpenNOWOption<Value>
         let isSelected: Bool
+        let hitHeight: CGFloat
         let action: () -> Void
 
         var body: some View {
             Button(action: action) {
                 Text(option.label)
             }
-            .buttonStyle(SegmentStyle(isSelected: isSelected))
+            .buttonStyle(SegmentStyle(isSelected: isSelected, hitHeight: hitHeight))
             .disabled(!option.isEnabled)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
@@ -306,15 +310,17 @@ struct OpenNOWSegmented<Value: Hashable>: View {
 
     private struct SegmentStyle: ButtonStyle {
         let isSelected: Bool
+        let hitHeight: CGFloat
 
         func makeBody(configuration: Configuration) -> some View {
-            SegmentBody(configuration: configuration, isSelected: isSelected)
+            SegmentBody(configuration: configuration, isSelected: isSelected, hitHeight: hitHeight)
         }
     }
 
     private struct SegmentBody: View {
         let configuration: ButtonStyleConfiguration
         let isSelected: Bool
+        let hitHeight: CGFloat
 
         @Environment(\.openNowTheme) private var theme
         @Environment(\.openNowShellMode) private var shellMode
@@ -338,7 +344,7 @@ struct OpenNOWSegmented<Value: Hashable>: View {
                     }
                 }
                 .openNowInteractive(Capsule(), isPressed: configuration.isPressed, showsHover: !isSelected)
-                .frame(minWidth: 64, minHeight: OpenNOWSpacing.hitTarget)
+                .frame(minWidth: 64, minHeight: hitHeight)
                 .contentShape(Rectangle())
                 .opacity(isEnabled ? 1 : 0.45)
         }
@@ -420,13 +426,17 @@ extension ToggleStyle where Self == OpenNOWToggleStyle {
 /// `monoValue`, right-aligned in a column as wide as the longest value.
 ///
 /// Give `steps` to snap to an index list (for example the bitrate ladder); otherwise it moves
-/// over `range` by `step`.
+/// over `range` by `step`. `hitHeight` raises the hit area, for the stream drawer's 48 pt targets.
+/// `showsValue: false` leaves the value to the caller (beside a row title, say), so the track
+/// takes the whole width.
 struct OpenNOWSlider: View {
     @Binding var value: Double
     var range: ClosedRange<Double> = 0...1
     var step: Double?
     var steps: [Double]?
     var accessibilityLabel: String
+    var hitHeight: CGFloat
+    var showsValue: Bool
     var format: (Double) -> String
 
     @Environment(\.openNowTheme) private var theme
@@ -434,12 +444,15 @@ struct OpenNOWSlider: View {
     @Environment(\.openNowInteractionPreview) private var preview
 
     init(value: Binding<Double>, in range: ClosedRange<Double> = 0...1, step: Double? = nil,
-         steps: [Double]? = nil, accessibilityLabel: String, format: @escaping (Double) -> String) {
+         steps: [Double]? = nil, accessibilityLabel: String, hitHeight: CGFloat = OpenNOWSpacing.hitTarget,
+         showsValue: Bool = true, format: @escaping (Double) -> String) {
         _value = value
         self.range = steps.map { ($0.min() ?? 0)...($0.max() ?? 1) } ?? range
         self.step = step
         self.steps = steps
         self.accessibilityLabel = accessibilityLabel
+        self.hitHeight = hitHeight
+        self.showsValue = showsValue
         self.format = format
     }
 
@@ -471,7 +484,7 @@ struct OpenNOWSlider: View {
                         .scaleEffect(preview == .pressed ? 1.1 : 1)
                         .offset(x: travel * fraction)
                 }
-                .frame(height: OpenNOWSpacing.hitTarget)
+                .frame(height: hitHeight)
                 .overlay {
                     // UIKit pan that only begins on a horizontal drag, so a vertical swipe on
                     // the track falls through to the scroll view and scrolls the page.
@@ -481,7 +494,7 @@ struct OpenNOWSlider: View {
                     .accessibilityHidden(true)
                 }
             }
-            .frame(minWidth: 88, minHeight: OpenNOWSpacing.hitTarget)
+            .frame(minWidth: 88, minHeight: hitHeight)
             .accessibilityElement()
             .accessibilityLabel(accessibilityLabel)
             .accessibilityValue(format(value))
@@ -493,17 +506,19 @@ struct OpenNOWSlider: View {
                 }
             }
 
-            ZStack(alignment: .trailing) {
-                ForEach(widestCandidates, id: \.self) { candidate in
-                    Text(candidate).hidden()
+            if showsValue {
+                ZStack(alignment: .trailing) {
+                    ForEach(widestCandidates, id: \.self) { candidate in
+                        Text(candidate).hidden()
+                    }
+                    Text(format(value))
+                        .foregroundStyle(theme.label)
                 }
-                Text(format(value))
-                    .foregroundStyle(theme.label)
+                .font(.openNow.monoValue)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityHidden(true)
             }
-            .font(.openNow.monoValue)
-            .lineLimit(1)
-            .fixedSize()
-            .accessibilityHidden(true)
         }
         .opacity(isEnabled ? 1 : 0.45)
     }

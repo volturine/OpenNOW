@@ -189,6 +189,11 @@ final class NativeStreamControllerHUDNavigator: ObservableObject {
     func updatePositions(_ next: [UUID: CGRect]) {
         for (id, rect) in next where positions[id] == nil { positions[id] = rect }
     }
+    /// Where each control the D-pad can reach was laid out, in global coordinates.
+    var focusableFrames: [CGRect] {
+        controls.compactMap { id, control in control.enabled ? positions[id] : nil }
+    }
+    func frame(of id: UUID) -> CGRect? { positions[id] }
     func handle(_ command: NativeStreamControllerHUDCommand) {
         let ordered = controls.keys.filter { controls[$0]?.enabled == true && positions[$0] != nil }.sorted {
             let a = positions[$0]!, b = positions[$1]!
@@ -232,20 +237,42 @@ private struct NativeStreamHUDControl: ViewModifier {
         else { content }
     }
 }
+/// The closures a control was last rendered with. The navigator registers a control once, when it
+/// appears, so it calls through this box: a control whose action reads a value (a choice row's
+/// current selection) then acts on the value shown now, not the one it first appeared with.
+private final class NativeStreamHUDHandlers {
+    var activate: () -> Void = {}
+    var adjust: ((Double) -> Void)?
+}
 private struct NativeStreamActiveHUDControl: ViewModifier {
     @ObservedObject var navigator: NativeStreamControllerHUDNavigator
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.openNowTheme) private var theme
     @State private var id = UUID()
+    @State private var handlers = NativeStreamHUDHandlers()
     let activate: () -> Void
     let adjust: ((Double) -> Void)?
     func body(content: Content) -> some View {
-        content
+        handlers.activate = activate
+        handlers.adjust = adjust
+        // Touch focus (§1.5): a 2 pt `focus` ring 2 pt outside the control.
+        return content
             .id(id)
             .background(GeometryReader { proxy in Color.clear.preference(key: NativeStreamHUDPositions.self, value: [id: proxy.frame(in: .global)]) })
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.accentColor, lineWidth: navigator.selected == id ? 2 : 0).allowsHitTesting(false))
-            .onAppear { navigator.register(id, enabled: enabled, activate: activate, adjust: adjust) }
-            .onChange(of: enabled) { next in navigator.register(id, enabled: next, activate: activate, adjust: adjust) }
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(theme.focus, lineWidth: 2)
+                .padding(-2)
+                .opacity(navigator.selected == id ? 1 : 0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true))
+            .onAppear { register(enabled: enabled) }
+            .onChange(of: enabled) { next in register(enabled: next) }
             .onDisappear { navigator.remove(id) }
+    }
+    private func register(enabled: Bool) {
+        let handlers = handlers
+        navigator.register(id, enabled: enabled, activate: { handlers.activate() },
+                           adjust: adjust == nil ? nil : { handlers.adjust?($0) })
     }
 }
 extension View {

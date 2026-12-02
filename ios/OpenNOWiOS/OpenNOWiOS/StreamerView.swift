@@ -1663,7 +1663,7 @@ struct NativeStreamControlsPanel: View {
     /// The part of the window's safe area this view covers but SwiftUI no longer reports: the
     /// stream's root ignores the safe area, so every proxy below it reads zero insets.
     @State private var ignoredSafeArea = EdgeInsets()
-    @StateObject private var controllerNavigator = NativeStreamControllerHUDNavigator()
+    @StateObject private var controllerNavigator: NativeStreamControllerHUDNavigator
     /// The end-session confirmation has its own navigator, so the D-pad moves only between its
     /// two buttons while it is open.
     @StateObject private var confirmationNavigator = NativeStreamControllerHUDNavigator()
@@ -1672,9 +1672,12 @@ struct NativeStreamControlsPanel: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openNowTheme) private var theme
 
-    init(coordinator: NativeStreamCoordinator, initialPage: Tab = .quick) {
+    /// `controllerNavigator` is for tests, which read where the D-pad can go.
+    init(coordinator: NativeStreamCoordinator, initialPage: Tab = .quick,
+         controllerNavigator: NativeStreamControllerHUDNavigator? = nil) {
         self.coordinator = coordinator
         _page = State(initialValue: initialPage)
+        _controllerNavigator = StateObject(wrappedValue: controllerNavigator ?? NativeStreamControllerHUDNavigator())
     }
 
     /// The drawer's root (`quick`) and the settings pages it opens. The raw values are what
@@ -2244,7 +2247,12 @@ struct NativeStreamControlsPanel: View {
         let codecs = coordinator.liveCodecChoices
         let changed = bitrate != coordinator.liveSettings.maxBitrateMbps || codec != coordinator.liveCodecPreference
         return Group {
-            NativeStreamPanelSection(title: "Quality") {
+            NativeStreamPanelSection(
+                title: "Quality",
+                note: coordinator.liveStreamQualityAvailable
+                    ? "GeForce NOW negotiates bitrate and codec each time the stream connects, so they can change mid-session. Your choice is saved for future sessions."
+                    : nil
+            ) {
                 if coordinator.liveStreamQualityAvailable {
                     NativeStreamSliderRow(
                         title: "Max bitrate",
@@ -2268,29 +2276,19 @@ struct NativeStreamControlsPanel: View {
                         onSelect: { draftCodec = $0 }
                     )
                     if changed {
-                        HStack(spacing: 10) {
-                            Text("Reconnects the stream for a few seconds. Your game keeps running.")
-                                .font(StreamPanelStyle.supporting)
-                                .foregroundStyle(StreamPanelStyle.supportingColor)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            NativeStreamPanelPillButton(action: {
+                        NativeStreamApplyRow(
+                            note: "Reconnects the stream for a few seconds. Your game keeps running.",
+                            onReset: {
                                 draftBitrateMbps = nil
                                 draftCodec = nil
-                            }) {
-                                Text("Reset")
-                            }
-                            NativeStreamPanelPillButton(prominent: true, action: {
+                            },
+                            onApply: {
                                 coordinator.applyLiveStreamQuality(maxBitrateMbps: bitrate, codec: codec)
                                 draftBitrateMbps = nil
                                 draftCodec = nil
-                            }) {
-                                Text("Apply")
                             }
-                        }
-                        .streamPanelRow()
-                        .panelFullWidth()
+                        )
                     }
-                    NativeStreamPanelNote("GeForce NOW negotiates bitrate and codec each time the stream connects, so they can change mid-session. Your choice is saved for future sessions.")
                 } else {
                     NativeStreamInfoRow(title: "Codec", value: coordinator.selectedCodecLabel)
                     NativeStreamInfoRow(
@@ -2304,12 +2302,14 @@ struct NativeStreamControlsPanel: View {
                 liveResolutionSection
             }
 
-            NativeStreamPanelSection(title: "Fixed for this session") {
+            NativeStreamPanelSection(
+                title: "Fixed for this session",
+                note: "GeForce NOW sets resolution, frame rate, color, HDR, connection type, L4S, keyboard layout, language and server when it starts the session. Change them in Settings for your next session."
+            ) {
                 NativeStreamInfoRow(title: "Resolution", value: coordinator.profileLabel)
                 NativeStreamInfoRow(title: "Color", value: coordinator.sessionColorLabel)
                 NativeStreamInfoRow(title: "Connection", value: coordinator.connectionLabel)
                 NativeStreamInfoRow(title: "Server", value: coordinator.serverLabel)
-                NativeStreamPanelNote("GeForce NOW sets resolution, frame rate, color, HDR, connection type, L4S, keyboard layout, language and server when it starts the session. Change them in Settings for your next session.")
             }
         }
     }
@@ -2340,27 +2340,18 @@ struct NativeStreamControlsPanel: View {
                 onSelect: { draftFPS = $0 }
             )
             if changed {
-                HStack(spacing: 10) {
-                    Text("Reconnects and asks GeForce NOW for this size. The server may keep the old one; the session report records what arrived.")
-                        .font(StreamPanelStyle.supporting)
-                        .foregroundStyle(StreamPanelStyle.supportingColor)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    NativeStreamPanelPillButton(action: {
+                NativeStreamApplyRow(
+                    note: "Reconnects and asks GeForce NOW for this size. The server may keep the old one; the session report records what arrived.",
+                    onReset: {
                         draftResolution = nil
                         draftFPS = nil
-                    }) {
-                        Text("Reset")
-                    }
-                    NativeStreamPanelPillButton(prominent: true, action: {
+                    },
+                    onApply: {
                         coordinator.applyLiveResolution(resolution, fps: fps)
                         draftResolution = nil
                         draftFPS = nil
-                    }) {
-                        Text("Apply")
                     }
-                }
-                .streamPanelRow()
-                .panelFullWidth()
+                )
             }
         }
     }
@@ -2405,7 +2396,10 @@ struct NativeStreamControlsPanel: View {
                 }
             }
 
-            NativeStreamPanelSection(title: "Renderer") {
+            NativeStreamPanelSection(
+                title: "Renderer",
+                note: coordinator.statsSnapshot.effects.isEmpty ? nil : coordinator.statsSnapshot.effects
+            ) {
                 NativeStreamToggleRow(title: "Metal 4 rendering",
                     value: coordinator.liveSettings.metal4Enabled ? "On" : "Off",
                     isOn: Binding(get: { coordinator.liveSettings.metal4Enabled },
@@ -2417,9 +2411,6 @@ struct NativeStreamControlsPanel: View {
                 if let rates = coordinator.statsSnapshot.presentationRates {
                     NativeStreamInfoRow(title: "Presented", value: rates.label)
                 }
-                if !coordinator.statsSnapshot.effects.isEmpty {
-                    NativeStreamPanelNote(coordinator.statsSnapshot.effects)
-                }
             }
         }
     }
@@ -2428,7 +2419,10 @@ struct NativeStreamControlsPanel: View {
 
     private var controllerTab: some View {
         Group {
-            NativeStreamPanelSection(title: "Vibration") {
+            NativeStreamPanelSection(
+                title: "Vibration",
+                note: "Set rumble strength to 0% to turn controller vibration off."
+            ) {
                 NativeStreamSliderRow(title: "Rumble strength",
                     value: Binding(get: { coordinator.liveSettings.controllerRumbleStrength },
                         set: { value in coordinator.updateLiveSettings { $0.controllerRumbleStrength = value } }),
@@ -2441,7 +2435,6 @@ struct NativeStreamControlsPanel: View {
                         set: { coordinator.setPhoneRumbleFallback($0) }
                     )
                 )
-                NativeStreamPanelNote("Set rumble strength to 0% to turn controller vibration off.")
             }
 
             NativeStreamPanelSection(title: "Buttons") {
@@ -2476,7 +2469,12 @@ struct NativeStreamControlsPanel: View {
     private var touchTab: some View {
         let touch = coordinator.liveSettings.touch
         return Group {
-            NativeStreamPanelSection(title: "On-screen controller") {
+            NativeStreamPanelSection(
+                title: "On-screen controller",
+                note: touch.controllerPreset.supportsControlModeSelection && touch.controlMode == .splitTouchpad
+                    ? "Drag the left half to move and the right half to look."
+                    : nil
+            ) {
                 NativeStreamToggleRow(
                     title: "Touch controller",
                     value: touchControllerStateLabel,
@@ -2508,7 +2506,6 @@ struct NativeStreamControlsPanel: View {
                         ),
                         range: 0.5...2
                     )
-                    NativeStreamPanelNote("Drag the left half to move and the right half to look.")
                 }
                 if !touch.controllerPreset.usesIndependentControls {
                     NativeStreamChoiceRow(
@@ -2708,7 +2705,10 @@ struct NativeStreamControlsPanel: View {
             // reports, and that is the first thing to check when one does nothing.
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 let status = coordinator.inputBridge.hardwareInputStatus
-                NativeStreamPanelSection(title: "Hardware mouse and keyboard") {
+                NativeStreamPanelSection(
+                    title: "Hardware mouse and keyboard",
+                    note: "A mouse drives the game only while iOS delivers its events here. iPhone lists a mouse but delivers nothing unless AssistiveTouch is on."
+                ) {
                     NativeStreamInfoRow(
                         title: "Mouse",
                         value: status.mouseNames.isEmpty ? "Not reported by iOS" : status.mouseNames.joined(separator: ", ")
@@ -2723,7 +2723,6 @@ struct NativeStreamControlsPanel: View {
                         title: "AssistiveTouch",
                         value: UIAccessibility.isAssistiveTouchRunning ? "On" : "Off"
                     )
-                    NativeStreamPanelNote("A mouse drives the game only while iOS delivers its events here. iPhone lists a mouse but delivers nothing unless AssistiveTouch is on.")
                 }
             }
 
@@ -3004,78 +3003,83 @@ private struct NativeStreamKeyboardSheet: View {
     }
 }
 
-/// Row chrome for the in-stream panel, matching `ControlRowStyle.stream()` on Android.
-///
-/// Two things it fixes beyond looking the same. The fills are **opaque tones**, not translucent
-/// white — translucency composited differently against every frame of the game behind it, so a
-/// row's contrast changed as the scene changed. And the whole panel is fixed dark: it used
-/// `secondarySystemGroupedBackground`, which is near-white in light appearance and put white rows
-/// over live video for anyone not in dark mode.
+/// Drawer sub-pages (§6.6): each section is an `OpenNOWSectionHeader`, then its rows on one
+/// `raised` card with a 1 pt `seamSoft` divider between rows (§1.5), then an optional note. The
+/// drawer is fixed dark over live video, so every colour comes from the theme's dark tokens.
 private enum StreamPanelStyle {
-    static let rowRadius: CGFloat = 12
-    static let rowFill = OpenNOWPalette.rowOverVideoRest
-    static let rowStroke = OpenNOWPalette.hairlineOverVideo
-    static let horizontalPadding: CGFloat = 12
-    static let verticalPadding: CGFloat = 10
-    static let label = Font.subheadline.weight(.semibold)
-    static let supporting = Font.caption2
-    static let supportingColor = OpenNOWPalette.textMutedOnDark
-    static let sectionHeader = Font.caption2.weight(.bold)
+    /// Narrower than Settings' `rowInsetH`: the drawer is at most 400 pt wide.
+    static let rowInsetH: CGFloat = 14
+    static let rowInsetV: CGFloat = 12
+}
+
+/// The bounds of every row in a section, so the section draws a divider between rows whatever
+/// rows the page shows at the moment.
+private struct NativeStreamPanelRowBounds: PreferenceKey {
+    static var defaultValue: [Anchor<CGRect>] = []
+    static func reduce(value: inout [Anchor<CGRect>], nextValue: () -> [Anchor<CGRect>]) {
+        value.append(contentsOf: nextValue())
+    }
 }
 
 private extension View {
-    /// The shared container. Every row goes through this so a padding change happens once.
-    func streamPanelRow() -> some View {
+    /// The shared row container. Every row goes through this so a padding change happens once.
+    /// Rows that hold a control are at least `rowMinHeight`; read-only rows pass 48.
+    func streamPanelRow(minHeight: CGFloat = OpenNOWSpacing.rowMinHeight) -> some View {
         self
-            .padding(.horizontal, StreamPanelStyle.horizontalPadding)
-            .padding(.vertical, StreamPanelStyle.verticalPadding)
-            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: .infinity, alignment: .leading)
-            .background(
-                StreamPanelStyle.rowFill,
-                in: RoundedRectangle(cornerRadius: StreamPanelStyle.rowRadius, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: StreamPanelStyle.rowRadius, style: .continuous)
-                    .strokeBorder(StreamPanelStyle.rowStroke, lineWidth: 1)
-            )
+            .padding(.horizontal, StreamPanelStyle.rowInsetH)
+            .padding(.vertical, StreamPanelStyle.rowInsetV)
+            .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+            .contentShape(Rectangle())
+            .anchorPreference(key: NativeStreamPanelRowBounds.self, value: .bounds) { [$0] }
     }
 }
 
 private struct NativeStreamPanelSection<Content: View>: View {
     let title: String
-    var minimumColumnWidth: CGFloat = 250
-    var maximumColumns = 2
+    var note: String?
     @ViewBuilder let content: () -> Content
 
+    @Environment(\.openNowTheme) private var theme
+
+    init(title: String, note: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.note = note
+        self.content = content
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased())
-                .font(StreamPanelStyle.sectionHeader)
-                .kerning(0.7)
-                .foregroundStyle(StreamPanelStyle.supportingColor)
-                .padding(.leading, 2)
-                .accessibilityAddTraits(.isHeader)
-            NativeStreamPanelGrid(minimumColumnWidth: minimumColumnWidth, maximumColumns: maximumColumns) {
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.panel, style: .continuous)
+        VStack(alignment: .leading, spacing: 8) {
+            OpenNOWSectionHeader(title)
+                .padding(.horizontal, 4)
+            VStack(spacing: 0) {
                 content()
+            }
+            .background(theme.raised, in: shape)
+            .overlay(shape.strokeBorder(theme.seamSoft, lineWidth: 1))
+            .overlayPreferenceValue(NativeStreamPanelRowBounds.self) { anchors in
+                GeometryReader { proxy in
+                    let tops = anchors.map { proxy[$0].minY }.sorted().dropFirst()
+                    ForEach(Array(tops.enumerated()), id: \.offset) { _, y in
+                        Rectangle()
+                            .fill(theme.seamSoft)
+                            .frame(width: max(0, proxy.size.width - StreamPanelStyle.rowInsetH * 2), height: 1)
+                            .position(x: proxy.size.width / 2, y: y)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .transformPreference(NativeStreamPanelRowBounds.self) { $0 = [] }
+            if let note {
+                NativeStreamPanelNote(note)
             }
         }
     }
 }
 
-private struct NativeStreamPanelFullWidthKey: LayoutValueKey {
-    static let defaultValue = false
-}
-
-private extension View {
-    /// Spans every column of the enclosing panel section.
-    func panelFullWidth() -> some View {
-        layoutValue(key: NativeStreamPanelFullWidthKey.self, value: true)
-    }
-}
-
-/// Lays rows out in as many equal columns as fit, so a wide panel shows twice as much without
-/// scrolling and a narrow one falls back to a single list. Not lazy on purpose: controller
-/// navigation needs every row's position, including the ones scrolled out of view.
+/// Lays the root's tiles out in as many equal columns as fit. Not lazy on purpose: controller
+/// navigation needs every tile's position, including the ones scrolled out of view.
 private struct NativeStreamPanelGrid: Layout {
     var minimumColumnWidth: CGFloat = 250
     var maximumColumns = 2
@@ -3089,24 +3093,18 @@ private struct NativeStreamPanelGrid: Layout {
         var y: CGFloat = 0
         var index = 0
         while index < subviews.count {
-            var row: [(index: Int, width: CGFloat)] = []
-            if columns == 1 || subviews[index][NativeStreamPanelFullWidthKey.self] {
-                row.append((index, width))
+            var row: [Int] = []
+            while row.count < columns, index < subviews.count {
+                row.append(index)
                 index += 1
-            } else {
-                while row.count < columns, index < subviews.count,
-                      !subviews[index][NativeStreamPanelFullWidthKey.self] {
-                    row.append((index, columnWidth))
-                    index += 1
-                }
             }
             let height = row.map {
-                subviews[$0.index].sizeThatFits(ProposedViewSize(width: $0.width, height: nil)).height
+                subviews[$0].sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height
             }.max() ?? 0
             var x: CGFloat = 0
             for item in row {
-                frames[item.index] = CGRect(x: x, y: y, width: item.width, height: height)
-                x += item.width + spacing
+                frames[item] = CGRect(x: x, y: y, width: columnWidth, height: height)
+                x += columnWidth + spacing
             }
             y += height + spacing
         }
@@ -3130,20 +3128,21 @@ private struct NativeStreamPanelGrid: Layout {
     }
 }
 
-/// Explanatory text under a group of rows.
+/// Explanatory text under a section or a group of rows: `caption` in `textMuted`.
 private struct NativeStreamPanelNote: View {
     let text: String
+
+    @Environment(\.openNowTheme) private var theme
 
     init(_ text: String) { self.text = text }
 
     var body: some View {
         Text(text)
             .font(Font.openNow.caption)
-            .foregroundStyle(StreamPanelStyle.supportingColor)
+            .foregroundStyle(theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 2)
-            .panelFullWidth()
+            .padding(.horizontal, 4)
     }
 }
 
@@ -3292,7 +3291,33 @@ private struct NativeStreamDrawerRowGroup<Content: View>: View {
     }
 }
 
-/// Every option visible and one tap away, instead of a row that cycles through them unseen.
+/// A row's title in `rowTitle` and, under it, its current state in `caption` `textMuted`.
+private struct NativeStreamRowLabel: View {
+    let title: String
+    var value: String?
+
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(Font.openNow.rowTitle)
+                .foregroundStyle(theme.label)
+            if let value {
+                Text(value)
+                    .font(Font.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .multilineTextAlignment(.leading)
+    }
+}
+
+/// Every option visible and one tap away, as an `OpenNOWSegmented` under the title. The
+/// controller treats the row as one control: A moves to the next option (wrapping) and left and
+/// right step through them.
 private struct NativeStreamChoiceRow<Value: Hashable>: View {
     let title: String
     let options: [(label: String, value: Value)]
@@ -3300,33 +3325,14 @@ private struct NativeStreamChoiceRow<Value: Hashable>: View {
     let onSelect: (Value) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .font(StreamPanelStyle.label)
-            HStack(spacing: 4) {
-                ForEach(Array(options.enumerated()), id: \.offset) { _, option in
-                    let selected = option.value == selection
-                    Button {
-                        onSelect(option.value)
-                    } label: {
-                        Text(option.label)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                            .padding(.horizontal, 6)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(selected ? OpenNOWPalette.panelOverVideo : OpenNOWPalette.textOnDark)
-                    .background(
-                        selected ? OpenNOWPalette.textOnDark : OpenNOWPalette.rowOverVideoFocused,
-                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    )
-                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .accessibilityLabel("\(title), \(option.label)")
-                    .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
-                }
-            }
+        VStack(alignment: .leading, spacing: 10) {
+            NativeStreamRowLabel(title: title)
+            OpenNOWSegmented(
+                selection: Binding(get: { selection }, set: onSelect),
+                options: options.map { OpenNOWOption(value: $0.value, label: $0.label) },
+                accessibilityLabel: title,
+                hitHeight: OpenNOWSpacing.hitTargetInStream
+            )
         }
         .streamPanelRow()
         .controllerHUDControl(activate: { step(1, wrapping: true) }, adjust: { direction in
@@ -3345,9 +3351,8 @@ private struct NativeStreamChoiceRow<Value: Hashable>: View {
     }
 }
 
-/// The outlined pill the panel header uses. Android's `StreamPanelHeaderButton` exists because an
-/// OutlinedButton alone shows no focus state there; the same shape is used here so the two panels
-/// read as the same control set.
+/// A capsule button in the drawer: `prominent` is the primary (Apply), otherwise secondary
+/// (Reset). Both are 52 pt, so a pair sits level, and they share the width they are given.
 private struct NativeStreamPanelPillButton<Content: View>: View {
     var prominent: Bool = false
     let action: () -> Void
@@ -3356,76 +3361,70 @@ private struct NativeStreamPanelPillButton<Content: View>: View {
     var body: some View {
         Button(action: action) {
             content()
-                .font(.footnote.weight(.semibold))
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .frame(minHeight: 34)
+                .frame(maxWidth: .infinity, minHeight: 36)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(prominent ? OpenNOWPalette.textOnDark : OpenNOWPalette.textMutedOnDark)
-        .background(
-            prominent ? OpenNOWPalette.rowOverVideoFocused : OpenNOWPalette.rowOverVideoRest,
-            in: Capsule()
-        )
-        .overlay(
-            Capsule().strokeBorder(
-                prominent ? OpenNOWPalette.textOnDark.opacity(0.45) : OpenNOWPalette.hairlineOverVideo,
-                lineWidth: prominent ? 1.5 : 1
-            )
-        )
-        .contentShape(Capsule())
+        .buttonStyle(prominent ? .openNowPrimary : .openNowSecondary)
         .controllerHUDControl(activate: action)
     }
 }
 
-private struct NativeStreamPanelIconButton: View {
-    let systemImage: String
-    let label: String
-    let action: () -> Void
+/// A pending live change: what applying it does, then Reset and Apply, side by side when they
+/// fit and stacked when they do not.
+private struct NativeStreamApplyRow: View {
+    let note: String
+    let onReset: () -> Void
+    let onApply: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 14, weight: .semibold))
-                .frame(width: 34, height: 34)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(note)
+                .font(Font.openNow.caption)
+                .foregroundStyle(theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons }
+                VStack(spacing: 8) { buttons }
+            }
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(OpenNOWPalette.textOnDark)
-        .frame(minWidth: 44, minHeight: 44)
-        .background(OpenNOWPalette.rowOverVideoRest, in: Circle())
-        .overlay(Circle().strokeBorder(OpenNOWPalette.hairlineOverVideo, lineWidth: 1))
-        .accessibilityLabel(label)
+        .streamPanelRow()
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        NativeStreamPanelPillButton(action: onReset) { Text("Reset") }
+        NativeStreamPanelPillButton(prominent: true, action: onApply) { Text("Apply") }
     }
 }
 
+/// A setting that is on or off: the label and its state on the left, the touch switch on the
+/// right. The whole row toggles, by touch and with A.
 private struct NativeStreamToggleRow: View {
     let title: String
     let value: String
     @Binding var isOn: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(StreamPanelStyle.label)
-                Text(value)
-                    .font(StreamPanelStyle.supporting)
-                    .foregroundStyle(StreamPanelStyle.supportingColor)
-            }
-            Spacer(minLength: 10)
-            Toggle("", isOn: $isOn)
-                .labelsHidden()
-                .fixedSize()
+        HStack(spacing: 12) {
+            NativeStreamRowLabel(title: title, value: value)
+            Toggle(title, isOn: $isOn)
+                .toggleStyle(.openNowSwitchOnly)
         }
         .streamPanelRow()
+        .onTapGesture { isOn.toggle() }
         .controllerHUDControl(activate: { isOn.toggle() })
+        // One VoiceOver stop: the switch, named by the title and read with the row's state.
         .accessibilityElement(children: .combine)
         .accessibilityLabel(title)
         .accessibilityValue(value)
     }
 }
 
+/// A value on a range: the title, then an `OpenNOWSlider` with the value beside it. Left and
+/// right on the controller move it by `step`.
 private struct NativeStreamSliderRow: View {
+    @Environment(\.openNowTheme) private var theme
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
@@ -3447,36 +3446,51 @@ private struct NativeStreamSliderRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 4) {
+            // The value beside the title, as Settings' bitrate row reads, so the track keeps the
+            // drawer's whole width even for "Auto (30 Mbps)".
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text(title)
-                    .font(StreamPanelStyle.label)
-                Spacer(minLength: 10)
-                Text(percentText)
-                    .font(StreamPanelStyle.supporting.monospacedDigit())
-                    .foregroundStyle(StreamPanelStyle.supportingColor)
+                    .font(Font.openNow.rowTitle)
+                    .foregroundStyle(theme.label)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Text(label(value))
+                    .font(Font.openNow.monoValue)
+                    .openNowNumeric()
+                    .foregroundStyle(theme.label)
+                    .multilineTextAlignment(.trailing)
             }
-            Slider(value: $value, in: range, step: step)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+            OpenNOWSlider(
+                value: $value,
+                in: range,
+                step: step,
+                accessibilityLabel: title,
+                hitHeight: OpenNOWSpacing.hitTargetInStream,
+                showsValue: false,
+                format: label
+            )
         }
         .streamPanelRow()
         .controllerHUDControl(activate: {}, adjust: { direction in
             value = min(max(value + direction * step, range.lowerBound), range.upperBound)
         })
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(title)
-        .accessibilityValue(percentText)
     }
 
-    private var percentText: String {
+    private func label(_ value: Double) -> String {
         format?(value) ?? "\(Int((value * 100).rounded()))%"
     }
 }
 
+/// A row that opens something: title and detail, then the action in `focus` with a chevron.
 private struct NativeStreamActionRow: View {
     let title: String
     let value: String
     let actionLabel: String
     let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
 
     init(
         title: String,
@@ -3492,46 +3506,79 @@ private struct NativeStreamActionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(StreamPanelStyle.label)
-                    Text(value)
-                        .font(StreamPanelStyle.supporting)
-                        .foregroundStyle(StreamPanelStyle.supportingColor)
-                        .multilineTextAlignment(.leading)
-                }
-                Spacer(minLength: 10)
+            HStack(spacing: 10) {
+                NativeStreamRowLabel(title: title, value: value)
                 Text(actionLabel)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tint)
+                    .font(OpenNOWFont.nunito(14, .extraBold, relativeTo: .subheadline))
+                    .foregroundStyle(theme.focus)
+                    .lineLimit(1)
+                    .fixedSize()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(theme.textMuted)
             }
             .streamPanelRow()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NativeStreamRowButtonStyle())
         .controllerHUDControl(activate: action)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(value)
         .accessibilityHint(actionLabel)
+        .accessibilityAddTraits(.isButton)
     }
 }
 
+/// A whole row as a button: `raised` while pressed, as `OpenNOWListRow` does.
+private struct NativeStreamRowButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        RowBody(configuration: configuration)
+    }
+
+    private struct RowBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.openNowTheme) private var theme
+
+        var body: some View {
+            configuration.label
+                .background(configuration.isPressed ? theme.raised : Color.clear)
+                .openNowInteractive(Rectangle(), isPressed: configuration.isPressed)
+        }
+    }
+}
+
+/// A read-only fact: the title on the left and the value trailing, or stacked at accessibility
+/// sizes so a long value keeps the width.
 private struct NativeStreamInfoRow: View {
     let title: String
     let value: String
 
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title)
-                .font(StreamPanelStyle.label)
-            Spacer(minLength: 12)
-            Text(value)
-                .font(StreamPanelStyle.supporting)
-                .foregroundStyle(StreamPanelStyle.supportingColor)
-                .multilineTextAlignment(.trailing)
+        let titleText = Text(title)
+            .font(Font.openNow.body)
+            .foregroundStyle(theme.label)
+        let valueText = Text(value)
+            .font(Font.openNow.caption)
+            .foregroundStyle(theme.textMuted)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) {
+                    titleText
+                    valueText
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    titleText
+                    Spacer(minLength: 12)
+                    valueText.multilineTextAlignment(.trailing)
+                }
+            }
         }
-        .streamPanelRow()
+        .streamPanelRow(minHeight: OpenNOWSpacing.hitTargetInStream)
+        .accessibilityElement(children: .combine)
     }
 }
 
