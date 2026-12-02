@@ -1016,6 +1016,9 @@
     "LIVE" : {
 
     },
+    "Landscape only" : {
+
+    },
     "Language" : {
 
     },
@@ -1754,9 +1757,6 @@
     "Search" : {
 
     },
-    "Search All Games" : {
-
-    },
     "Search Steam for a game's community layouts, or paste a layout's share link from Steam (steam://controllerconfig/…), a Steam Workshop link, or just its ID. Layouts made for the Steam Deck, the Steam Controller or other pads all work; controls this pad does not have are skipped. A layout file exported from a computer can be imported from Files. Swipe a layout to remove it." : {
 
     },
@@ -2404,9 +2404,6 @@
 
     },
     "Your game will close on the remote rig. This session cannot be resumed after it ends." : {
-
-    },
-    "Your games, ready to play" : {
 
     },
     "Your games. Anywhere." : {

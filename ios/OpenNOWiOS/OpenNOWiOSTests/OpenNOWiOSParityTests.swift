@@ -8698,12 +8698,15 @@ extension OpenNOWiOSParityTests {
     @MainActor
     private func hostDrawer(_ coordinator: NativeStreamCoordinator, size: DynamicTypeSize,
                             page: NativeStreamControlsPanel.Tab = .quick,
-                            navigator: NativeStreamControllerHUDNavigator? = nil) async throws
+                            navigator: NativeStreamControllerHUDNavigator? = nil,
+                            console: ConsoleMetrics? = nil) async throws
         -> (UIWindow, UIHostingController<AnyView>) {
         let drawer = AnyView(NativeStreamControlsPanel(coordinator: coordinator, initialPage: page,
                                                        controllerNavigator: navigator)
             .dynamicTypeSize(size)
-            .openNowTheme(AppSettings.default))
+            .openNowTheme(AppSettings.default)
+            .environment(\.openNowShellMode, console == nil ? .touch : .console)
+            .environment(\.openNowConsoleMetrics, console ?? .pad))
         // iPhone 17 Pro in landscape, where streaming always runs.
         let (window, host) = try hostInWindow(drawer, size: CGSize(width: 874, height: 402))
         try await Task.sleep(nanoseconds: 400_000_000)
@@ -8721,6 +8724,52 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(NativeStreamControlsPanel.drawerWidth(forScreenWidth: 800), 368, accuracy: 0.001)
         // A narrow window keeps a usable drawer instead of 46 % of almost nothing.
         XCTAssertEqual(NativeStreamControlsPanel.drawerWidth(forScreenWidth: 320), 300)
+    }
+
+    /// Console mode (§12 step 3h) takes the session guide's panel on the console canvas, but never
+    /// shrinks the drawer below the touch width or its targets below 48 pt.
+    func testConsoleDrawerMetricsFollowTheSessionGuide() {
+        let pad = NativeStreamDrawerMetrics(console: .pad)
+        let phone = NativeStreamDrawerMetrics(console: .phone)
+        let touch = NativeStreamDrawerMetrics.touch
+        XCTAssertEqual(NativeStreamDrawerMetrics(shellMode: .touch, console: .pad), touch)
+        XCTAssertEqual(NativeStreamDrawerMetrics(shellMode: .console, console: .phone), phone)
+
+        XCTAssertEqual(pad.width(forScreenWidth: 1376), 434)
+        XCTAssertEqual(pad.width(forScreenWidth: 1180), 434)
+        // A narrow iPad window falls back to the touch drawer rather than squeezing the guide.
+        XCTAssertEqual(pad.width(forScreenWidth: 500), touch.width(forScreenWidth: 500))
+        XCTAssertEqual(phone.width(forScreenWidth: 874), 400, "the touch width is already wider than the guide")
+        XCTAssertEqual(touch.width(forScreenWidth: 874), 400)
+
+        XCTAssertEqual([pad.edgeInset, pad.radius, pad.contentInset, pad.tileHeight, pad.tileRadius, pad.rowRadius],
+                       [34, 28, 23, 83, 17, 17])
+        XCTAssertEqual([phone.edgeInset, phone.radius, phone.contentInset, phone.tileHeight, phone.tileRadius,
+                        phone.rowRadius], [24, 20, 17, 64, 12, 12])
+        XCTAssertEqual([touch.edgeInset, touch.radius, touch.contentInset, touch.tileHeight, touch.tileRadius],
+                       [10, OpenNOWRadius.drawer, 12, 64, OpenNOWRadius.panel])
+    }
+
+    @MainActor
+    func testConsoleDrawerKeepsTargetsAndFooter() async throws {
+        let labels = ["Back to game", "Audio", "Stats", "Touch pad", "Immersive", "Stay awake",
+                      "Keyboard", "Escape", "Stream", "Picture", "Report a problem", "Leave stream", "End session…"]
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let coordinator = makeDrawerCoordinator()
+            let (window, host) = try await hostDrawer(coordinator, size: size, console: .phone)
+            defer { window.isHidden = true; window.rootViewController = nil }
+            let elements = accessibilityElements(in: host.view)
+            for label in labels {
+                let element = try XCTUnwrap(elements.first { ($0.accessibilityLabel ?? "").hasPrefix(label) },
+                                            "\(label) missing at \(size)")
+                XCTAssertGreaterThanOrEqual(element.accessibilityFrame.height, 48 - 0.5, "\(label) at \(size)")
+                XCTAssertGreaterThanOrEqual(element.accessibilityFrame.width, 48 - 0.5, "\(label) at \(size)")
+            }
+            for label in ["Leave stream", "End session…"] {
+                let frame = try XCTUnwrap(drawerElement(label, in: host)).accessibilityFrame
+                XCTAssertTrue(window.bounds.contains(frame), "\(label) must be on screen at \(size): \(frame)")
+            }
+        }
     }
 
     @MainActor

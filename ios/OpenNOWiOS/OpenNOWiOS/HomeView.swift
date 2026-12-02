@@ -26,7 +26,7 @@ enum CatalogControllerButton: CaseIterable {
 /// The controller itself is read by `ConsoleControllerInput` (§5.3), which the shell routes: in
 /// touch mode, while this coordinator is enabled, its Y presses arrive at `handle(_:)`. The type
 /// stays as the cards' view of that routing (the focused card's actions and whether a controller
-/// is connected), because the cards, the tests and the `--opennow-console-preview` path inject it.
+/// is connected), because the cards, the tests and the `--opennow-store-preview` path inject it.
 @MainActor
 final class CatalogControllerShortcutCoordinator: ObservableObject {
     @Published private(set) var isEnabled = false
@@ -641,7 +641,6 @@ extension CatalogGameSort {
 /// catalog lives on the Store page, so Home has no grid, search or filters of its own.
 struct HomeView: View {
     @Environment(\.openNowTheme) private var theme
-    @Environment(\.openNowLegacyConsoleHome) private var legacyConsoleHome
     @Environment(\.openNowOpenTab) private var openTab
     @Environment(\.openNowTabReselection) private var reselection
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -670,13 +669,7 @@ struct HomeView: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 24) {
                             Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -24)
-                            if legacyConsoleHome {
-                                consoleBrandHeader
-                            }
                             homeSections(viewport: geometry.size)
-                            if legacyConsoleHome {
-                                consoleDiscoverSections
-                            }
                         }
                         .padding(.top, 8)
                         .padding(.bottom, 24)
@@ -814,39 +807,6 @@ struct HomeView: View {
         return min(height, available * 0.55)
     }
 
-    // MARK: Console Home (until step 3h)
-
-    /// `--opennow-console-preview` keeps the old Console Home's brand header and Discover shelf on
-    /// top of the same sections until it shows the console shell. The setting that turned them on
-    /// became Start in console mode.
-    private var consoleBrandHeader: some View {
-        HStack(spacing: 12) {
-            BrandLogoView(size: 42)
-            VStack(alignment: .leading, spacing: 3) {
-                Text("OpenNOW").font(.largeTitle.bold())
-                Text("Your games, ready to play")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .padding(.horizontal, gutter)
-    }
-
-    @ViewBuilder
-    private var consoleDiscoverSections: some View {
-        let discover = Array(store.catalogPresentation.gridGames(query: "", remoteResults: [], stores: [], genres: [],
-                                                                 sort: .popular).prefix(Self.shelfLimit))
-        if !discover.isEmpty {
-            shelf("Discover", games: discover, qaSource: "discover")
-        }
-        Button { openTab(.store, focusSearch: true) } label: {
-            Label("Search All Games", systemImage: "magnifyingglass")
-                .frame(maxWidth: .infinity, minHeight: 44)
-        }
-        .buttonStyle(.bordered)
-        .padding(.horizontal, gutter)
-    }
-
     // MARK: Data
 
     private var isLoadingLibrary: Bool {
@@ -901,19 +861,6 @@ struct HomeView: View {
         case let .launch(option):
             pendingLaunchRequest = GameLaunchRequest(game: game, launchOption: option)
         }
-    }
-}
-
-private struct OpenNOWLegacyConsoleHomeKey: EnvironmentKey {
-    static let defaultValue = false
-}
-
-extension EnvironmentValues {
-    /// The old Console Home sections on the touch Home, for `--opennow-console-preview` only
-    /// (until step 3h).
-    var openNowLegacyConsoleHome: Bool {
-        get { self[OpenNOWLegacyConsoleHomeKey.self] }
-        set { self[OpenNOWLegacyConsoleHomeKey.self] = newValue }
     }
 }
 

@@ -233,11 +233,13 @@ extension EnvironmentValues {
 
 private struct NativeStreamHUDControl: ViewModifier {
     @Environment(\.controllerHUDNavigator) private var navigator
+    let radius: CGFloat
     let activate: () -> Void
     var adjust: ((Double) -> Void)?
     func body(content: Content) -> some View {
-        if let navigator { content.modifier(NativeStreamActiveHUDControl(navigator: navigator, activate: activate, adjust: adjust)) }
-        else { content }
+        if let navigator {
+            content.modifier(NativeStreamActiveHUDControl(navigator: navigator, radius: radius, activate: activate, adjust: adjust))
+        } else { content }
     }
 }
 /// The closures a control was last rendered with. The navigator registers a control once, when it
@@ -251,23 +253,33 @@ private struct NativeStreamActiveHUDControl: ViewModifier {
     @ObservedObject var navigator: NativeStreamControllerHUDNavigator
     @Environment(\.isEnabled) private var enabled
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowShellMode) private var shellMode
     @State private var id = UUID()
     @State private var handlers = NativeStreamHUDHandlers()
+    let radius: CGFloat
     let activate: () -> Void
     let adjust: ((Double) -> Void)?
     func body(content: Content) -> some View {
         handlers.activate = activate
         handlers.adjust = adjust
-        // Touch focus (§1.5): a 2 pt `focus` ring 2 pt outside the control.
+        let focused = navigator.selected == id
         return content
             .id(id)
             .background(GeometryReader { proxy in Color.clear.preference(key: NativeStreamHUDPositions.self, value: [id: proxy.frame(in: .global)]) })
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(theme.focus, lineWidth: 2)
-                .padding(-2)
-                .opacity(navigator.selected == id ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true))
+            .overlay {
+                if shellMode == .console {
+                    // Console mode (§1.5): the console focus frame, as everywhere else in the shell.
+                    Color.clear.openNowFocusFrame(radius: radius, focus: focused ? .focused : .idle, showsIdleBorder: false)
+                } else {
+                    // Touch focus (§1.5): a 2 pt `focus` ring 2 pt outside the control.
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(theme.focus, lineWidth: 2)
+                        .padding(-2)
+                        .opacity(focused ? 1 : 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
             .onAppear { register(enabled: enabled) }
             .onChange(of: enabled) { next in register(enabled: next) }
             .onDisappear { navigator.remove(id) }
@@ -278,9 +290,18 @@ private struct NativeStreamActiveHUDControl: ViewModifier {
                            adjust: adjust == nil ? nil : { handlers.adjust?($0) })
     }
 }
+/// Corner radii for a control's console focus frame. A capsule's is clamped to half its height.
+enum NativeStreamHUDFocusRadius {
+    static let standard: CGFloat = 14
+    static let capsule: CGFloat = 999
+}
+
 extension View {
-    func controllerHUDControl(activate: @escaping () -> Void, adjust: ((Double) -> Void)? = nil) -> some View {
-        modifier(NativeStreamHUDControl(activate: activate, adjust: adjust))
+    /// Makes the control a D-pad stop in the stream HUD. `radius` is the control's corner radius,
+    /// which the console focus frame follows (`NativeStreamHUDFocusRadius.capsule` for a capsule).
+    func controllerHUDControl(radius: CGFloat = NativeStreamHUDFocusRadius.standard,
+                              activate: @escaping () -> Void, adjust: ((Double) -> Void)? = nil) -> some View {
+        modifier(NativeStreamHUDControl(radius: radius, activate: activate, adjust: adjust))
     }
 }
 #endif

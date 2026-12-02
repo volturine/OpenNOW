@@ -18,8 +18,9 @@ import UIKit
 /// launch (with `--opennow-tab` or `--opennow-settings-preview`).
 ///
 /// Console previews: `--opennow-console-page=home|library|store|settings|details` shows
-/// `ConsoleShellView` on that page; `--opennow-controller-preview` treats a controller as
-/// connected, so hints and Xbox glyphs show; `--opennow-console-home-state=edit|move` opens the
+/// `ConsoleShellView` on that page, and `--opennow-console-preview` shows it on Home;
+/// `--opennow-controller-preview` treats a controller as connected, so hints and Xbox glyphs
+/// show (and the stream controls preview draws the console drawer); `--opennow-console-home-state=edit|move` opens the
 /// Edit Home tile sheet, or move mode, on console Home's first tile.
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
@@ -32,6 +33,7 @@ enum OpenNOWDebugLaunchOptions {
         .flatMap(SettingsRouteTarget.init(rawValue:))
 
     static let consolePage: ConsolePage? = value(for: "--opennow-console-page").flatMap(ConsolePage.init(rawValue:))
+        ?? (ProcessInfo.processInfo.arguments.contains("--opennow-console-preview") ? .home : nil)
 
     static let controllerPreview = ProcessInfo.processInfo.arguments.contains("--opennow-controller-preview")
 
@@ -105,12 +107,9 @@ struct ContentView: View {
                             store.installDebugSessionReportPreview()
                         }
                     }
-            } else if ProcessInfo.processInfo.arguments.contains("--opennow-store-preview")
-                        || ProcessInfo.processInfo.arguments.contains("--opennow-console-preview") {
+            } else if ProcessInfo.processInfo.arguments.contains("--opennow-store-preview") {
                 HomeView()
                     .environmentObject(previewControllerShortcuts)
-                    .environment(\.openNowLegacyConsoleHome,
-                                 ProcessInfo.processInfo.arguments.contains("--opennow-console-preview"))
                     .task {
                         store.installDebugStorePreview()
                     }
@@ -402,6 +401,7 @@ private struct IntroSetupView: View {
                 Toggle("Show stream status", isOn: $store.settings.showStatsOverlay)
                 Text("The iPhone time and system indicators stay visible during play.")
                     .font(.openNow.caption).foregroundStyle(theme.textMuted)
+                consoleModeRows
             }
             .toggleStyle(.openNow)
         case .ready:
@@ -431,6 +431,36 @@ private struct IntroSetupView: View {
                 }
                 .buttonStyle(.openNowSecondary)
             }
+        }
+    }
+
+    /// The three console mode rows (§5.1, §6.10), with Settings' copy. Console mode shows on
+    /// iPad, and on iPhone only in landscape, which the note says.
+    @ViewBuilder private var consoleModeRows: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            OpenNOWSectionHeader("Console mode")
+            #if canImport(UIKit)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Text("Landscape only")
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+            }
+            #endif
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        Toggle(isOn: $store.settings.launchInConsoleMode) {
+            OpenNOWSettingLabel("Start in console mode",
+                                description: "Remember this choice for the next time OpenNOW launches")
+        }
+        Toggle(isOn: $store.settings.switchToConsoleOnPad) {
+            OpenNOWSettingLabel("Enter console mode when a controller is the only input",
+                                description: "Ignored while you have touched the screen in the last 30 seconds")
+        }
+        Toggle(isOn: $store.settings.leaveConsoleOnTouch) {
+            OpenNOWSettingLabel("Leave console mode on touch",
+                                description: "Keeps your place in the grid when the shell swaps")
         }
     }
 
@@ -711,6 +741,13 @@ struct MainTabView: View {
 
     private var showsConsole: Bool {
         consoleMode.prefersConsole && consoleEligible
+    }
+
+    /// A stream runs in landscape on iPhone, so console mode applies to it on every device that
+    /// can show console mode at all, even when the stream was started in portrait.
+    private var streamsInConsoleMode: Bool {
+        consoleMode.prefersConsole
+            && ConsoleModeController.isEligible(idiom: UIDevice.current.userInterfaceIdiom, verticalSizeClass: .compact)
     }
 
     private var tabSurface: some View {
@@ -1167,6 +1204,9 @@ struct MainTabView: View {
         .ignoresSafeArea()
         .environmentObject(store)
         .openNowTheme(store.settings)
+        // The drawer takes console metrics and focus frames while console mode is on (§12 step 3h).
+        .environment(\.openNowShellMode, streamsInConsoleMode ? .console : .touch)
+        .environment(\.openNowConsoleMetrics, ConsoleMetrics.current)
         }
         .ignoresSafeArea()
         .id(session.id)

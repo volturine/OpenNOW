@@ -1674,6 +1674,9 @@ struct NativeStreamControlsPanel: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openNowTheme) private var theme
+    /// Console mode draws the drawer at console metrics with console focus frames (§12 step 3h).
+    @Environment(\.openNowShellMode) private var shellMode
+    @Environment(\.openNowConsoleMetrics) private var consoleMetrics
 
     /// `controllerNavigator` is for tests, which read where the D-pad can go.
     init(coordinator: NativeStreamCoordinator, initialPage: Tab = .quick,
@@ -1727,10 +1730,14 @@ struct NativeStreamControlsPanel: View {
     /// `min(400, 46 %)` of the screen, but never so narrow that the rows stop fitting: a small
     /// window (Slide Over, a narrow Stage Manager window) gets up to 300 pt instead.
     static func drawerWidth(forScreenWidth width: CGFloat) -> CGFloat {
-        min(400, max(width * 0.46, min(300, width - 20)))
+        NativeStreamDrawerMetrics.touch.width(forScreenWidth: width)
     }
 
     private var pinsTop: Bool { !dynamicTypeSize.isAccessibilitySize }
+
+    private var metrics: NativeStreamDrawerMetrics {
+        NativeStreamDrawerMetrics(shellMode: shellMode, console: consoleMetrics)
+    }
 
     var body: some View {
         // Laid out inside the safe area, so the drawer starts at the leading inset (clear of the
@@ -1741,17 +1748,18 @@ struct NativeStreamControlsPanel: View {
             let reported = proxy.safeAreaInsets
             let ignored = ignoredSafeArea
             let screenWidth = proxy.size.width + reported.leading + reported.trailing
+            let edge = metrics.edgeInset
             ZStack(alignment: .topLeading) {
                 scrim
 
                 drawer
-                    .frame(width: Self.drawerWidth(forScreenWidth: screenWidth))
+                    .frame(width: metrics.width(forScreenWidth: screenWidth))
                     .frame(maxHeight: .infinity)
-                    // Clear of the safe area, and at least 10 pt from a screen edge that has no
+                    // Clear of the safe area, and at least `edge` from a screen edge that has no
                     // inset of its own.
-                    .padding(.leading, ignored.leading + max(0, 10 - reported.leading - ignored.leading))
-                    .padding(.top, ignored.top + max(0, 10 - reported.top - ignored.top))
-                    .padding(.bottom, ignored.bottom + max(0, 10 - reported.bottom - ignored.bottom))
+                    .padding(.leading, ignored.leading + max(0, edge - reported.leading - ignored.leading))
+                    .padding(.top, ignored.top + max(0, edge - reported.top - ignored.top))
+                    .padding(.bottom, ignored.bottom + max(0, edge - reported.bottom - ignored.bottom))
 
                 if endConfirmationVisible {
                     endConfirmation
@@ -1786,6 +1794,7 @@ struct NativeStreamControlsPanel: View {
                     set: { next in coordinator.updateLiveSettings { $0.controllerShortcuts = next.controllerShortcuts } }))
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { controllerMappingsPresented = false } } }
             }
+            .environment(\.openNowShellMode, .touch)
         }
         .sheet(isPresented: $steamControllerPresented) {
             NavigationStack {
@@ -1800,20 +1809,24 @@ struct NativeStreamControlsPanel: View {
                     } }), gameTitle: coordinator.gameTitle)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { steamControllerPresented = false } } }
             }
+            .environment(\.openNowShellMode, .touch)
         }
         // Fixed dark: this sits on live video, where a light surface would put a near-white slab
         // over the game for anyone not in dark mode. The keyboard and report sheets below keep
         // the system appearance, as they always have.
         .environment(\.colorScheme, .dark)
+        // The sheets are touch screens in either mode; the D-pad does not reach them.
         .sheet(isPresented: $keyboardPresented) {
             NativeStreamKeyboardSheet(coordinator: coordinator, text: $keyboardText)
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
+                .environment(\.openNowShellMode, .touch)
         }
         .sheet(item: $bugReportDeck) { deck in
             BugReportView(deck: deck) { draft in
                 await coordinator.submitBugReport(draft, deck: deck)
             }
+            .environment(\.openNowShellMode, .touch)
         }
     }
 
@@ -1839,12 +1852,13 @@ struct NativeStreamControlsPanel: View {
     }
 
     private var drawer: some View {
-        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.drawer, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: metrics.radius, style: .continuous)
+        let inset = metrics.contentInset
         return VStack(spacing: 0) {
             if pinsTop {
                 topSection
-                    .padding(.horizontal, 12)
-                    .padding(.top, 12)
+                    .padding(.horizontal, inset)
+                    .padding(.top, inset)
                     .padding(.bottom, 10)
             }
 
@@ -1854,8 +1868,8 @@ struct NativeStreamControlsPanel: View {
                         if !pinsTop { topSection }
                         pageContent
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, pinsTop ? 2 : 12)
+                    .padding(.horizontal, inset)
+                    .padding(.top, pinsTop ? 2 : inset)
                     .padding(.bottom, 14)
                     .transition(.opacity)
                     .id(page)
@@ -1984,7 +1998,7 @@ struct NativeStreamControlsPanel: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(.openNowPrimary)
-        .controllerHUDControl(activate: { coordinator.finishControlsPanel() })
+        .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: { coordinator.finishControlsPanel() })
     }
 
     /// A settings page's header: a 48 pt back button and the page title.
@@ -1998,7 +2012,7 @@ struct NativeStreamControlsPanel: View {
             .buttonStyle(.openNowIconCircle)
             .frame(minWidth: OpenNOWSpacing.hitTargetInStream, minHeight: OpenNOWSpacing.hitTargetInStream)
             .contentShape(Rectangle())
-            .controllerHUDControl(activate: { open(.quick) })
+            .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: { open(.quick) })
 
             Text(page.title)
                 .font(Font.openNow.shelfHeading)
@@ -2073,7 +2087,7 @@ struct NativeStreamControlsPanel: View {
                     ) {
                         open(item)
                     }
-                    .controllerHUDControl(activate: { open(item) })
+                    .controllerHUDControl(radius: metrics.rowRadius, activate: { open(item) })
                 }
             }
 
@@ -2085,7 +2099,8 @@ struct NativeStreamControlsPanel: View {
                 ) {
                     bugReportDeck = coordinator.bugReportPreflightDeck()
                 }
-                .controllerHUDControl(activate: { bugReportDeck = coordinator.bugReportPreflightDeck() })
+                .controllerHUDControl(radius: metrics.rowRadius,
+                                      activate: { bugReportDeck = coordinator.bugReportPreflightDeck() })
             }
 
             NativeStreamPanelNote("Immersive hides the stream buttons and stats; double tap near the top to show them. Stay awake nudges the cursor after two idle minutes.")
@@ -2106,9 +2121,9 @@ struct NativeStreamControlsPanel: View {
                 endButton
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, metrics.contentInset)
         .padding(.top, 10)
-        .padding(.bottom, 12)
+        .padding(.bottom, metrics.contentInset)
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(theme.seamSoft)
@@ -2125,7 +2140,7 @@ struct NativeStreamControlsPanel: View {
         }
         .buttonStyle(.openNowSecondary)
         .accessibilityHint("The session keeps running. Rejoin from Home.")
-        .controllerHUDControl(activate: { coordinator.close() })
+        .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: { coordinator.close() })
     }
 
     private var endButton: some View {
@@ -2136,7 +2151,7 @@ struct NativeStreamControlsPanel: View {
                 .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.hitTargetInStream - 16)
         }
         .buttonStyle(.openNowDanger)
-        .controllerHUDControl(activate: presentEndConfirmation)
+        .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: presentEndConfirmation)
     }
 
     // MARK: End confirmation
@@ -2190,11 +2205,11 @@ struct NativeStreamControlsPanel: View {
         ) {
             Button { cancelEndSession() } label: { OpenNOWConfirmButtonLabel("Keep playing") }
                 .buttonStyle(.openNowPrimary)
-                .controllerHUDControl(activate: cancelEndSession)
+                .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: cancelEndSession)
         } confirm: {
             Button { confirmEndSession() } label: { OpenNOWConfirmButtonLabel("End session") }
                 .buttonStyle(.openNowDanger)
-                .controllerHUDControl(activate: confirmEndSession)
+                .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: confirmEndSession)
         }
         .accessibilityAction(.escape) { cancelEndSession() }
     }
@@ -2792,6 +2807,8 @@ struct NativeStreamControlsPanel: View {
 #if DEBUG
 /// The in-game controls over a stand-in picture, for checking layout without a cloud session.
 /// `--opennow-stream-controls-preview`, optionally with `--opennow-stream-controls-tab=<tab>`.
+/// With `--opennow-controller-preview` the drawer is in console mode, as a stream started from the
+/// console shell shows it, with the controller's focus on its first control.
 struct NativeStreamControlsPreview: View {
     @StateObject private var coordinator: NativeStreamCoordinator
 
@@ -2843,7 +2860,17 @@ struct NativeStreamControlsPreview: View {
         // As in a real stream, where ContentView lays StreamerView out ignoring the safe area.
         .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
+        .environment(\.openNowShellMode, consoleMode ? .console : .touch)
+        .environment(\.openNowConsoleMetrics, ConsoleMetrics.current)
+        .task {
+            guard consoleMode else { return }
+            // Once the drawer has laid out: the first D-pad press only lands focus.
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            coordinator.controllerHUDInput = NativeStreamControllerHUDInput(command: .down)
+        }
     }
+
+    private var consoleMode: Bool { OpenNOWDebugLaunchOptions.controllerPreview }
 }
 #endif
 
@@ -2961,6 +2988,51 @@ private struct NativeStreamKeyboardSheet: View {
             sendError = "Keyboard input is reconnecting. Nothing was cleared; try again in a moment."
         }
         textFieldFocused = true
+    }
+}
+
+/// The drawer's frame and its root's sizes (§6.6). In console mode (§12 step 3h) they follow the
+/// console session guide (`GuideOverlay.qml`: a 620 px panel 48 px from the edges, radius 40,
+/// 33 px inside, 118 px tiles at radius 24) on the console canvas (§5.7), never narrower than the
+/// touch drawer and never under the stream's 48 pt targets.
+struct NativeStreamDrawerMetrics: Equatable {
+    /// The console canvas, or nil in touch mode.
+    let console: ConsoleMetrics?
+
+    static let touch = NativeStreamDrawerMetrics(console: nil)
+
+    init(console: ConsoleMetrics?) {
+        self.console = console
+    }
+
+    init(shellMode: OpenNOWShellMode, console: ConsoleMetrics) {
+        self.console = shellMode == .console ? console : nil
+    }
+
+    private func scaled(_ px: CGFloat) -> CGFloat? {
+        console.map { (px * $0.scale).rounded() }
+    }
+
+    /// Touch: `min(400, 46 %)`, at least 300 pt (or the window less 20) in a narrow window.
+    /// Console: the guide's 620 px, kept within 46 % of the screen so the game stays in view, and
+    /// never narrower than the touch drawer.
+    func width(forScreenWidth width: CGFloat) -> CGFloat {
+        let touchWidth = min(400, max(width * 0.46, min(300, width - 20)))
+        guard let guide = scaled(620) else { return touchWidth }
+        return max(touchWidth, min(guide, width * 0.46))
+    }
+
+    /// The least distance from a screen edge that has no safe-area inset of its own.
+    var edgeInset: CGFloat { scaled(48) ?? 10 }
+    var radius: CGFloat { scaled(40) ?? OpenNOWRadius.drawer }
+    /// Between the drawer's edge and its content.
+    var contentInset: CGFloat { max(12, scaled(33) ?? 12) }
+    var tileHeight: CGFloat { max(64, scaled(118) ?? 64) }
+    var tileRadius: CGFloat { scaled(24) ?? OpenNOWRadius.panel }
+    /// The page rows' corners: `OpenNOWListRow`'s console radius, or the touch focus ring's.
+    var rowRadius: CGFloat {
+        guard let console else { return NativeStreamHUDFocusRadius.standard }
+        return console.isPad ? 17 : 12
     }
 }
 
@@ -3118,7 +3190,13 @@ private struct NativeStreamTile: View {
 
     @Environment(\.openNowTheme) private var theme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openNowShellMode) private var shellMode
+    @Environment(\.openNowConsoleMetrics) private var consoleMetrics
     @ScaledMetric(relativeTo: .footnote) private var glyphSize: CGFloat = 18
+
+    private var metrics: NativeStreamDrawerMetrics {
+        NativeStreamDrawerMetrics(shellMode: shellMode, console: consoleMetrics)
+    }
 
     var body: some View {
         Button(action: action) {
@@ -3144,10 +3222,10 @@ private struct NativeStreamTile: View {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: metrics.tileHeight, maxHeight: .infinity, alignment: .leading)
         }
-        .buttonStyle(NativeStreamTileStyle(isOn: isOn))
-        .controllerHUDControl(activate: action)
+        .buttonStyle(NativeStreamTileStyle(isOn: isOn, radius: metrics.tileRadius))
+        .controllerHUDControl(radius: metrics.tileRadius, activate: action)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
@@ -3157,18 +3235,20 @@ private struct NativeStreamTile: View {
 
 private struct NativeStreamTileStyle: ButtonStyle {
     let isOn: Bool
+    let radius: CGFloat
 
     func makeBody(configuration: Configuration) -> some View {
-        TileBody(configuration: configuration, isOn: isOn)
+        TileBody(configuration: configuration, isOn: isOn, radius: radius)
     }
 
     private struct TileBody: View {
         let configuration: ButtonStyleConfiguration
         let isOn: Bool
+        let radius: CGFloat
         @Environment(\.openNowTheme) private var theme
 
         var body: some View {
-            let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.panel, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
             configuration.label
                 .background(isOn ? theme.focus.opacity(0.16) : configuration.isPressed ? theme.raisedStrong : theme.raised,
                             in: shape)
@@ -3206,7 +3286,7 @@ private struct NativeStreamKeyChip: View {
             }
         }
         .buttonStyle(NativeStreamKeyChipStyle())
-        .controllerHUDControl(activate: action)
+        .controllerHUDControl(radius: OpenNOWRadius.chip, activate: action)
         .accessibilityLabel(title)
     }
 }
@@ -3325,7 +3405,7 @@ private struct NativeStreamPanelPillButton<Content: View>: View {
                 .frame(maxWidth: .infinity, minHeight: 36)
         }
         .buttonStyle(prominent ? .openNowPrimary : .openNowSecondary)
-        .controllerHUDControl(activate: action)
+        .controllerHUDControl(radius: NativeStreamHUDFocusRadius.capsule, activate: action)
     }
 }
 
