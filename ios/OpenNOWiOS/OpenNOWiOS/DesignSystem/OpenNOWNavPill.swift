@@ -208,6 +208,21 @@ private struct OpenNOWTabReselectionKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
+/// Switches the shell to another tab, optionally asking that page to open its search. Pages use
+/// it for "See all ›" and for Home's Search, which goes to Library (§3). Does nothing outside
+/// the shell.
+struct OpenNOWOpenTabAction {
+    var handler: (OpenNOWTab, Bool) -> Void = { _, _ in }
+
+    func callAsFunction(_ tab: OpenNOWTab, focusSearch: Bool = false) {
+        handler(tab, focusSearch)
+    }
+}
+
+private struct OpenNOWOpenTabKey: EnvironmentKey {
+    static let defaultValue = OpenNOWOpenTabAction()
+}
+
 extension EnvironmentValues {
     /// Increases each time the pill's Search is used on this page; the page focuses its search.
     var openNowSearchRequest: Int {
@@ -220,6 +235,11 @@ extension EnvironmentValues {
     var openNowTabReselection: Int {
         get { self[OpenNOWTabReselectionKey.self] }
         set { self[OpenNOWTabReselectionKey.self] = newValue }
+    }
+
+    var openNowOpenTab: OpenNOWOpenTabAction {
+        get { self[OpenNOWOpenTabKey.self] }
+        set { self[OpenNOWOpenTabKey.self] = newValue }
     }
 }
 

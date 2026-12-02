@@ -116,13 +116,18 @@ struct OpenNOWProfileChip: View {
 // MARK: - Root header chips
 
 /// The trailing chips every root page carries (§4.4): the session chip when a session exists,
-/// then the profile chip. The name shows only on regular width.
+/// then the profile chip. The name shows only on regular width. Home leaves the session chip out
+/// because its strip already shows the session.
 struct OpenNOWRootHeaderChips: View {
+    var showsSessionChip = true
+
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        OpenNOWSessionChip()
+        if showsSessionChip {
+            OpenNOWSessionChip()
+        }
         OpenNOWProfileChip(summary: OpenNOWProfileSummary(store: store),
                            showsName: horizontalSizeClass == .regular) {
             store.pendingSettingsRoute = .account
@@ -137,15 +142,18 @@ extension View {
         _ title: String,
         subtitle: String? = nil,
         navigationTitle: String? = nil,
+        showsSessionChip: Bool = true,
         @ViewBuilder actions: @escaping () -> Leading
     ) -> some View {
         openNowPageHeader(title, subtitle: subtitle, navigationTitle: navigationTitle) {
             actions()
-            OpenNOWRootHeaderChips()
+            OpenNOWRootHeaderChips(showsSessionChip: showsSessionChip)
         }
     }
 
-    func openNowRootPageHeader(_ title: String, subtitle: String? = nil, navigationTitle: String? = nil) -> some View {
-        openNowRootPageHeader(title, subtitle: subtitle, navigationTitle: navigationTitle) { EmptyView() }
+    func openNowRootPageHeader(_ title: String, subtitle: String? = nil, navigationTitle: String? = nil,
+                               showsSessionChip: Bool = true) -> some View {
+        openNowRootPageHeader(title, subtitle: subtitle, navigationTitle: navigationTitle,
+                              showsSessionChip: showsSessionChip) { EmptyView() }
     }
 }

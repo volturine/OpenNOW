@@ -12,6 +12,16 @@ func catalogStableGameKey(_ game: CloudGame) -> String {
     return game.id.lowercased()
 }
 
+/// Face buttons the catalog listens to while a controller drives touch mode.
+enum CatalogControllerButton: CaseIterable {
+    case a
+    case x
+    case y
+}
+
+/// Touch mode with a controller (§5.5): on the focused Home, Library or Store card, **Y** pins the
+/// game to Home or removes it, and **A** opens it through the system focus engine that already
+/// activates the focused card. X is unbound, and Y no longer plays.
 @MainActor
 final class CatalogControllerShortcutCoordinator: ObservableObject {
     @Published private(set) var isEnabled = false
@@ -19,8 +29,7 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
 
     private struct FocusedActions {
         let owner: UUID
-        let favorite: () -> Void
-        let play: () -> Void
+        let togglePin: () -> Void
     }
 
     private var focusedActions: FocusedActions?
@@ -66,11 +75,10 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
     func updateFocusedActions(
         owner: UUID,
         isFocused: Bool,
-        favorite: @escaping () -> Void,
-        play: @escaping () -> Void
+        togglePin: @escaping () -> Void
     ) {
         if isFocused {
-            focusedActions = FocusedActions(owner: owner, favorite: favorite, play: play)
+            focusedActions = FocusedActions(owner: owner, togglePin: togglePin)
         } else if focusedActions?.owner == owner {
             focusedActions = nil
         }
@@ -81,6 +89,15 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
         focusedActions = nil
     }
 
+    /// What a released face button does to the focused card. Only Y has a shortcut; A belongs to
+    /// the focus engine and X does nothing.
+    func handle(_ button: CatalogControllerButton) {
+        switch button {
+        case .y: focusedActions?.togglePin()
+        case .a, .x: break
+        }
+    }
+
     private func refreshControllers() {
         guard isEnabled else { return }
         detachControllerHandlers()
@@ -88,18 +105,11 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
         controllerConnected = !attachedControllers.isEmpty
 
         for controller in attachedControllers {
-            controller.extendedGamepad?.buttonX.pressedChangedHandler = { [weak self] _, _, pressed in
-                guard !pressed else { return }
-                Task { @MainActor in
-                    guard let self, self.isEnabled else { return }
-                    self.focusedActions?.favorite()
-                }
-            }
             controller.extendedGamepad?.buttonY.pressedChangedHandler = { [weak self] _, _, pressed in
                 guard !pressed else { return }
                 Task { @MainActor in
                     guard let self, self.isEnabled else { return }
-                    self.focusedActions?.play()
+                    self.handle(.y)
                 }
             }
         }
@@ -107,7 +117,6 @@ final class CatalogControllerShortcutCoordinator: ObservableObject {
 
     private func detachControllerHandlers() {
         for controller in attachedControllers {
-            controller.extendedGamepad?.buttonX.pressedChangedHandler = nil
             controller.extendedGamepad?.buttonY.pressedChangedHandler = nil
         }
         attachedControllers.removeAll()
@@ -719,47 +728,59 @@ extension CatalogGameSort {
     }
 }
 
+/// Home (§6.1), in desktop order: the session strip while a session exists, the "New on
+/// GeForce NOW" carousel, then the Jump back in, Favourites and Your library shelves. The full
+/// catalog lives on the Store page, so Home has no grid, search or filters of its own.
 struct HomeView: View {
     @Environment(\.openNowTheme) private var theme
-    @Environment(\.openNowSearchRequest) private var searchRequest
+    @Environment(\.openNowOpenTab) private var openTab
+    @Environment(\.openNowTabReselection) private var reselection
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @EnvironmentObject private var store: OpenNOWStore
     @State private var pendingLaunchRequest: GameLaunchRequest?
     @State private var selectedGameForDetails: CloudGame?
     @State private var selectedGameForLauncher: CloudGame?
-    @State private var isSearchPresented = false
-    @State private var sort = CatalogGameSort.popular
-    @State private var selectedStores = Set<String>()
-    @State private var selectedGenres = Set<String>()
-    @State private var touchControlsOnly = false
+    @ScaledMetric(relativeTo: .title) private var heroBaseHeight: CGFloat = 236
 
-    private var continueCardWidth: CGFloat {
-        let baseWidth: CGFloat = store.settings.compactGameCards ? 140 : 160
-        let scale = CGFloat(min(max(store.settings.posterSizeScale, 0.75), 1.4))
-        return baseWidth * scale
+    private static let jumpBackInLimit = 12
+    private static let shelfLimit = 30
+
+    private var isRegular: Bool { horizontalSizeClass == .regular }
+    private var gutter: CGFloat { OpenNOWSpacing.gutter(horizontalSizeClass) }
+
+    private var posterWidth: CGFloat {
+        OpenNOWPosterMetrics.shelfWidth(regular: isRegular, compact: store.settings.compactGameCards,
+                                        scale: store.settings.posterSizeScale)
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if store.settings.consoleHomeEnabled && !isResultsMode {
-                    consoleHome
-                } else {
-                    catalogGrid
+            GeometryReader { geometry in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 24) {
+                            Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -24)
+                            if store.settings.consoleHomeEnabled {
+                                consoleBrandHeader
+                            }
+                            homeSections(viewport: geometry.size)
+                            if store.settings.consoleHomeEnabled {
+                                consoleDiscoverSections
+                            }
+                        }
+                        .padding(.top, 8)
+                        .padding(.bottom, 24)
+                    }
+                    .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
                 }
             }
-            .searchableCompat(
-                text: $store.searchText,
-                isPresented: $isSearchPresented,
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: "Search games"
-            )
             .refreshable { await store.refreshCatalog() }
-            .openNowRootPageHeader("Home", subtitle: "Your library")
+            .openNowRootPageHeader("Home", subtitle: "Your library", showsSessionChip: false)
             .background {
                 CatalogWallpaperBackdrop(settings: store.settings)
             }
         }
-        .onChangeCompat(of: searchRequest) { _ in isSearchPresented = true }
         .presentGameDetailsSheet(selectedGame: $selectedGameForDetails, store: store) { game, option in
             pendingLaunchRequest = GameLaunchRequest(game: game, launchOption: option)
         }
@@ -769,262 +790,159 @@ struct HomeView: View {
         .printedWasteLaunchSheet(pendingLaunchRequest: $pendingLaunchRequest)
     }
 
-    private var catalogGrid: some View {
-        GameCatalogGridView(
-            games: homeGridGames,
-            isLoading: store.isLoadingGames && store.allGames.isEmpty,
-            isSearching: store.isSearchingCatalog,
-            emptyTitle: homeEmptyTitle,
-            emptySystemImage: store.isSearchingCatalog ? "arrow.triangle.2.circlepath"
-                : (isHomeSearchActive ? "magnifyingglass" : "square.grid.2x2"),
-            emptyDescription: homeEmptyDescription,
-            topContentPadding: isHomeSearchActive ? 12 : 2,
-            subtitle: { gameCatalogSubtitle(for: $0) },
-            badgeSystemImage: { _ in nil },
-            onOpenDetails: { selectedGameForDetails = $0 },
-            onPlay: launchFromCard,
-            onChooseLauncher: { selectedGameForLauncher = $0 }
-        ) {
-            homeHeader
-        } emptyActions: {
-            if (isHomeSearchActive || hasCatalogFilters) && !store.isSearchingCatalog {
-                Button(isHomeSearchActive && hasCatalogFilters ? "Clear Search and Filters" :
-                       isHomeSearchActive ? "Clear Search" : "Clear Filters") {
-                    store.searchText = ""
-                    isSearchPresented = false
-                    selectedStores.removeAll()
-                    selectedGenres.removeAll()
-                    touchControlsOnly = false
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.focus)
-            }
-        }
-    }
-
-    private var homeHeader: some View {
-        VStack(alignment: .leading, spacing: 22) {
-            personalHomeSections
-
-            CatalogControlsHeader(
-                title: isResultsMode ? "Results" : "Recommendations",
-                subtitle: homeHeaderTitle,
-                chips: homeActiveFilterChips,
-                onClear: isResultsMode ? {
-                    store.searchText = ""
-                    isSearchPresented = false
-                    selectedStores.removeAll()
-                    selectedGenres.removeAll()
-                    touchControlsOnly = false
-                } : nil
-            ) {
-                HStack(spacing: 8) {
-                    if store.isSearchingCatalog {
-                        ProgressView().accessibilityLabel("Searching games")
-                    }
-                    Menu {
-                        ForEach(CatalogGameSort.allCases, id: \.self) { option in
-                            Button {
-                                sort = option
-                            } label: {
-                                if sort == option { Label(option.label, systemImage: "checkmark") }
-                                else { Text(option.label) }
-                            }
-                        }
-                    } label: {
-                        Label("Sort", systemImage: "arrow.up.arrow.down")
-                    }
-
-                    Menu {
-                        Toggle("Touch controls", isOn: $touchControlsOnly)
-                        if !availableStoreFilters.isEmpty {
-                            Section("Stores") {
-                                ForEach(availableStoreFilters, id: \.self) { storeID in
-                                    Button {
-                                        toggle(storeID, in: &selectedStores)
-                                    } label: {
-                                        if selectedStores.contains(storeID) {
-                                            Label(storeDisplayName(storeID), systemImage: "checkmark")
-                                        } else { Text(storeDisplayName(storeID)) }
-                                    }
-                                }
-                            }
-                        }
-                        if !availableGenreFilters.isEmpty {
-                            Section("Genres") {
-                                ForEach(availableGenreFilters, id: \.self) { genre in
-                                    Button {
-                                        toggle(genre, in: &selectedGenres)
-                                    } label: {
-                                        if selectedGenres.contains(genre) {
-                                            Label(genre, systemImage: "checkmark")
-                                        } else { Text(genre) }
-                                    }
-                                }
-                            }
-                        }
-                        if hasCatalogFilters {
-                            Button("Clear Filters", systemImage: "xmark.circle") {
-                                selectedStores.removeAll()
-                                selectedGenres.removeAll()
-                                touchControlsOnly = false
-                            }
-                        }
-                    } label: {
-                        Label(hasCatalogFilters ? "Filter \(selectedStores.count + selectedGenres.count + (touchControlsOnly ? 1 : 0))" : "Filter",
-                              systemImage: "line.3.horizontal.decrease")
-                    }
-                }
-                .font(.subheadline)
-            }
-        }
-    }
-
     @ViewBuilder
-    private var personalHomeSections: some View {
-        if !isResultsMode && !newGamesHeroGames.isEmpty {
-            newGamesHeroSection
+    private func homeSections(viewport: CGSize) -> some View {
+        if let summary = SessionStatusSummary(store: store) {
+            OpenNOWSessionStrip(summary: summary)
+                .padding(.horizontal, gutter)
         }
 
         CatalogFailureNotice()
+            .padding(.horizontal, gutter)
 
-        if !isResultsMode && (jumpBackInHasContent || !store.settings.dismissedContinuePlaying.isEmpty) {
-            continueSection
+        let heroGames = newGamesHeroGames
+        if !heroGames.isEmpty {
+            OpenNOWHeroCarousel(
+                label: "New on GeForce NOW",
+                games: heroGames,
+                isPaused: selectedGameForDetails != nil || selectedGameForLauncher != nil || pendingLaunchRequest != nil,
+                height: heroHeight(viewport: viewport),
+                canPlay: canPlay,
+                onPlay: launchFromCard,
+                onOpenDetails: { selectedGameForDetails = $0 }
+            )
+            .padding(.horizontal, gutter)
         }
 
-        if !isResultsMode && !queueGames.isEmpty {
-            CatalogPosterRail(title: "In queue", symbol: "hourglass", games: queueGames,
-                onOpenDetails: resumeQueueGame, onPlay: resumeQueueGame)
-        }
-
-        if !isResultsMode && !favoriteGames.isEmpty {
-            CatalogPosterRail(title: "Favorites", symbol: "heart.fill", games: favoriteGames,
-                onOpenDetails: { selectedGameForDetails = $0 }, onPlay: launchFromCard,
-                onChooseLauncher: { selectedGameForLauncher = $0 })
-        }
-
-    }
-
-    /// The same launch actions and artwork as the catalog, arranged as a console library.
-    /// Lazy shelves keep the portrait home inexpensive even with a large synced library.
-    private var consoleHome: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 24) {
-                HStack(spacing: 12) {
-                    BrandLogoView(size: 42)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("OpenNOW").font(.largeTitle.bold())
-                        Text("Your games, ready to play")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-                .accessibilityElement(children: .combine)
-
-                personalHomeSections
-
-                if !store.visibleLibraryGames.isEmpty {
-                    CatalogPosterRail(title: "Your games", symbol: "gamecontroller.fill",
-                        games: store.visibleLibraryGames,
-                        onOpenDetails: { selectedGameForDetails = $0 }, onPlay: launchFromCard,
-                        onChooseLauncher: { selectedGameForLauncher = $0 })
-                }
-
-                if !homeGridGames.isEmpty {
-                    CatalogPosterRail(title: "Discover", symbol: "sparkles", games: Array(homeGridGames.prefix(30)),
-                        onOpenDetails: { selectedGameForDetails = $0 }, onPlay: launchFromCard,
-                        onChooseLauncher: { selectedGameForLauncher = $0 })
-                } else if store.isLoadingGames {
-                    ProgressView("Loading games…").frame(maxWidth: .infinity, minHeight: 120)
-                }
-
-                Button { isSearchPresented = true } label: {
-                    Label("Search All Games", systemImage: "magnifyingglass")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.bordered)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 20)
-        }
-    }
-
-    private var continueSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Continue playing")
-                    .font(.title2.weight(.bold))
-                Spacer()
+        let jumpGames = jumpBackInGames
+        if !jumpGames.isEmpty || !store.settings.dismissedContinuePlaying.isEmpty {
+            shelf("Jump back in", seeAllLabel: "See all \(store.visibleLibraryGames.count)", games: jumpGames,
+                  qaSource: "jump") {
                 if !store.settings.dismissedContinuePlaying.isEmpty {
                     Menu {
                         Button("Show Hidden Games", systemImage: "arrow.uturn.backward") {
                             store.restoreContinuePlaying()
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .frame(minWidth: 44, minHeight: 44)
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(theme.textMuted)
+                            .frame(width: OpenNOWSpacing.hitTarget, height: OpenNOWSpacing.hitTarget)
+                            .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("Continue Playing Options")
+                    .accessibilityLabel("Jump Back In Options")
+                }
+            } extraActions: { game in
+                [OpenNOWPosterAction(title: "Hide from Jump Back In", systemImage: "eye.slash") {
+                    store.dismissContinuePlaying(game)
+                }]
+            }
+        }
+
+        let favorites = favoriteGames
+        if !favorites.isEmpty {
+            shelf("Favourites", games: favorites, qaSource: "favorites")
+        }
+
+        let library = libraryShelfGames
+        if !library.isEmpty {
+            shelf("Your library", games: library, qaSource: "library")
+        } else if isLoadingLibrary {
+            OpenNOWShelf("Your library", gutter: gutter, spacing: OpenNOWSpacing.shelfGap(horizontalSizeClass)) {
+                ForEach(0..<6, id: \.self) { _ in
+                    OpenNOWPosterSkeleton().frame(width: posterWidth)
                 }
             }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading your library")
+        }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 12) {
-                    ForEach(continueGameItems) { item in
-                        GameBannerButton(
-                            game: item.game,
-                            subtitle: item.subtitle,
-                            badgeSystemImage: item.badgeSystemImage,
-                            showsTitle: store.settings.showCardTitles
-                        ) {
-                            item.onSelect()
-                        }
-                        .frame(width: continueCardWidth)
-                        .disabled(!item.isEnabled)
-                        .contextMenu {
-                            if let onDismiss = item.onDismiss {
-                                Button("Remove from Continue Playing", systemImage: "minus.circle", action: onDismiss)
-                            }
-                        }
-                    }
-
-                    ForEach(unknownResumableSessions) { candidate in
-                        Button {
-                            Haptics.light()
-                            store.scheduleResume(candidate: candidate)
-                        } label: {
-                            Label("Check Cloud Session", systemImage: "arrow.clockwise.circle")
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.bordered)
-                        .frame(width: continueCardWidth)
-                    }
-                }
-                .padding(.horizontal, 2)
-                .padding(.vertical, 8)
-            }
-            .accessibilityLabel("Continue games and sessions")
+        if heroGames.isEmpty && jumpGames.isEmpty && favorites.isEmpty && library.isEmpty && !isLoadingLibrary
+            && store.catalogError == nil {
+            OpenNOWEmptyState("No Games Yet", systemImage: "gamecontroller",
+                              message: "Games you play, pin or add to your library show up here.",
+                              actionTitle: "Browse the Store") { openTab(.store) }
         }
     }
 
-    private var newGamesHeroSection: some View {
-        ComingNextCarousel(
-            games: newGamesHeroGames,
-            isPaused: selectedGameForDetails != nil || selectedGameForLauncher != nil || pendingLaunchRequest != nil,
-            onOpenDetails: { selectedGameForDetails = $0 }
-        )
+    private func shelf(
+        _ title: String,
+        seeAllLabel: String = "See all",
+        games: [CloudGame],
+        qaSource: String,
+        @ViewBuilder accessory: () -> some View = { EmptyView() },
+        extraActions: @escaping (CloudGame) -> [OpenNOWPosterAction] = { _ in [] }
+    ) -> some View {
+        OpenNOWShelf(title, seeAllLabel: seeAllLabel, gutter: gutter, spacing: OpenNOWSpacing.shelfGap(horizontalSizeClass),
+                     onSeeAll: { openTab(.library) }, accessory: accessory) {
+            ForEach(games) { game in
+                CatalogPosterCard(
+                    game: game,
+                    qaSource: qaSource,
+                    onOpenDetails: { selectedGameForDetails = $0 },
+                    onPlay: launchFromCard,
+                    onChooseLauncher: { selectedGameForLauncher = $0 },
+                    extraActions: extraActions(game)
+                )
+                .frame(width: posterWidth)
+            }
+        }
+    }
+
+    /// 236 pt on iPhone (desktop's 5:16 band, 260–344 pt, once the page is wide enough), grown
+    /// with Dynamic Type, and never more than 55 % of the page in landscape (§4.4).
+    private func heroHeight(viewport: CGSize) -> CGFloat {
+        let contentWidth = max(0, viewport.width - gutter * 2)
+        let base: CGFloat = contentWidth >= 600 ? min(344, max(260, contentWidth * 5 / 16)) : 236
+        let height = base * max(1, heroBaseHeight / 236)
+        guard verticalSizeClass == .compact else { return height }
+        return min(height, max(180, viewport.height * 0.55))
+    }
+
+    // MARK: Console Home (until step 3h)
+
+    /// `--opennow-console-preview` and the Console Home setting keep their brand header and
+    /// Discover shelf on top of the same sections until the console shell replaces them.
+    private var consoleBrandHeader: some View {
+        HStack(spacing: 12) {
+            BrandLogoView(size: 42)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("OpenNOW").font(.largeTitle.bold())
+                Text("Your games, ready to play")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .padding(.horizontal, gutter)
+    }
+
+    @ViewBuilder
+    private var consoleDiscoverSections: some View {
+        let discover = Array(store.catalogPresentation.gridGames(query: "", remoteResults: [], stores: [], genres: [],
+                                                                 sort: .popular).prefix(Self.shelfLimit))
+        if !discover.isEmpty {
+            shelf("Discover", games: discover, qaSource: "discover")
+        }
+        Button { openTab(.store, focusSearch: true) } label: {
+            Label("Search All Games", systemImage: "magnifyingglass")
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.bordered)
+        .padding(.horizontal, gutter)
+    }
+
+    // MARK: Data
+
+    private var isLoadingLibrary: Bool {
+        store.isLoadingGames && store.visibleLibraryGames.isEmpty
     }
 
     private var newGamesHeroGames: [CloudGame] {
-        newlyAddedStoreHeroGames(
-            games: store.allGames,
-            excludedGameKeys: newGamesExcludedGameKeys
-        )
+        newlyAddedStoreHeroGames(games: store.allGames, excludedGameKeys: newGamesExcludedGameKeys)
     }
 
     private var newGamesExcludedGameKeys: Set<String> {
-        var keys = Set(continueGameItems.map { catalogStableGameKey($0.game) })
-        keys.formUnion(queueGames.map(catalogStableGameKey))
-        keys.formUnion(favoriteGames.map(catalogStableGameKey))
+        var keys = Set((jumpBackInGames + favoriteGames).map(catalogStableGameKey))
         if let activeGame = store.activeSession?.game {
             keys.insert(catalogStableGameKey(activeGame))
         }
@@ -1036,114 +954,28 @@ struct HomeView: View {
         return keys
     }
 
-    private var queueGames: [CloudGame] {
-        var seen = Set<String>()
-        var games: [CloudGame] = []
-        if let active = store.activeSession, active.status == 1, store.sessionAvailability == .available,
-           seen.insert(catalogStableGameKey(active.game)).inserted {
-            games.append(active.game)
-        }
-        for candidate in store.resumableSessions where candidate.status == 1 {
-            guard let game = store.gameForRemoteSession(candidate),
-                  seen.insert(catalogStableGameKey(game)).inserted else { continue }
-            games.append(game)
-        }
-        return Array(games.prefix(8))
+    /// Recently played games, newest first, minus the ones hidden from the shelf.
+    private var jumpBackInGames: [CloudGame] {
+        Array(store.catalogPresentation.recentGames
+            .filter { !store.settings.isContinuePlayingDismissed($0) }
+            .prefix(Self.jumpBackInLimit))
     }
 
-    private func resumeQueueGame(_ game: CloudGame) {
-        if let active = store.activeSession, catalogStableGameKey(active.game) == catalogStableGameKey(game) {
-            store.jumpBackToSession()
-            return
-        }
-        if let candidate = store.resumableSessions.first(where: {
-            $0.status == 1 && store.gameForRemoteSession($0).map(catalogStableGameKey) == catalogStableGameKey(game)
-        }) {
-            store.scheduleResume(candidate: candidate)
-        }
-    }
-
+    /// The pinned set, in `favoriteGameIds` order.
     private var favoriteGames: [CloudGame] {
         let byId = store.catalogPresentation.homeFavoriteGamesByID
-        let alreadyShown = Set((continueGameItems.map(\.game) + queueGames).map(catalogStableGameKey))
-        return Array(store.settings.favoriteGameIds.compactMap { byId[$0] }
-            .filter { !alreadyShown.contains(catalogStableGameKey($0)) }.prefix(14))
+        return Array(store.settings.favoriteGameIds.compactMap { byId[$0] }.prefix(Self.shelfLimit))
     }
 
-    private var homeGridGames: [CloudGame] {
-        let games = store.catalogPresentation.gridGames(query: store.searchText, remoteResults: store.remoteSearchResults,
-            stores: selectedStores, genres: selectedGenres, sort: sort)
-        return touchControlsOnly ? games.filter { NativeTouchSupport.catalogClaimsTouchSupport($0) } : games
+    /// The library without the games the shelves above already show, as desktop does.
+    private var libraryShelfGames: [CloudGame] {
+        let shown = Set((jumpBackInGames + favoriteGames).map(catalogStableGameKey))
+        return Array(store.visibleLibraryGames.filter { !shown.contains(catalogStableGameKey($0)) }
+            .prefix(Self.shelfLimit))
     }
 
-    private var hasCatalogFilters: Bool { !selectedStores.isEmpty || !selectedGenres.isEmpty || touchControlsOnly }
-    private var isResultsMode: Bool { isHomeSearchActive || hasCatalogFilters }
-
-    private var availableStoreFilters: [String] {
-        store.catalogPresentation.storeFilters
-    }
-
-    private var availableGenreFilters: [String] {
-        store.catalogPresentation.genreFilters
-    }
-
-    private func toggle(_ value: String, in selected: inout Set<String>) {
-        if !selected.insert(value).inserted { selected.remove(value) }
-    }
-
-    /// Searching the server takes a moment; saying so beats showing "No Matches" and then
-    /// silently filling the grid a second later.
-    private var homeEmptyTitle: String {
-        if store.isSearchingCatalog { return "Searching the catalog…" }
-        if store.catalogError != nil && !isResultsMode { return "Games Unavailable" }
-        return isResultsMode ? "No Matches" : "No Games"
-    }
-
-    private var homeEmptyDescription: String? {
-        if store.isSearchingCatalog { return nil }
-        guard isResultsMode else { return nil }
-        return "No games match the selected search or filters. Try changing them."
-    }
-
-    private var homeHeaderTitle: String {
-        let count = homeGridGames.count
-        if isResultsMode {
-            return count == 1 ? "1 Match" : "\(count) Matches"
-        }
-        return count == 1 ? "1 Game" : "\(count) Games"
-    }
-
-    private var homeActiveFilterChips: [CatalogFilterChip] {
-        let query = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        var chips: [CatalogFilterChip] = []
-        if !query.isEmpty {
-            chips.append(CatalogFilterChip(label: "Search: \(query)") {
-                store.searchText = ""
-                isSearchPresented = false
-            })
-        }
-        for storeID in selectedStores.sorted() {
-            chips.append(CatalogFilterChip(label: storeDisplayName(storeID)) {
-                selectedStores.remove(storeID)
-            })
-        }
-        for genre in selectedGenres.sorted() {
-            chips.append(CatalogFilterChip(label: genre) {
-                selectedGenres.remove(genre)
-            })
-        }
-        if touchControlsOnly {
-            chips.append(CatalogFilterChip(label: "Touch controls") { touchControlsOnly = false })
-        }
-        return chips
-    }
-
-    private var jumpBackInHasContent: Bool {
-        !continueGameItems.isEmpty || !unknownResumableSessions.isEmpty
-    }
-
-    private var isHomeSearchActive: Bool {
-        !store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private func canPlay(_ game: CloudGame) -> Bool {
+        OpenNOWPlatform.supportsEmbeddedStreamer && !store.launchOptions(for: game).isEmpty
     }
 
     private func launchFromCard(_ game: CloudGame) {
@@ -1154,103 +986,6 @@ struct HomeView: View {
             pendingLaunchRequest = GameLaunchRequest(game: game, launchOption: option)
         }
     }
-
-    private var resumableSessionsExcludingActive: [RemoteSessionCandidate] {
-        let activeId = store.activeSession?.id
-        return store.resumableSessions.filter { $0.id != activeId }
-    }
-
-    private var continueGameItems: [GameBannerActionItem] {
-        var items: [GameBannerActionItem] = []
-        var seenGameKeys = Set<String>()
-        if let active = store.activeSession, active.status != 1 || store.sessionAvailability != .available {
-            let presentation = SessionScreenPresentation(session: active, availability: store.sessionAvailability, isStreaming: store.streamSession != nil)
-            seenGameKeys.insert(catalogStableGameKey(active.game))
-            items.append(
-                GameBannerActionItem(
-                    id: "active-\(active.id)",
-                    game: active.game,
-                    subtitle: presentation.status,
-                    badgeSystemImage: presentation.symbol,
-                    isEnabled: !presentation.isChecking && !store.isEndingSession
-                ) {
-                    guard !presentation.isChecking else { return }
-                    store.jumpBackToSession()
-                }
-            )
-        }
-
-        for candidate in resumableSessionsExcludingActive.filter({ $0.status != 1 }).prefix(6) {
-            guard let game = store.gameForRemoteSession(candidate) else { continue }
-            guard seenGameKeys.insert(catalogStableGameKey(game)).inserted else { continue }
-            items.append(
-                GameBannerActionItem(
-                    id: "remote-\(candidate.id)",
-                    game: game,
-                    subtitle: "Check session",
-                    badgeSystemImage: "arrow.clockwise.circle"
-                ) {
-                    store.scheduleResume(candidate: candidate)
-                }
-            )
-        }
-
-        for game in store.catalogPresentation.recentGames {
-            if items.count >= 12 { break }
-            guard !store.settings.isContinuePlayingDismissed(game) else { continue }
-            guard seenGameKeys.insert(catalogStableGameKey(game)).inserted else { continue }
-            items.append(GameBannerActionItem(
-                id: "recent-\(catalogStableGameKey(game))",
-                game: game,
-                subtitle: "Recently played",
-                badgeSystemImage: nil,
-                onDismiss: { store.dismissContinuePlaying(game) }
-            ) {
-                selectedGameForDetails = game
-            })
-        }
-
-        return items
-    }
-
-    private var unknownResumableSessions: [RemoteSessionCandidate] {
-        resumableSessionsExcludingActive
-            .prefix(6)
-            .filter { $0.status != 1 && store.gameForRemoteSession($0) == nil }
-    }
-
-}
-
-private let gameVerticalBannerAspectRatio: CGFloat = 2.0 / 3.0
-
-struct GameBannerRowGroup: Identifiable {
-    let id: String
-    let games: [CloudGame]
-}
-
-struct GameBannerActionItem: Identifiable {
-    let id: String
-    let game: CloudGame
-    let subtitle: String?
-    let badgeSystemImage: String?
-    var isEnabled = true
-    var onDismiss: (() -> Void)? = nil
-    let onSelect: () -> Void
-}
-
-func gameBannerRows(for games: [CloudGame]) -> [GameBannerRowGroup] {
-    guard !games.isEmpty else { return [] }
-    var rows: [GameBannerRowGroup] = []
-    rows.reserveCapacity((games.count + 1) / 2)
-
-    var index = 0
-    while index < games.count {
-        let rowGames = Array(games[index..<min(index + 2, games.count)])
-        rows.append(GameBannerRowGroup(id: rowGames.map(\.id).joined(separator: "|"), games: rowGames))
-        index += 2
-    }
-
-    return rows
 }
 
 /// Android's Store hero is the provider's weekly GFN Thursday section, in provider order. Keep
@@ -1377,8 +1112,6 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
     /// than being folded into the title.
     var emptyDescription: String? = nil
     var topContentPadding: CGFloat = 12
-    let subtitle: (CloudGame) -> String
-    let badgeSystemImage: (CloudGame) -> String?
     let onOpenDetails: (CloudGame) -> Void
     let onPlay: (CloudGame) -> Void
     var onChooseLauncher: ((CloudGame) -> Void)? = nil
@@ -1392,7 +1125,7 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
         return [
             GridItem(
                 .adaptive(minimum: baseMinimum * scale, maximum: baseMaximum * scale),
-                spacing: 10,
+                spacing: 12,
                 alignment: .top
             )
         ]
@@ -1409,13 +1142,12 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
                     .padding(.horizontal, 14)
 
                 if isLoading && games.isEmpty {
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(0..<8, id: \.self) { _ in
-                            GameCatalogGridSkeletonCard()
+                            OpenNOWPosterSkeleton()
                         }
                     }
-                    .shimmeringSkeleton()
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
                 } else if games.isEmpty && isSearching {
                     ProgressView("Searching games…")
                         .frame(maxWidth: .infinity, minHeight: 160)
@@ -1431,28 +1163,17 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 42)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 12) {
+                    LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(games) { game in
-                            let favorite = store.isFavorite(game)
-                            let canLaunch = OpenNOWPlatform.supportsEmbeddedStreamer
-                                && !store.launchOptions(for: game).isEmpty
-                            GameCatalogGridCard(
+                            CatalogPosterCard(
                                 game: game,
-                                subtitle: store.settings.showGameStoreLabels ? subtitle(game) : nil,
-                                badgeSystemImage: badgeSystemImage(game),
-                                compact: store.settings.compactGameCards,
-                                favorite: favorite,
-                                canLaunch: canLaunch,
-                                showsTitle: store.settings.showCardTitles,
-                                alwaysShowsFavorite: store.settings.showFavoriteIconOnGameCards,
-                                onToggleFavorite: { store.toggleFavorite(game) },
-                                onOpenDetails: { onOpenDetails(game) },
-                                onPlay: { onPlay(game) },
-                                onChooseLauncher: onChooseLauncher.map { choose in { choose(game) } }
+                                onOpenDetails: onOpenDetails,
+                                onPlay: onPlay,
+                                onChooseLauncher: onChooseLauncher
                             )
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
                 }
             }
             .padding(.top, topContentPadding)
@@ -1464,504 +1185,111 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
     }
 }
 
-private struct GameCatalogGridCard: View {
-    @Environment(\.openNowTheme) private var theme
+/// `OpenNOWPosterCard` wired to the store and the settings: titles, store labels, the pinned
+/// badge, pinning, and the touch-mode controller shortcuts for the focused card (§5.5).
+struct CatalogPosterCard: View {
+    @EnvironmentObject private var store: OpenNOWStore
     @EnvironmentObject private var controllerShortcuts: CatalogControllerShortcutCoordinator
-    @Environment(\.gameDetailsTransition) private var detailsTransition
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var detailsSourceID = UUID()
-    @FocusState private var isPosterFocused: Bool
-    @State private var isLegacyPosterFocused = false
     @State private var controllerShortcutOwner = UUID()
+    @State private var isFocused = false
+
     let game: CloudGame
-    let subtitle: String?
-    let badgeSystemImage: String?
-    let compact: Bool
-    let favorite: Bool
-    let canLaunch: Bool
-    /// Title caption under the artwork. Off leaves the grid as pure box art.
-    var showsTitle: Bool = true
-    /// Whether the heart is on every card. When off it appears only on games already favourited
-    /// or on the focused card — the long-press menu still reaches it, so nothing is lost.
-    var alwaysShowsFavorite: Bool = true
-    let onToggleFavorite: () -> Void
-    let onOpenDetails: () -> Void
-    let onPlay: () -> Void
-    var onChooseLauncher: (() -> Void)? = nil
+    var qaSource = "grid"
+    let onOpenDetails: (CloudGame) -> Void
+    let onPlay: (CloudGame) -> Void
+    var onChooseLauncher: ((CloudGame) -> Void)? = nil
+    var extraActions: [OpenNOWPosterAction] = []
 
-    private var controlSize: CGFloat {
-        compact ? 36 : 42
-    }
-
-    private var showsFavoriteControl: Bool {
-        alwaysShowsFavorite || favorite || isPosterVisuallyFocused
-    }
-
-    private var isPosterVisuallyFocused: Bool {
-        isPosterFocused || isLegacyPosterFocused
-    }
-
-    private func openDetails() {
-        Haptics.light()
-        detailsTransition?.selectSource(GameDetailsTransitionOrigin(
-            sourceID: detailsSourceID, gameKey: catalogStableGameKey(game)
-        ))
-        onOpenDetails()
-    }
-
-    private func toggleFavorite() {
-        Haptics.light()
-        onToggleFavorite()
-    }
-
-    private func play() {
-        guard canLaunch else { return }
-        Haptics.medium()
-        onPlay()
+    private var canLaunch: Bool {
+        OpenNOWPlatform.supportsEmbeddedStreamer && !store.launchOptions(for: game).isEmpty
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            poster
-            if showsTitle {
-                caption
+        let pinned = store.isFavorite(game)
+        OpenNOWPosterCard(
+            game: game,
+            showsTitle: store.settings.showCardTitles,
+            showsLaunchers: store.settings.showGameStoreLabels,
+            isPinned: pinned,
+            showsPinnedBadge: store.settings.showFavoriteIconOnGameCards,
+            canPlay: canLaunch,
+            qaSource: qaSource,
+            onOpen: { onOpenDetails(game) },
+            onPlay: { onPlay(game) },
+            onTogglePin: togglePin,
+            onChooseLauncher: onChooseLauncher.map { choose in { choose(game) } },
+            extraActions: extraActions,
+            onFocusChange: { focused in
+                isFocused = focused
+                registerControllerShortcuts(focused)
             }
-        }
-        // Long-press reaches every action the card offers, including the favourite toggle when
-        // the heart is hidden. `preview:` shows the artwork at size rather than a cropped cell.
-        .contextMenu {
-            if canLaunch {
-                Button { play() } label: { Label("Play", systemImage: "play.fill") }
+        )
+        .overlay(alignment: .topLeading) {
+            if isFocused, controllerShortcuts.isEnabled, controllerShortcuts.controllerConnected {
+                CatalogControllerShortcutHint(isPinned: pinned)
+                    .padding(6)
+                    .transition(.opacity)
             }
-            if canLaunch, let onChooseLauncher, game.launchOptions.count > 1 {
-                Button(action: onChooseLauncher) {
-                    Label("Choose Launcher", systemImage: "rectangle.stack")
-                }
-            }
-            Button { toggleFavorite() } label: {
-                Label(
-                    favorite ? "Remove from Favourites" : "Add to Favourites",
-                    systemImage: favorite ? "heart.slash" : "heart"
-                )
-            }
-            Button { openDetails() } label: { Label("Details", systemImage: "info.circle") }
-        }
-        // The buttons on the artwork are already exposed individually; repeating them as custom
-        // actions would make VoiceOver read the same card three times.
-        .accessibilityElement(children: .contain)
-        #if DEBUG
-        .gameDetailsVisualQA(game: game, source: "grid", activate: openDetails)
-        #endif
-    }
-
-    @ViewBuilder
-    private var caption: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(game.title)
-                .font(.caption.weight(.semibold))
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 2)
-        // The poster button already announces the title; repeating it here would double it.
-        .accessibilityHidden(true)
-    }
-
-    private var poster: some View {
-        ZStack(alignment: .bottom) {
-            Button(action: openDetails) {
-                GameCatalogPosterContent(
-                    game: game,
-                    subtitle: subtitle,
-                    badgeSystemImage: badgeSystemImage,
-                    compact: compact,
-                    isFocused: isPosterVisuallyFocused
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .gameDetailsArtworkSource(id: detailsSourceID)
-            }
-            .buttonStyle(.plain)
-            .controllerFocusableCompat(
-                fallbackActivation: openDetails,
-                onLegacyFocusChange: { isLegacyPosterFocused = $0 }
-            )
-            .focused($isPosterFocused)
-            .scaleEffect(isPosterVisuallyFocused && !reduceMotion ? 1.025 : 1)
-            .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isPosterVisuallyFocused)
-            .accessibilityLabel("Open details for \(game.title)")
-
-            HStack(alignment: .bottom) {
-                if showsFavoriteControl {
-                    Button(action: toggleFavorite) {
-                        Image(systemName: favorite ? "heart.fill" : "heart")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(favorite ? Color.red : Color.white)
-                            .artworkControlChip(diameter: controlSize)
-                            .minimumHitTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .controllerFocusableCompat(fallbackActivation: toggleFavorite)
-                    .contentShape(Circle())
-                    .accessibilityLabel(favorite ? "Remove \(game.title) from favorites" : "Add \(game.title) to favorites")
-                }
-
-                Spacer(minLength: 8)
-
-                Button(action: play) {
-                    Image(systemName: "play.fill")
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(Color.white)
-                        .artworkControlChip(
-                            diameter: controlSize,
-                            fill: theme.focus.opacity(canLaunch ? 0.96 : 0.45)
-                        )
-                        .minimumHitTarget()
-                }
-                .buttonStyle(.plain)
-                .controllerFocusableCompat(fallbackActivation: play)
-                .contentShape(Circle())
-                .accessibilityLabel("Launch \(game.title)")
-                .disabled(!canLaunch)
-            }
-            .padding(compact ? 6 : 8)
-            .zIndex(1)
-        }
-        .overlay(alignment: .topTrailing) {
-            if isPosterVisuallyFocused,
-               controllerShortcuts.isEnabled,
-               controllerShortcuts.controllerConnected {
-                CatalogControllerShortcutHint(
-                    favorite: favorite,
-                    playEnabled: canLaunch
-                )
-                .padding(6)
-                .transition(.opacity)
-            }
-        }
-        .onAppear {
-            updateControllerShortcutRegistration(isPosterVisuallyFocused)
-        }
-        .onChangeCompat(of: isPosterVisuallyFocused) { focused in
-            updateControllerShortcutRegistration(focused)
         }
         .onChangeCompat(of: controllerShortcuts.isEnabled) { enabled in
-            updateControllerShortcutRegistration(enabled && isPosterVisuallyFocused)
+            registerControllerShortcuts(enabled && isFocused)
         }
         .onDisappear {
             controllerShortcuts.clearFocusedActions(owner: controllerShortcutOwner)
         }
-        .zIndex(isPosterVisuallyFocused ? 2 : 0)
     }
 
-    private func updateControllerShortcutRegistration(_ focused: Bool) {
+    private func togglePin() {
+        store.toggleFavorite(game)
+    }
+
+    private func registerControllerShortcuts(_ focused: Bool) {
         controllerShortcuts.updateFocusedActions(
             owner: controllerShortcutOwner,
             isFocused: focused,
-            favorite: { toggleFavorite() },
-            play: { play() }
+            togglePin: {
+                Haptics.light()
+                togglePin()
+            }
         )
     }
 }
 
-private struct CatalogControllerShortcutHint: View {
-    let favorite: Bool
-    let playEnabled: Bool
+/// The controller glyphs on the focused card in touch mode: Y pins or unpins, A opens.
+struct CatalogControllerShortcutHint: View {
+    let isPinned: Bool
+
+    @Environment(\.openNowTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 5) {
-            shortcut(button: "X", systemImage: favorite ? "heart.fill" : "heart")
-            shortcut(button: "Y", systemImage: "play.fill")
-                .opacity(playEnabled ? 1 : 0.45)
+        HStack(spacing: 6) {
+            shortcut("Y") {
+                if isPinned {
+                    Image(systemName: "star.slash")
+                        .font(.system(size: 11, weight: .bold))
+                } else {
+                    OpenNOWIcon(.star, size: 12, relativeTo: .caption2)
+                }
+            }
+            shortcut("A") { OpenNOWIcon(.info, size: 12, relativeTo: .caption2) }
         }
-        .padding(5)
-        .background(.black.opacity(0.72), in: Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.16), lineWidth: 1))
+        .padding(4)
+        .background(OpenNOWThemeColor(0x0B0F1A, alpha: 0.85).color, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+        .foregroundStyle(theme.mediaForeground)
+        .dynamicTypeSize(...DynamicTypeSize.large)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private func shortcut(button: String, systemImage: String) -> some View {
+    private func shortcut(_ button: String, @ViewBuilder glyph: () -> some View) -> some View {
         HStack(spacing: 3) {
-            Text(button)
-                .font(.caption2.bold())
-                .foregroundStyle(.white)
+            Text(verbatim: button)
+                .font(OpenNOWFont.mono(11, relativeTo: .caption2))
                 .frame(width: 17, height: 17)
                 .background(Color.white.opacity(0.18), in: Circle())
-            Image(systemName: systemImage)
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.white)
+            glyph()
         }
-    }
-}
-
-private struct GameCatalogPosterContent: View {
-    @Environment(\.openNowTheme) private var theme
-    let game: CloudGame
-    let subtitle: String?
-    let badgeSystemImage: String?
-    let compact: Bool
-    let isFocused: Bool
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            Color.black
-
-            GameArtworkView(game: game, iconSize: 42)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .aspectRatio(gameVerticalBannerAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            if let badgeSystemImage {
-                Image(systemName: badgeSystemImage)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(badgeBackgroundColor.opacity(0.92), in: Circle())
-                    .padding(8)
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(
-                    isFocused ? theme.focus : Color.white.opacity(0.10),
-                    lineWidth: isFocused ? 2 : 1
-                )
-        )
-        .artworkCardShadow(cornerRadius: 12)
-        .accessibilityLabel(game.title)
-        .accessibilityValue(subtitle ?? "")
-    }
-
-    private var badgeBackgroundColor: Color {
-        badgeSystemImage == "heart.fill" ? .red : theme.focus
-    }
-}
-
-private struct GameCatalogGridSkeletonCard: View {
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.secondary.opacity(0.16)
-
-            HStack {
-                Circle()
-                    .fill(Color.white.opacity(0.18))
-                    .frame(width: 42, height: 42)
-                Spacer()
-                Circle()
-                    .fill(Color.white.opacity(0.18))
-                    .frame(width: 42, height: 42)
-            }
-            .padding(8)
-        }
-        .aspectRatio(gameVerticalBannerAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
-        .accessibilityHidden(true)
-    }
-}
-
-struct GameBannerRowView: View {
-    let games: [CloudGame]
-    let subtitle: (CloudGame) -> String
-    var badgeSystemImage: (CloudGame) -> String? = { _ in nil }
-    let onSelect: (CloudGame) -> Void
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(games) { game in
-                GameBannerButton(
-                    game: game,
-                    subtitle: subtitle(game),
-                    badgeSystemImage: badgeSystemImage(game)
-                ) {
-                    onSelect(game)
-                }
-                .frame(maxWidth: .infinity)
-            }
-
-            if games.count == 1 {
-                Color.clear
-                    .aspectRatio(gameVerticalBannerAspectRatio, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityHidden(true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct GameBannerSkeletonRowView: View {
-    var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            GameBannerSkeletonCard()
-                .frame(maxWidth: .infinity)
-            GameBannerSkeletonCard()
-                .frame(maxWidth: .infinity)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-private struct GameBannerSkeletonCard: View {
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            LinearGradient(
-                colors: [
-                    Color.secondary.opacity(0.22),
-                    Color.secondary.opacity(0.12),
-                    Color.black.opacity(0.16)
-                ],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-
-            VStack(alignment: .leading, spacing: 7) {
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white.opacity(0.24))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 9)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white.opacity(0.18))
-                    .frame(width: 74, height: 8)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.white.opacity(0.14))
-                    .frame(width: 46, height: 7)
-            }
-            .padding(10)
-        }
-        .aspectRatio(gameVerticalBannerAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
-        )
-        .accessibilityHidden(true)
-    }
-}
-
-struct GameBannerButton: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @FocusState private var isFocused: Bool
-    @State private var isLegacyFocused = false
-    let game: CloudGame
-    let subtitle: String?
-    let badgeSystemImage: String?
-    var showsTitle = true
-    let onSelect: () -> Void
-
-    private func select() {
-        Haptics.light()
-        onSelect()
-    }
-
-    private var isVisuallyFocused: Bool {
-        isFocused || isLegacyFocused
-    }
-
-    var body: some View {
-        Button(action: select) {
-            GameVerticalBannerCard(
-                game: game,
-                subtitle: subtitle,
-                badgeSystemImage: badgeSystemImage,
-                showsTitle: showsTitle,
-                isFocused: isVisuallyFocused
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .controllerFocusableCompat(
-            fallbackActivation: select,
-            onLegacyFocusChange: { isLegacyFocused = $0 }
-        )
-        .focused($isFocused)
-        .accessibilityLabel([game.title, subtitle].compactMap { $0 }.joined(separator: ", "))
-        .scaleEffect(isVisuallyFocused && !reduceMotion ? 1.025 : 1)
-        .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isVisuallyFocused)
-        .zIndex(isVisuallyFocused ? 2 : 0)
-    }
-}
-
-struct GameVerticalBannerCard: View {
-    @Environment(\.openNowTheme) private var theme
-    let game: CloudGame
-    let subtitle: String?
-    let badgeSystemImage: String?
-    var fitArtwork = false
-    var showsTitle = true
-    var isFocused = false
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            GameArtworkView(game: game, iconSize: 42, fit: fitArtwork)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if showsTitle {
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.22), .black.opacity(0.88)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .allowsHitTesting(false)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(game.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.white)
-                        .lineLimit(3)
-                        .minimumScaleFactor(0.78)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    GameCapabilityBadges(labels: game.capabilityBadges)
-
-                    if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(Color.white.opacity(0.82))
-                            .lineLimit(1)
-                    }
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-        .aspectRatio(gameVerticalBannerAspectRatio, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            if let badgeSystemImage {
-                Image(systemName: badgeSystemImage)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(badgeBackgroundColor.opacity(0.92), in: Circle())
-                    .padding(8)
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(
-                    isFocused ? theme.focus : Color.white.opacity(0.10),
-                    lineWidth: isFocused ? 2 : 1
-                )
-        )
-        .artworkCardShadow(cornerRadius: 12)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var badgeBackgroundColor: Color {
-        badgeSystemImage == "heart.fill" ? .red : theme.focus
     }
 }
 
@@ -2246,478 +1574,16 @@ struct GameListRowView: View {
     }
 }
 
-private struct JumpBackInCard: View {
-    let title: String
-    let subtitle: String
-    let game: CloudGame?
-    let statusTint: Color
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: {
-            Haptics.light()
-            onTap()
-        }) {
-            VStack(alignment: .leading, spacing: 0) {
-                Group {
-                    if let game {
-                        GameArtworkView(game: game, iconSize: 48)
-                    } else {
-                        ZStack {
-                            Color.secondary.opacity(0.18)
-                            Image(systemName: "arrow.counterclockwise.circle.fill")
-                                .font(.system(size: 40))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .frame(width: 160, height: 100)
-                .clipShape(
-                    UnevenRoundedRectangle(
-                        topLeadingRadius: 14,
-                        bottomLeadingRadius: 0,
-                        bottomTrailingRadius: 0,
-                        topTrailingRadius: 14
-                    )
-                )
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(title)
-                        .font(.caption.bold())
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .frame(height: 32, alignment: .top)
-                        .foregroundStyle(.primary)
-                    Text(subtitle)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(Color.white)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(statusTint.opacity(0.92), in: Capsule())
-                }
-                .padding(10)
-            }
-            .frame(width: 160)
-            .glassCard()
-            .contentShape(RoundedRectangle(cornerRadius: 16))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-/// A horizontal row of poster cards under a titled header.
-///
-/// Used for curated sections the catalog itself defines, so a rail looks and behaves the same
-/// wherever it appears — which is the point of having rails at all.
-private struct CatalogPosterRail: View {
-    @EnvironmentObject private var store: OpenNOWStore
-
-    let title: String
-    var symbol: String? = nil
-    var caption: String? = nil
-    let games: [CloudGame]
-    let onOpenDetails: (CloudGame) -> Void
-    let onPlay: (CloudGame) -> Void
-    var onChooseLauncher: ((CloudGame) -> Void)? = nil
-
-    private var cardWidth: CGFloat {
-        let baseWidth: CGFloat = store.settings.compactGameCards ? 140 : 160
-        let scale = CGFloat(min(max(store.settings.posterSizeScale, 0.75), 1.4))
-        return baseWidth * scale
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Group {
-                    if let symbol {
-                        Label(title, systemImage: symbol)
-                    } else {
-                        Text(title)
-                    }
-                }
-                .font(.title2.weight(.bold))
-
-                Spacer(minLength: 8)
-
-                if let caption {
-                    Text(caption)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(alignment: .top, spacing: 10) {
-                    ForEach(games) { game in
-                        let favorite = store.isFavorite(game)
-                        let canLaunch = OpenNOWPlatform.supportsEmbeddedStreamer
-                            && !store.launchOptions(for: game).isEmpty
-                        GameCatalogGridCard(
-                            game: game,
-                            subtitle: store.settings.showGameStoreLabels ? gameCatalogSubtitle(for: game) : nil,
-                            badgeSystemImage: nil,
-                            compact: store.settings.compactGameCards,
-                            favorite: favorite,
-                            canLaunch: canLaunch,
-                            showsTitle: store.settings.showCardTitles,
-                            alwaysShowsFavorite: store.settings.showFavoriteIconOnGameCards,
-                            onToggleFavorite: { store.toggleFavorite(game) },
-                            onOpenDetails: { onOpenDetails(game) },
-                            onPlay: { onPlay(game) },
-                            onChooseLauncher: onChooseLauncher.map { choose in { choose(game) } }
-                        )
-                        .frame(width: cardWidth)
-                    }
-                }
-                .padding(.horizontal, 2)
-                .padding(.vertical, 4)
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("\(title) games")
-        }
-    }
-}
-
-private struct ComingNextCarousel: View {
-    private let advanceInterval: TimeInterval = 6
-    @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selectedPage = 0
-    @State private var pageProgress: CGFloat = 0
-    @State private var focusedGameID: String?
-    @FocusState private var focusedPageIndicator: Int?
-    @State private var legacyFocusedPageIndicator: Int?
-    @State private var voiceOverRunning = false
-
-    let games: [CloudGame]
-    let isPaused: Bool
-    let onOpenDetails: (CloudGame) -> Void
-
-    private var gameIDs: [String] {
-        games.map(\.id)
-    }
-
-    private var shouldAutoAdvance: Bool {
-        games.count > 1 &&
-            !isPaused &&
-            focusedGameID == nil &&
-            focusedPageIndicator == nil &&
-            legacyFocusedPageIndicator == nil &&
-            scenePhase == .active &&
-            !reduceMotion &&
-            !voiceOverRunning
-    }
-
-    private var autoAdvanceID: String {
-        [
-            gameIDs.joined(separator: "|"),
-            String(selectedPage),
-            scenePhase == .active ? "active" : "inactive",
-            focusedGameID ?? "unfocused",
-            focusedPageIndicator.map(String.init) ?? "no-indicator-focus",
-            legacyFocusedPageIndicator.map(String.init) ?? "no-legacy-indicator-focus",
-            reduceMotion ? "reduce" : "motion",
-            voiceOverRunning ? "voiceover" : "standard",
-            isPaused ? "paused" : "visible"
-        ].joined(separator: "#")
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("New games added", systemImage: "sparkles")
-                .font(.title2.weight(.bold))
-
-            TabView(selection: $selectedPage) {
-                ForEach(Array(games.enumerated()), id: \.element.id) { index, game in
-                    ComingNextHeroCard(
-                        game: game,
-                        onOpenDetails: { onOpenDetails(game) },
-                        onFocusChange: { focused in
-                            if focused {
-                                focusedGameID = game.id
-                            } else if focusedGameID == game.id {
-                                focusedGameID = nil
-                            }
-                        }
-                    )
-                    .padding(.horizontal, 2)
-                    .padding(.vertical, 4)
-                    .tag(index)
-                }
-            }
-            .frame(height: 218)
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .accessibilityLabel("New games added")
-            .overlay(alignment: .bottomTrailing) {
-                progressIndicator
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 14)
-            }
-        }
-        .onAppear {
-            voiceOverRunning = UIAccessibility.isVoiceOverRunning
-            normalizeSelectedPage()
-        }
-        .onChangeCompat(of: gameIDs) { _ in
-            normalizeSelectedPage()
-        }
-        .onReceive(
-            NotificationCenter.default.publisher(
-                for: UIAccessibility.voiceOverStatusDidChangeNotification
-            )
-        ) { _ in
-            voiceOverRunning = UIAccessibility.isVoiceOverRunning
-        }
-        .task(id: autoAdvanceID) {
-            #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("--opennow-hero-half-progress-preview") {
-                pageProgress = 0.5
-                return
-            }
-            #endif
-            // Each new page or pause state starts a fresh, visible six-second countdown.
-            withTransaction(Transaction(animation: nil)) {
-                pageProgress = shouldAutoAdvance ? 0 : 1
-            }
-            guard shouldAutoAdvance else { return }
-            await Task.yield()
-            guard !Task.isCancelled, shouldAutoAdvance else { return }
-            withAnimation(.linear(duration: advanceInterval)) {
-                pageProgress = 1
-            }
-            do {
-                try await Task.sleep(for: .seconds(advanceInterval))
-            } catch {
-                return
-            }
-            guard !Task.isCancelled, shouldAutoAdvance, !games.isEmpty else { return }
-            withAnimation(.easeInOut(duration: 0.32)) {
-                selectedPage = (selectedPage + 1) % games.count
-            }
-        }
-    }
-
-    private var progressIndicator: some View {
-        HStack(spacing: 4) {
-            ForEach(games.indices, id: \.self) { index in
-                Button {
-                    selectPage(index)
-                } label: {
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.white.opacity(0.35))
-                        if index == selectedPage {
-                            HeroPageProgressFill(progress: pageProgress)
-                                .fill(Color.white)
-                        }
-                    }
-                    .frame(width: index == selectedPage ? 28 : 6, height: 6)
-                    .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.85), value: selectedPage)
-                    .frame(height: 28)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .controllerFocusableCompat(
-                    fallbackActivation: { selectPage(index) },
-                    onLegacyFocusChange: { focused in
-                        if focused {
-                            legacyFocusedPageIndicator = index
-                        } else if legacyFocusedPageIndicator == index {
-                            legacyFocusedPageIndicator = nil
-                        }
-                    }
-                )
-                .focused($focusedPageIndicator, equals: index)
-                .accessibilityLabel("Show \(games[index].title)")
-                .accessibilityAddTraits(index == selectedPage ? .isSelected : [])
-            }
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 2)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Featured games, page \(selectedPage + 1) of \(games.count)")
-    }
-
-    private func normalizeSelectedPage() {
-        guard !games.isEmpty else {
-            selectedPage = 0
-            return
-        }
-        selectedPage = min(max(selectedPage, 0), games.count - 1)
-    }
-
-    private func selectPage(_ index: Int) {
-        withAnimation(reduceMotion ? nil : OpenNOWMotion.standard) {
-            selectedPage = index
-        }
-    }
-}
-
-private struct ComingNextHeroCard: View {
-    @Environment(\.openNowTheme) private var theme
-    @Environment(\.gameDetailsTransition) private var detailsTransition
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var detailsSourceID = UUID()
-    @FocusState private var isFocused: Bool
-    @State private var isLegacyFocused = false
-
-    let game: CloudGame
-    let onOpenDetails: () -> Void
-    let onFocusChange: (Bool) -> Void
-
-    private var isVisuallyFocused: Bool {
-        isFocused || isLegacyFocused
-    }
-
-    private func openDetails() {
-        Haptics.light()
-        detailsTransition?.selectSource(GameDetailsTransitionOrigin(
-            sourceID: detailsSourceID, gameKey: catalogStableGameKey(game)
-        ))
-        onOpenDetails()
-    }
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
-        Button(action: openDetails) {
-            ZStack(alignment: .bottomLeading) {
-                GameArtworkView(game: game, iconSize: 54, role: .details)
-
-                LinearGradient(
-                    colors: [.clear, .black.opacity(0.30), .black.opacity(0.92)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(game.title)
-                        .font(.title3.bold())
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    if let publisher = game.publisher?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !publisher.isEmpty {
-                        Text(publisher)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.white.opacity(0.78))
-                            .lineLimit(1)
-                    }
-                }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .contentShape(shape)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .gameDetailsArtworkSource(id: detailsSourceID, cornerRadius: 18)
-        }
-        .buttonStyle(.plain)
-        .controllerFocusableCompat(
-            fallbackActivation: openDetails,
-            onLegacyFocusChange: { isLegacyFocused = $0 }
-        )
-        .focused($isFocused)
-        .accessibilityLabel("Open details for \(game.title)")
-        .frame(maxWidth: .infinity)
-        .frame(height: 210)
-        .clipShape(shape)
-        .overlay(
-            shape.stroke(isVisuallyFocused ? theme.focus : Color.white.opacity(0.12), lineWidth: isVisuallyFocused ? 2 : 1)
-        )
-        .scaleEffect(isVisuallyFocused && !reduceMotion ? 1.012 : 1)
-        .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isVisuallyFocused)
-        .onChangeCompat(of: isVisuallyFocused) { focused in
-            onFocusChange(focused)
-        }
-        .onDisappear {
-            onFocusChange(false)
-        }
-        #if DEBUG
-        .gameDetailsVisualQA(game: game, source: "hero", activate: openDetails)
-        #endif
-    }
-}
-
-struct FeaturedGameCard: View {
-    @EnvironmentObject private var store: OpenNOWStore
-    @Environment(\.gameDetailsTransition) private var detailsTransition
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var detailsSourceID = UUID()
-    @FocusState private var isFocused: Bool
-    @State private var isLegacyFocused = false
-    let game: CloudGame
-    let onOpenDetails: () -> Void
-
-    private var cardWidth: CGFloat {
-        let baseWidth: CGFloat = store.settings.compactGameCards ? 140 : 160
-        let scale = CGFloat(min(max(store.settings.posterSizeScale, 0.75), 1.4))
-        return baseWidth * scale
-    }
-
-    private func openDetails() {
-        Haptics.light()
-        detailsTransition?.selectSource(GameDetailsTransitionOrigin(
-            sourceID: detailsSourceID, gameKey: catalogStableGameKey(game)
-        ))
-        onOpenDetails()
-    }
-
-    private var isVisuallyFocused: Bool {
-        isFocused || isLegacyFocused
-    }
-
-    var body: some View {
-        Button(action: openDetails) {
-            GameVerticalBannerCard(
-                game: game,
-                subtitle: store.settings.showGameStoreLabels ? gameCatalogSubtitle(for: game) : nil,
-                badgeSystemImage: nil,
-                isFocused: isVisuallyFocused
-            )
-            .frame(width: cardWidth)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .gameDetailsArtworkSource(id: detailsSourceID)
-        }
-        .buttonStyle(.plain)
-        .controllerFocusableCompat(
-            fallbackActivation: openDetails,
-            onLegacyFocusChange: { isLegacyFocused = $0 }
-        )
-        .focused($isFocused)
-        .scaleEffect(isVisuallyFocused && !reduceMotion ? 1.025 : 1)
-        .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isVisuallyFocused)
-        .zIndex(isVisuallyFocused ? 2 : 0)
-    }
-}
-
-private struct FeaturedGameCardSkeleton: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RoundedRectangle(cornerRadius: 14)
-                .fill(.quaternary.opacity(0.4))
-                .frame(width: 160, height: 100)
-                .shimmeringSkeleton()
-            VStack(alignment: .leading, spacing: 4) {
-                RoundedRectangle(cornerRadius: 5)
-                    .fill(.quaternary.opacity(0.4))
-                    .frame(height: 32)
-                RoundedRectangle(cornerRadius: 4)
-                    .fill(.quaternary.opacity(0.3))
-                    .frame(width: 70, height: 14)
-            }
-            .padding(10)
-        }
-        .frame(width: 160)
-        .glassCard()
-    }
-}
-
 /// An error the user can do something about.
 ///
 /// The action is the point. "Session launch failed" on its own leaves someone tapping Play again
 /// and getting the same result; "All rigs in this region are busy" next to a Change Server button
 /// is a screen they can leave.
+///
+/// Drawn as a glass panel with a coral rule down its leading edge (§6.1).
 struct CatalogFailureNotice: View {
     @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTheme) private var theme
 
     var body: some View {
         if let error = store.catalogError {
@@ -2727,7 +1593,8 @@ struct CatalogFailureNotice: View {
                     message: error,
                     failure: failure,
                     onRecover: { store.performRecovery($0) },
-                    onDismiss: { store.clearCatalogError() }
+                    onDismiss: { store.clearCatalogError() },
+                    isPlain: true
                 )
                 if failure?.recovery.label == nil {
                     Button {
@@ -2735,10 +1602,18 @@ struct CatalogFailureNotice: View {
                     } label: {
                         Label("Try Again", systemImage: "arrow.clockwise")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.openNowSecondary)
                     .disabled(store.isLoadingGames || store.isLoadingFullCatalog)
                 }
             }
+            .padding(.vertical, 12)
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                Capsule().fill(theme.coral).frame(width: 3).padding(.vertical, 12).padding(.leading, 6)
+            }
+            .openNowGlass(radius: OpenNOWRadius.panel)
         }
     }
 }
@@ -2748,6 +1623,8 @@ struct ErrorBannerView: View {
     var failure: OpenNOWFailure?
     var onRecover: ((OpenNOWFailure.Recovery) -> Void)?
     var onDismiss: (() -> Void)?
+    /// No tinted ground of its own, for a container that draws one (`CatalogFailureNotice`).
+    var isPlain = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -2790,8 +1667,8 @@ struct ErrorBannerView: View {
                 .accessibilityLabel("Dismiss")
             }
         }
-        .padding(12)
-        .background(OpenNOWPalette.statusFair.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .padding(isPlain ? 0 : 12)
+        .background(isPlain ? Color.clear : OpenNOWPalette.statusFair.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .contain)
     }
 
@@ -2808,6 +1685,7 @@ struct ErrorBannerView: View {
 }
 
 private struct GameCapabilityBadges: View {
+    @Environment(\.openNowTheme) private var theme
     let labels: [String]
     var body: some View {
         if !labels.isEmpty {
@@ -2827,59 +1705,16 @@ private struct GameCapabilityBadges: View {
         HStack(spacing: 4) {
             ForEach(values, id: \.self) { label in
                 Text(label == "RTX 5080 Ready" ? "5080 Ready" : label)
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
+                    .font(OpenNOWFont.mono(11, relativeTo: .caption2))
+                    .foregroundStyle(theme.mediaForeground)
                     .fixedSize()
-                    .padding(.horizontal, 5).padding(.vertical, 3)
-                    .background(.black.opacity(0.72), in: Capsule())
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(OpenNOWThemeColor(0x0B0F1A, alpha: 0.85).color,
+                                in: RoundedRectangle(cornerRadius: OpenNOWRadius.badge, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: OpenNOWRadius.badge, style: .continuous)
+                        .strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
             }
         }
-    }
-}
-
-struct GameCardView: View {
-    @EnvironmentObject private var store: OpenNOWStore
-    @Environment(\.gameDetailsTransition) private var detailsTransition
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var detailsSourceID = UUID()
-    @FocusState private var isFocused: Bool
-    @State private var isLegacyFocused = false
-    let game: CloudGame
-    let onOpenDetails: () -> Void
-
-    private func openDetails() {
-        Haptics.light()
-        detailsTransition?.selectSource(GameDetailsTransitionOrigin(
-            sourceID: detailsSourceID, gameKey: catalogStableGameKey(game)
-        ))
-        onOpenDetails()
-    }
-
-    private var isVisuallyFocused: Bool {
-        isFocused || isLegacyFocused
-    }
-
-    var body: some View {
-        Button(action: openDetails) {
-            GameVerticalBannerCard(
-                game: game,
-                subtitle: store.settings.showGameStoreLabels ? gameCatalogSubtitle(for: game) : nil,
-                badgeSystemImage: nil,
-                isFocused: isVisuallyFocused
-            )
-            .frame(maxWidth: .infinity, alignment: .topLeading)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .gameDetailsArtworkSource(id: detailsSourceID)
-        }
-        .buttonStyle(.plain)
-        .controllerFocusableCompat(
-            fallbackActivation: openDetails,
-            onLegacyFocusChange: { isLegacyFocused = $0 }
-        )
-        .focused($isFocused)
-        .scaleEffect(isVisuallyFocused && !reduceMotion ? 1.025 : 1)
-        .animation(reduceMotion ? nil : OpenNOWMotion.fast, value: isVisuallyFocused)
-        .zIndex(isVisuallyFocused ? 2 : 0)
     }
 }
 
@@ -3654,28 +2489,6 @@ struct StoreGlyph: View {
                 .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .accessibilityHidden(true)
-    }
-}
-
-struct GameCardSkeletonView: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(.quaternary.opacity(0.35))
-                .aspectRatio(gameVerticalBannerAspectRatio, contentMode: .fit)
-                .shimmeringSkeleton()
-            RoundedRectangle(cornerRadius: 5)
-                .fill(.quaternary.opacity(0.4))
-                .frame(height: 12)
-            RoundedRectangle(cornerRadius: 4)
-                .fill(.quaternary.opacity(0.3))
-                .frame(width: 100, height: 10)
-            RoundedRectangle(cornerRadius: 7)
-                .fill(.quaternary.opacity(0.35))
-                .frame(height: 30)
-        }
-        .padding(10)
-        .glassCard()
     }
 }
 

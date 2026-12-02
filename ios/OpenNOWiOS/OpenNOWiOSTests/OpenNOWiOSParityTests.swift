@@ -7793,3 +7793,162 @@ extension OpenNOWiOSParityTests {
         }
     }
 }
+
+// MARK: - Redesign step 1d: Home, posters, shelves, controller remap
+
+extension OpenNOWiOSParityTests {
+    /// Every accessibility element under `root`, as UIKit would hand them to VoiceOver.
+    @MainActor
+    private func accessibilityElements(in root: NSObject) -> [NSObject] {
+        var found: [NSObject] = []
+        var seen = Set<ObjectIdentifier>()
+        func visit(_ object: NSObject) {
+            guard seen.insert(ObjectIdentifier(object)).inserted else { return }
+            if object.isAccessibilityElement { found.append(object) }
+            if let elements = object.accessibilityElements as? [NSObject] {
+                elements.forEach(visit)
+            } else {
+                let count = object.accessibilityElementCount()
+                if count != NSNotFound, count > 0 {
+                    for index in 0..<count {
+                        if let element = object.accessibilityElement(at: index) as? NSObject { visit(element) }
+                    }
+                }
+            }
+            if let view = object as? UIView { view.subviews.forEach(visit) }
+        }
+        visit(root)
+        return found
+    }
+
+    @MainActor
+    private func hostInWindow<V: View>(_ view: V, size: CGSize = CGSize(width: 393, height: 852)) throws
+        -> (UIWindow, UIHostingController<V>) {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        let host = UIHostingController(rootView: view)
+        window.rootViewController = host
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return (window, host)
+    }
+
+    @MainActor
+    func testPosterCardHasNoInlinePlayButton() async throws {
+        let game = OpenNOWStore.debugStorePreviewGames[0]
+        var played = 0
+        let card = OpenNOWPosterCard(game: game, isPinned: true, showsPinnedBadge: true, canPlay: true,
+                                     onOpen: {}, onPlay: { played += 1 }, onTogglePin: {}, onChooseLauncher: {})
+            .frame(width: 112)
+            .openNowTheme(AppSettings.default)
+        let (window, host) = try hostInWindow(card)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        let elements = accessibilityElements(in: host.view)
+        let labels = elements.compactMap(\.accessibilityLabel)
+        XCTAssertTrue(labels.contains { $0.hasPrefix(game.title) }, "the poster must be readable: \(labels)")
+        let buttons = elements.filter { $0.accessibilityTraits.contains(.button) }
+        XCTAssertEqual(buttons.count, 1, "only the poster itself is a button: \(labels)")
+        XCTAssertFalse(labels.contains { $0.localizedCaseInsensitiveContains("play") || $0.localizedCaseInsensitiveContains("launch") },
+                       "no inline play button: \(labels)")
+        let poster = try XCTUnwrap(buttons.first)
+        XCTAssertEqual(poster.accessibilityLabel, "\(game.title), Steam, owned, \(storeDisplayName("EPIC")), pinned")
+        // Play is still reachable, from the long-press menu and as a VoiceOver action.
+        let actions = (poster.accessibilityCustomActions ?? []).map(\.name)
+        XCTAssertEqual(Set(actions), ["Play", "Remove from Home", "Choose Launcher"])
+        XCTAssertEqual(played, 0)
+    }
+
+    func testPosterLaunchersAreUniqueWithOwnership() {
+        let steamA = GameLaunchOption(storefront: "STEAM", appId: "1", supportedControls: nil, libraryStatus: "NOT_OWNED")
+        let steamB = GameLaunchOption(storefront: "Steam", appId: "2", supportedControls: nil, libraryStatus: "IN_LIBRARY")
+        let epic = GameLaunchOption(storefront: "EPIC", appId: "3", supportedControls: nil)
+        let unknown = GameLaunchOption(storefront: "MYSTERY", appId: "4", supportedControls: nil)
+        let game = CloudGame(id: "g", title: "Game", genre: "", platform: "", icon: "", imageUrl: nil,
+            launchAppId: nil, launchOptions: [steamA, epic, steamB, unknown], uuid: nil, summary: nil,
+            longDescription: nil, publisher: nil, developer: nil, releaseDate: nil, featureLabels: nil, tags: nil,
+            stores: nil, playType: nil, membershipTierLabel: nil, catalogSectionId: nil, catalogSectionTitle: nil,
+            contentRatings: nil)
+        XCTAssertEqual(OpenNOWPosterLauncher.launchers(for: game), [
+            OpenNOWPosterLauncher(store: "STEAM", owned: true),
+            OpenNOWPosterLauncher(store: "EPIC", owned: false),
+        ])
+    }
+
+    @MainActor
+    func testHomeOmitsCatalogGrid() async throws {
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        func home() -> some View {
+            HomeView().environmentObject(store)
+                .environmentObject(CatalogControllerShortcutCoordinator())
+                .openNowTheme(store.settings)
+        }
+        let (window, host) = try hostInWindow(home())
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        host.view.layoutIfNeeded()
+
+        func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+        func controllers(_ controller: UIViewController) -> [UIViewController] {
+            [controller] + controller.children.flatMap(controllers)
+        }
+        func labels() -> [String] { accessibilityElements(in: host.view).compactMap(\.accessibilityLabel) }
+
+        let shown = labels()
+        for heading in ["New on GeForce NOW", "Jump back in", "Favourites", "Your library"] {
+            XCTAssertTrue(shown.contains { $0.hasPrefix(heading) }, "\(heading) missing from \(shown)")
+        }
+        for gridText in ["Recommendations", "Results", "Sort", "Filter"] {
+            XCTAssertFalse(shown.contains { $0.hasPrefix(gridText) }, "\(gridText) belongs to the Store grid: \(shown)")
+        }
+        // Pull to refresh still reloads the catalog.
+        XCTAssertTrue(descendants(host.view).contains { ($0 as? UIScrollView)?.refreshControl != nil },
+                      "Home keeps pull to refresh")
+        // No search of its own: Home's Search goes to Library.
+        XCTAssertTrue(descendants(host.view).compactMap { $0 as? UISearchBar }.isEmpty)
+        XCTAssertTrue(controllers(host).allSatisfy { $0.navigationItem.searchController == nil })
+        // No catalog grid: the six preview games appear once each across the shelves, where a
+        // grid under them would repeat the catalog.
+        let titles = Set(store.allGames.map(\.title))
+        let posters = accessibilityElements(in: host.view).filter {
+            $0.accessibilityHint == "Opens game details"
+                && titles.contains(String(($0.accessibilityLabel ?? "").prefix { $0 != "," }))
+        }
+        XCTAssertGreaterThanOrEqual(posters.count, 3)
+        XCTAssertLessThanOrEqual(posters.count, store.allGames.count)
+        XCTAssertNil(shown.first { $0.hasPrefix("Session,") }, "no strip without a session")
+
+        store.installDebugActiveSessionPreview(ready: true)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        host.view.layoutIfNeeded()
+        XCTAssertNotNil(labels().first { $0.hasPrefix("Session, ") }, "the strip shows while a session exists")
+    }
+
+    @MainActor
+    func testControllerShortcutMapping() {
+        let coordinator = CatalogControllerShortcutCoordinator()
+        let owner = UUID()
+        var pins = 0
+        coordinator.updateFocusedActions(owner: owner, isFocused: true, togglePin: { pins += 1 })
+        coordinator.handle(.y)
+        XCTAssertEqual(pins, 1, "Y pins to Home or removes from Home")
+        coordinator.handle(.x)
+        coordinator.handle(.a)
+        XCTAssertEqual(pins, 1, "X is unbound and A belongs to the focus engine; nothing plays")
+        coordinator.clearFocusedActions(owner: owner)
+        coordinator.handle(.y)
+        XCTAssertEqual(pins, 1, "no focused card, no action")
+    }
+
+    func testCardTitlesDefaultOnForNewInstallsOnly() throws {
+        XCTAssertTrue(AppSettings.default.showCardTitles)
+        let fresh = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"favoriteGameIds":[]}"#.utf8))
+        XCTAssertTrue(fresh.showCardTitles)
+        let stored = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"showCardTitles":false}"#.utf8))
+        XCTAssertFalse(stored.showCardTitles, "a stored choice is kept")
+        XCTAssertFalse(fresh.showFavoriteIconOnGameCards, "the pinned badge stays off by default")
+    }
+}

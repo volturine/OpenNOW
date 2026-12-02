@@ -75,7 +75,7 @@ private enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
         case .input:
             return ["input", "mouse", "sensitivity", "acceleration", "scroll", "pointer", "keyboard", "layout", "language", "clipboard", "paste", "touch", "native touch", "joystick", "stick", "dead zone", "aim", "controller", "rumble", "haptics", "steam", "trackpad", "gyro", "back buttons", "tutorial", "guide", "replay"]
         case .interface:
-            return ["interface", "ui", "accent", "color", "theme", "appearance", "dark mode", "light mode", "cards", "titles", "favorites", "favourites", "store labels", "card size", "launch page", "stats", "hud", "metrics", "position", "afk", "idle", "keep awake", "server selector", "queue", "live activities", "sound", "chime", "ready", "catalog", "wallpaper", "console", "home", "background", "photo", "session report", "counter"]
+            return ["interface", "ui", "accent", "color", "theme", "appearance", "dark mode", "light mode", "cards", "titles", "favorites", "favourites", "pinned", "badge", "store labels", "card size", "launch page", "stats", "hud", "metrics", "position", "afk", "idle", "keep awake", "server selector", "queue", "live activities", "sound", "chime", "ready", "catalog", "wallpaper", "console", "home", "background", "photo", "session report", "counter"]
         case .advanced:
             return ["advanced", "experimental", "l4s", "diagnostics", "debug", "logs", "codec", "probe", "decoder", "decoders", "hardware", "native", "h264", "h265", "hevc", "av1"]
         case .account:
@@ -1735,7 +1735,7 @@ struct SettingsView: View {
             Toggle("Compact Cards", isOn: $store.settings.compactGameCards)
             Toggle("Card Titles", isOn: $store.settings.showCardTitles)
             Toggle("Store Labels", isOn: $store.settings.showGameStoreLabels)
-            Toggle("Favourite Badge", isOn: $store.settings.showFavoriteIconOnGameCards)
+            Toggle("Pinned badge", isOn: $store.settings.showFavoriteIconOnGameCards)
             settingsSlider(
                 "Card Size",
                 value: $store.settings.posterSizeScale,
@@ -1746,7 +1746,7 @@ struct SettingsView: View {
         } header: {
             SettingsPageHeader("Catalog")
         } footer: {
-            Text("Turning card titles off leaves the grid as pure box art. The favourite badge puts a heart on artwork you have starred.")
+            Text("Turning card titles off leaves posters as pure box art. The pinned badge puts a star on games pinned to Home.")
         }
     }
 

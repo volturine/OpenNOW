@@ -723,8 +723,8 @@ private struct LibraryGameTile: View, Equatable {
                 }
             }
             Button(action: onFavorite) {
-                Label(item.isFavorite ? "Remove from Favorites" : "Add to Favorites",
-                      systemImage: item.isFavorite ? "heart.slash" : "heart")
+                Label(item.isFavorite ? "Remove from Home" : "Pin to Home",
+                      systemImage: item.isFavorite ? "star.slash" : "star")
             }
             Button(action: openDetails) { Label("Game Details", systemImage: "info.circle") }
         }
@@ -781,9 +781,7 @@ private struct LibraryGameTile: View, Equatable {
     }
 
     private func registerShortcuts(_ enabled: Bool) {
-        shortcuts.updateFocusedActions(owner: shortcutOwner, isFocused: enabled, favorite: onFavorite, play: {
-            if canPlay { onPlay() }
-        })
+        shortcuts.updateFocusedActions(owner: shortcutOwner, isFocused: enabled, togglePin: onFavorite)
     }
 }
 

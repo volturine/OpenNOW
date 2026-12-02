@@ -713,9 +713,23 @@ struct MainTabView: View {
         }
     }
 
-    /// The pill's Search acts on the page that is showing (§3).
+    /// The pill's Search acts on the page that is showing (§3). Home has no search of its own, so
+    /// it goes to Library's, as console Y does on desktop.
     private func requestSearch() {
-        searchRequests[selectedTab, default: 0] += 1
+        if selectedTab == .home {
+            open(.library, focusSearch: true)
+        } else {
+            searchRequests[selectedTab, default: 0] += 1
+        }
+    }
+
+    private func open(_ tab: Tab, focusSearch: Bool) {
+        selectedTab = tab
+        guard focusSearch else { return }
+        // After the switch, so a page shown for the first time is listening for the request.
+        DispatchQueue.main.async {
+            searchRequests[tab, default: 0] += 1
+        }
     }
 
     @ViewBuilder
@@ -730,6 +744,7 @@ struct MainTabView: View {
         }
         .environment(\.openNowSearchRequest, searchRequests[tab] ?? 0)
         .environment(\.openNowTabReselection, reselections[tab] ?? 0)
+        .environment(\.openNowOpenTab, OpenNOWOpenTabAction { open($0, focusSearch: $1) })
     }
 
     private func streamerSurface(session: ActiveSession) -> some View {

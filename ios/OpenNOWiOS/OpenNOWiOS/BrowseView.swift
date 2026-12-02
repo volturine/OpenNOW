@@ -24,8 +24,6 @@ struct BrowseView: View {
                 emptyTitle: store.catalogError != nil && !hasNarrowingFilters ? "Games Unavailable" : hasNarrowingFilters ? "No Matches" : "No Games",
                 emptySystemImage: hasNarrowingFilters ? "line.3.horizontal.decrease.circle" : "square.grid.2x2",
                 emptyDescription: hasNarrowingFilters ? "Try another search or remove a filter." : nil,
-                subtitle: { gameCatalogSubtitle(for: $0) },
-                badgeSystemImage: { _ in nil },
                 onOpenDetails: { selectedGameForDetails = $0 },
                 onPlay: launchFromCard,
                 onChooseLauncher: { selectedGameForLauncher = $0 }

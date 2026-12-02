@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Session status summary
 
 /// What every surface says about the running cloud session (§4.3): the pill's Home dot, the
-/// header chip, the iPad sidebar card and, from step 1d, the Home strip. Built only from state
+/// header chip, the iPad sidebar card and the Home strip. Built only from state
 /// the store already has (`activeSession.status`, `queuePosition`, `sessionAvailability` and the
 /// remote jump-back candidate); this is the logic the old top banner carried.
 struct SessionStatusSummary: Equatable {
@@ -206,6 +206,113 @@ struct OpenNOWSessionChip: View {
                 }
             }
             .openNowSessionEndConfirmation($pendingEnd)
+        }
+    }
+}
+
+// MARK: - Session strip
+
+/// Home's session strip (§4.3): 56 pt art, the title, the status dot with the long subtitle, a
+/// primary Rejoin and a ⋯ menu offering End session… through the existing confirmation.
+/// It sits at the top of Home only while a session exists.
+struct OpenNOWSessionStrip: View {
+    let summary: SessionStatusSummary
+
+    @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var statusLineHeight: CGFloat = 16
+    @State private var pendingEnd: SessionEndTarget?
+
+    private var statusDotInset: CGFloat {
+        max(0, statusLineHeight / 2 - (summary.isChecking ? 6 : 4))
+    }
+
+    var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 12) {
+                    info
+                    actions
+                }
+            } else {
+                HStack(spacing: 12) {
+                    info
+                    Spacer(minLength: 0)
+                    actions
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .openNowGlass(radius: OpenNOWRadius.card, strong: true)
+        .openNowSessionEndConfirmation($pendingEnd)
+    }
+
+    private var info: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let game = summary.game {
+                    GameArtworkView(game: game, iconSize: 20)
+                } else {
+                    theme.raised
+                }
+            }
+            .frame(width: 56, height: 56)
+            .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(summary.title)
+                    .font(.openNow.rowTitle)
+                    .foregroundStyle(theme.label)
+                    .lineLimit(2)
+                HStack(alignment: .top, spacing: 6) {
+                    // Centred on the first line, however many lines the status wraps to.
+                    OpenNOWSessionStatusDot(tone: summary.tone)
+                        .padding(.top, statusDotInset)
+                    Text(summary.longSubtitle)
+                        .font(.openNow.monoSubtitle)
+                        .tracking(OpenNOWTracking.monoSubtitle)
+                        .foregroundStyle(theme.textMuted)
+                        .lineLimit(2)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Session, \(summary.title), \(summary.longSubtitle)")
+    }
+
+    private var actions: some View {
+        HStack(spacing: 8) {
+            Button {
+                Haptics.light()
+                store.jumpBackToSession()
+            } label: {
+                Text("Rejoin")
+            }
+            .buttonStyle(.openNowPrimary)
+            .disabled(store.isLaunchingSession || store.isEndingSession || summary.isChecking)
+            .accessibilityHint("Returns to \(summary.title)")
+
+            if let active = store.activeSession {
+                Menu {
+                    Button(role: .destructive) {
+                        pendingEnd = .current(active)
+                    } label: {
+                        Label("End session…", systemImage: "stop.circle")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(theme.label)
+                        .frame(width: 44, height: 44)
+                        .background(theme.glassStrong, in: Circle())
+                        .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
+                        .contentShape(Circle())
+                }
+                .disabled(store.isEndingSession)
+                .accessibilityLabel("Session options")
+            }
         }
     }
 }

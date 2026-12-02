@@ -1160,10 +1160,9 @@ struct AppSettings: Codable, Equatable {
     }
 
     // Catalog presentation
-    var showCardTitles: Bool = false
-    /// True keeps the heart on every card (the behaviour iOS shipped with). False declutters
-    /// the grid: the heart then appears only on games already favourited or on the focused card,
-    /// and the long-press menu still reaches the toggle either way.
+    /// On for new installs; an install that already stored a choice keeps it.
+    var showCardTitles: Bool = true
+    /// "Pinned badge": a yellow star on posters of games pinned to Home. Off by default.
     var showFavoriteIconOnGameCards: Bool = false
 
     // Stream HUD
@@ -1448,7 +1447,7 @@ struct AppSettings: Codable, Equatable {
         }
         backgroundImageOpacity = min(max(
             (try? container.decodeIfPresent(Double.self, forKey: .backgroundImageOpacity)) ?? 0.30, 0), 1)
-        showCardTitles = try container.decodeIfPresent(Bool.self, forKey: .showCardTitles) ?? false
+        showCardTitles = try container.decodeIfPresent(Bool.self, forKey: .showCardTitles) ?? true
         showFavoriteIconOnGameCards = try container.decodeIfPresent(Bool.self, forKey: .showFavoriteIconOnGameCards) ?? false
         streamStatsMetrics = try container.decodeIfPresent(StreamStatsMetrics.self, forKey: .streamStatsMetrics) ?? .default
         hideStreamButtons = try container.decodeIfPresent(Bool.self, forKey: .hideStreamButtons) ?? false
@@ -7247,7 +7246,7 @@ final class OpenNOWStore: ObservableObject {
     func installDebugStorePreview() {
         allGames = Self.debugStorePreviewGames
         libraryGames = [allGames[0]]
-        settings.showCardTitles = false
+        settings.showCardTitles = true
         settings.showFavoriteIconOnGameCards = false
         settings.favoriteGameIds = [allGames[3].id]
         if ProcessInfo.processInfo.arguments.contains("--opennow-zoom-qa-grid") {
