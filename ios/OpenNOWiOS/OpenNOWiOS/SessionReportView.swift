@@ -14,16 +14,23 @@ struct SessionReportView: View {
     let onDismiss: (Bool) -> Void
 
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var dontShowAgain = false
     @State private var ringProgress: Double = 0
 
+    /// The latency chart's unit, shown on its value axis.
+    static let latencyAxisUnit = "ms"
+
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            topBar
             ScrollView {
                 VStack(alignment: .leading, spacing: OpenNOWSpacing.xl) {
-                    scoreHeader
-                    if report.limitedData { limitedDataNotice }
+                    titleBlock
+                    scorePanel
                     if report.showsTrendChart { trendSection }
                     measurementsSection
                     if let delivery = report.frameDelivery { frameDeliverySection(delivery) }
@@ -31,17 +38,15 @@ struct SessionReportView: View {
                     findingsSection("Suggestions", report.recommendations)
                     footerControls
                 }
-                .padding(.horizontal, OpenNOWSpacing.lg)
-                .padding(.vertical, OpenNOWSpacing.lg)
-            }
-            .navigationTitle("Session Report")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { onDismiss(dontShowAgain) }
-                }
+                .padding(.horizontal, OpenNOWSpacing.gutter(horizontalSizeClass))
+                .padding(.top, 4)
+                .padding(.bottom, OpenNOWSpacing.xl)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
         }
+        .background(theme.shell.ignoresSafeArea())
+        .presentationBackground(theme.shell)
         .task {
             guard !reduceMotion else { ringProgress = Double(report.score) / 100; return }
             withAnimation(.easeOut(duration: 0.8)) {
@@ -50,41 +55,104 @@ struct SessionReportView: View {
         }
     }
 
+    // MARK: Header
+
+    /// Desktop's "SESSION COMPLETE" overline and Done, pinned while the report scrolls.
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            Text("Session complete")
+                .openNowOverline(12, lineLimit: 2)
+                // Mint only reads on dark; light uses the darkened status green.
+                .foregroundStyle(colorScheme == .light ? theme.successText : theme.mint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            Button {
+                onDismiss(dontShowAgain)
+            } label: {
+                Text("Done")
+                    .font(.openNow.button)
+                    .foregroundStyle(theme.focus)
+                    .padding(.horizontal, 8)
+                    .frame(minWidth: OpenNOWSpacing.hitTarget, minHeight: OpenNOWSpacing.hitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .openNowInteractive(RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous))
+            .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, OpenNOWSpacing.gutter(horizontalSizeClass))
+        .padding(.top, 16)
+        .padding(.bottom, 4)
+    }
+
+    private var titleBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(report.gameTitle)
+                .font(.openNow.heroTitle)
+                .tracking(OpenNOWTracking.heroTitle)
+                .foregroundStyle(theme.label)
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Played for \(durationLabel) · \(report.networkKind.label)")
+                .font(.openNow.body)
+                .foregroundStyle(theme.textMuted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     // MARK: Score
 
-    private var scoreHeader: some View {
-        VStack(spacing: OpenNOWSpacing.md) {
-            ZStack {
-                Circle()
-                    .stroke(OpenNOWPalette.surfaceInset, lineWidth: 8)
-                Circle()
-                    .trim(from: 0, to: ringProgress)
-                    .stroke(ringTint, style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                VStack(spacing: 0) {
-                    Text("\(report.score)")
-                        .font(.system(size: 40, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
+    private var scorePanel: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: OpenNOWSpacing.lg))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 18))
+        return OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: OpenNOWSpacing.lg) {
+            layout {
+                scoreRing
+                VStack(alignment: .leading, spacing: 6) {
+                    // The ring's value already reads the rating.
                     Text(report.rating.label)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.sheetTitle)
+                        .tracking(OpenNOWTracking.sheetTitle)
+                        .foregroundStyle(theme.label)
+                        .accessibilityHidden(true)
+                    if report.limitedData {
+                        Label {
+                            Text("This session was too short to measure properly, so treat the score as a rough reading.")
+                        } icon: {
+                            Image(systemName: "info.circle")
+                        }
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-            }
-            .frame(width: 116, height: 116)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Session quality")
-            .accessibilityValue("\(report.score) out of 100, \(report.rating.label)")
-
-            VStack(spacing: 2) {
-                Text(report.gameTitle)
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-                Text("\(durationLabel) · \(report.networkKind.label)")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .frame(maxWidth: .infinity)
+    }
+
+    private var scoreRing: some View {
+        ZStack {
+            Circle()
+                .stroke(theme.raisedStrong, lineWidth: 8)
+            Circle()
+                .trim(from: 0, to: ringProgress)
+                .stroke(ringTint, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+            Text("\(report.score)")
+                .font(OpenNOWFont.nunito(36, .black, relativeTo: .largeTitle))
+                .foregroundStyle(theme.label)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.horizontal, 14)
+        }
+        .frame(width: 104, height: 104)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Session quality")
+        .accessibilityValue("\(report.score) out of 100, \(report.rating.label)")
     }
 
     private var ringTint: Color {
@@ -99,25 +167,12 @@ struct SessionReportView: View {
         return "\(report.durationSeconds) sec"
     }
 
-    private var limitedDataNotice: some View {
-        Label(
-            "This session was too short to measure properly, so treat the score as a rough reading.",
-            systemImage: "info.circle"
-        )
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(OpenNOWSpacing.md)
-        .openNowCard(fill: OpenNOWPalette.surfaceInset, radius: OpenNOWRadius.sm)
-    }
-
     // MARK: Trend
 
     private var trendSection: some View {
-        VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
-            sectionHeader("Latency over time")
+        section("Latency over time") {
             #if canImport(Charts)
-            if #available(iOS 16.0, *) {
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: 14) {
                 Chart(report.trend) { point in
                     AreaMark(
                         x: .value("Time", point.offsetSeconds),
@@ -140,30 +195,38 @@ struct SessionReportView: View {
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-                        AxisGridLine().foregroundStyle(OpenNOWPalette.hairline)
+                        AxisGridLine().foregroundStyle(theme.seamSoft)
                         AxisValueLabel {
                             if let ms = value.as(Int.self) {
-                                Text("\(ms)").font(.caption2).monospacedDigit()
+                                Text("\(ms)").font(axisFont).foregroundStyle(theme.textMuted)
                             }
                         }
                     }
+                }
+                .chartYAxisLabel(position: .top, alignment: .leading) {
+                    Text(Self.latencyAxisUnit).font(axisFont).foregroundStyle(theme.textMuted)
                 }
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 3)) { value in
                         AxisValueLabel {
                             if let seconds = value.as(Int.self) {
-                                Text("\(seconds / 60)m").font(.caption2).monospacedDigit()
+                                Text("\(seconds / 60)m").font(axisFont).foregroundStyle(theme.textMuted)
                             }
                         }
                     }
                 }
                 .frame(height: 132)
+                // The axis labels share 132 pt; past this size they overlap. VoiceOver reads the
+                // chart's summary instead.
+                .dynamicTypeSize(...DynamicTypeSize.xxLarge)
                 .accessibilityLabel("Latency over the session, in milliseconds")
                 .accessibilityValue(trendAccessibilitySummary)
             }
             #endif
         }
     }
+
+    private var axisFont: Font { OpenNOWFont.mono(11, bold: false, relativeTo: .caption2) }
 
     private var trendAccessibilitySummary: String {
         guard let first = report.trend.first, let last = report.trend.last else { return "No data" }
@@ -174,9 +237,9 @@ struct SessionReportView: View {
     // MARK: Measurements
 
     private var measurementsSection: some View {
-        VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
-            sectionHeader("Measurements")
-            VStack(spacing: 0) {
+        section("Measurements") {
+            // One panel: the panel styles each view of a multi-view builder separately.
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true) { VStack(spacing: 0) {
                 if let avg = report.averagePingMs {
                     measurementRow(
                         "Latency",
@@ -232,8 +295,7 @@ struct SessionReportView: View {
                     level: deliveredDiffersFromRequest ? .fair : .good,
                     showsDivider: false
                 )
-            }
-            .openNowCard()
+            } }
         }
     }
 
@@ -243,9 +305,9 @@ struct SessionReportView: View {
         func level(_ count: Int) -> StreamQualityLevel {
             count * 20 > delivery.seconds ? .poor : (count > 0 ? .fair : .good)
         }
-        return VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
-            sectionHeader("Frame delivery")
-            VStack(spacing: 0) {
+        return section("Frame delivery") {
+            // One panel: the panel styles each view of a multi-view builder separately.
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true) { VStack(spacing: 0) {
                 measurementRow("At full rate", primary: seconds(delivery.steady),
                     secondary: "of \(delivery.seconds) s", level: .good)
                 measurementRow("Fewer frames arrived", primary: seconds(delivery.arrivedShort),
@@ -331,8 +393,7 @@ struct SessionReportView: View {
                 }
                 measurementRow("Codec", primary: report.deliveredCodec ?? report.requestedCodec,
                     secondary: delivery.renderer, level: .good, showsDivider: false)
-            }
-            .openNowCard()
+            } }
         }
     }
 
@@ -353,6 +414,8 @@ struct SessionReportView: View {
         return StreamSessionReportAccumulator.normalizedResolutionLabel(delivered) != report.requestedResolution
     }
 
+    /// A reading: its name, with the comparison under it in mono, and the value trailing in
+    /// `monoValue`. At accessibility sizes the value moves under the name.
     @ViewBuilder
     private func measurementRow(
         _ title: String,
@@ -361,16 +424,23 @@ struct SessionReportView: View {
         level: StreamQualityLevel,
         showsDivider: Bool = true
     ) -> some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.md))
         VStack(spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: OpenNOWSpacing.sm) {
-                Text(title)
-                Spacer(minLength: OpenNOWSpacing.md)
-                if let secondary {
-                    Text(secondary)
-                        .font(.footnote)
-                        .foregroundStyle(.tertiary)
-                        .monospacedDigit()
+            layout {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.openNow.body)
+                        .foregroundStyle(theme.label)
+                    if let secondary {
+                        Text(secondary)
+                            .font(OpenNOWFont.mono(12, bold: false, relativeTo: .caption))
+                            .foregroundStyle(theme.textMuted)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
                     // Colour is never the only signal — a glyph carries the same reading for
                     // anyone using Differentiate Without Color.
@@ -379,13 +449,13 @@ struct SessionReportView: View {
                             .font(.caption2)
                     }
                     Text(primary)
-                        .monospacedDigit()
-                        .fontWeight(.semibold)
+                        .font(.openNow.monoValue)
                 }
-                .foregroundStyle(level.tint ?? Color.primary)
+                .foregroundStyle(level.tint ?? theme.label)
             }
-            .padding(.horizontal, OpenNOWSpacing.lg)
+            .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
             .padding(.vertical, 11)
+            .frame(minHeight: OpenNOWSpacing.hitTarget)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(title)
             .accessibilityValue([primary, secondary, level == .good ? nil : level.label]
@@ -393,7 +463,7 @@ struct SessionReportView: View {
                 .joined(separator: ", "))
 
             if showsDivider {
-                Divider().padding(.leading, OpenNOWSpacing.lg)
+                OpenNOWRowDivider()
             }
         }
     }
@@ -401,37 +471,38 @@ struct SessionReportView: View {
     // MARK: Findings
 
     private func findingsSection(_ title: String, _ findings: [SessionReportFinding]) -> some View {
-        VStack(alignment: .leading, spacing: OpenNOWSpacing.sm) {
-            sectionHeader(title)
-            VStack(alignment: .leading, spacing: OpenNOWSpacing.md) {
-                ForEach(findings) { finding in
-                    HStack(alignment: .top, spacing: OpenNOWSpacing.md) {
-                        Image(systemName: finding.kind == .warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                            .font(.footnote)
-                            .foregroundStyle(finding.kind == .warning ? OpenNOWPalette.statusFair : theme.focus)
-                            .padding(.top, 2)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(finding.title).font(.subheadline.weight(.semibold))
-                            Text(finding.detail)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
+        section(title) {
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: OpenNOWSpacing.lg) {
+                VStack(alignment: .leading, spacing: 14) {
+                    ForEach(findings) { finding in
+                        HStack(alignment: .top, spacing: OpenNOWSpacing.md) {
+                            Image(systemName: finding.kind == .warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(finding.kind == .warning ? theme.warningText : theme.focus)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(finding.title)
+                                    .font(.openNow.rowTitle)
+                                    .foregroundStyle(theme.label)
+                                Text(finding.detail)
+                                    .font(.openNow.caption)
+                                    .foregroundStyle(theme.textMuted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
+                        .accessibilityElement(children: .combine)
                     }
-                    .accessibilityElement(children: .combine)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(OpenNOWSpacing.lg)
-            .openNowCard()
         }
     }
 
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title.uppercased())
-            .font(OpenNOWFont.overline)
-            .kerning(0.6)
-            .foregroundStyle(.secondary)
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            OpenNOWSectionHeader(title)
+                .padding(.horizontal, 4)
+            content()
+        }
     }
 
     // MARK: Footer
@@ -445,13 +516,15 @@ struct SessionReportView: View {
                     Label("Report a Problem", systemImage: "ladybug")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+                .buttonStyle(.openNowSecondary)
             }
 
-            Toggle("Don't show this after every session", isOn: $dontShowAgain)
-                .font(.footnote)
-                .tint(theme.focus)
+            Toggle(isOn: $dontShowAgain) {
+                Text("Don't show this after every session")
+                    .font(.openNow.body)
+                    .foregroundStyle(theme.label)
+            }
+            .toggleStyle(.openNow)
         }
     }
 }

@@ -68,6 +68,13 @@ enum PrintedWasteQueuePresentation {
         let remaining = minutes % 60
         return remaining > 0 ? "\(hours) hr \(remaining) min" : "\(hours) hr"
     }
+
+    /// A latency reading only once the picker has measured one; never an estimate.
+    static func pingLabel(pingMs: Int?, isMeasuring: Bool) -> String {
+        if isMeasuring { return "Testing" }
+        if let pingMs { return "\(pingMs) ms" }
+        return "Latency unavailable"
+    }
 }
 
 private struct PrintedWasteLocation: Identifiable {
@@ -173,6 +180,7 @@ func printedWasteRegionalURL(zoneId: String, title: String?, regions: [StreamReg
 
 struct PrintedWasteQueueView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openNowTheme) private var theme
     @EnvironmentObject private var store: OpenNOWStore
@@ -294,8 +302,11 @@ struct PrintedWasteQueueView: View {
         }
     }
 
+    private var gutter: CGFloat { OpenNOWSpacing.gutter(horizontalSizeClass) }
+
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            header
             Group {
                 if isLoading {
                     loadingState
@@ -307,16 +318,13 @@ struct PrintedWasteQueueView: View {
                     zoneList
                 }
             }
-            .navigationTitle("Server")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
-                }
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Desktop's dialog is at most 760 wide; on iPad the rows would otherwise run the
+        // whole width of the sheet.
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+        .background(theme.shell.ignoresSafeArea())
         .presentationDragIndicator(.visible)
         .task {
             #if DEBUG
@@ -342,13 +350,36 @@ struct PrintedWasteQueueView: View {
         }
     }
 
+    /// The sheet's title and Cancel, as `DesktopQueueSelector`'s header row.
+    private var header: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text("Server")
+                .font(.openNow.sheetTitle)
+                .tracking(OpenNOWTracking.sheetTitle)
+                .foregroundStyle(theme.label)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
+            Button("Cancel") {
+                dismiss()
+            }
+            .buttonStyle(.openNowSecondary)
+            .keyboardShortcut(.cancelAction)
+        }
+        .padding(.horizontal, gutter)
+        .padding(.top, 20)
+        .padding(.bottom, 8)
+    }
+
     private var loadingState: some View {
         VStack(spacing: 16) {
             ProgressView()
                 .controlSize(.large)
+                .tint(theme.textMuted)
             Text("Checking servers")
-                .font(.headline)
-            providerDefaultButton
+                .font(.openNow.rowTitle)
+                .foregroundStyle(theme.label)
+            providerDefaultButton(fullWidth: false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .padding(32)
@@ -358,11 +389,13 @@ struct PrintedWasteQueueView: View {
         OpenNOWUnavailableView("Unable to Load Servers", systemImage: "exclamationmark.triangle") {
             Text(message)
         } actions: {
-            Button("Try Again") {
-                Task { await loadZones() }
+            VStack(spacing: 10) {
+                Button("Try Again") {
+                    Task { await loadZones() }
+                }
+                .buttonStyle(.openNowPrimary)
+                providerDefaultButton(fullWidth: false)
             }
-            .buttonStyle(.borderedProminent)
-            providerDefaultButton
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -371,62 +404,74 @@ struct PrintedWasteQueueView: View {
         OpenNOWUnavailableView("No Servers Available", systemImage: "network.slash") {
             Text("No routing data is available right now.")
         } actions: {
-            providerDefaultButton
+            providerDefaultButton(fullWidth: false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var providerDefaultButton: some View {
-        Button("Use Provider Default") {
+    /// `inFooter` gives it Launch's height (in the footer's fixed-height groups only, as the label
+    /// takes any height it is offered) and, stacked, the full width.
+    private func providerDefaultButton(fullWidth: Bool, inFooter: Bool = false) -> some View {
+        Button {
             onConfirm(nil)
             dismiss()
+        } label: {
+            if inFooter {
+                OpenNOWConfirmButtonLabel("Use Provider Default")
+                    .frame(maxWidth: fullWidth ? .infinity : nil)
+            } else {
+                Text("Use Provider Default")
+            }
         }
-        .frame(minHeight: OpenNOWSpacing.hitTarget)
+        .buttonStyle(.openNowSecondary)
         .accessibilityHint("Let GeForce NOW choose a server without PrintedWaste routing data")
     }
 
     private var zoneList: some View {
         let selected = selectedRoutingZone
         let recommended = autoZone
-        return List {
-            Section {
-                launchSummary
-                    .padding(.vertical, 4)
-            } footer: {
-                Text("Estimates by PrintedWaste")
-            }
-            Section {
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 8) {
+                    launchSummary
+                    Text("Estimates by PrintedWaste")
+                        .font(OpenNOWFont.mono(12, bold: false, relativeTo: .caption))
+                        .foregroundStyle(theme.textMuted)
+                        .padding(.horizontal, 4)
+                }
+                OpenNOWSegmented(
+                    selection: $routingPreference,
+                    options: [RoutingPreference.auto, .closest, .manual].map {
+                        OpenNOWOption(value: $0, label: $0.title)
+                    },
+                    accessibilityLabel: "Routing")
+                ForEach(regionGroups, id: \.region) { group in
+                    locationGroup(group, selected: selected, recommended: recommended)
+                }
                 if dynamicTypeSize.isAccessibilitySize {
-                    routingPicker.pickerStyle(.menu)
-                } else {
-                    routingPicker.pickerStyle(.segmented)
-                        .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets())
+                    // Two pinned buttons would take half the screen at these sizes; Launch stays
+                    // pinned and this one ends the list.
+                    providerDefaultButton(fullWidth: false)
+                        .frame(maxWidth: .infinity)
                 }
             }
-            ForEach(regionGroups, id: \.region) { group in
-                locationGroup(group, selected: selected, recommended: recommended)
-            }
+            .padding(.horizontal, gutter)
+            .padding(.top, 8)
+            .padding(.bottom, 24)
         }
-        .listStyle(.insetGrouped)
         .refreshable { await loadZones() }
         .safeAreaInset(edge: .bottom, spacing: 0) { launchFooter }
-    }
-
-    private var routingPicker: some View {
-        Picker("Routing", selection: $routingPreference) {
-            Text(RoutingPreference.auto.title).tag(RoutingPreference.auto)
-            Text(RoutingPreference.closest.title).tag(RoutingPreference.closest)
-            Text(RoutingPreference.manual.title).tag(RoutingPreference.manual)
-        }
     }
 
     private func locationGroup(
         _ group: (region: String, locations: [PrintedWasteLocation]),
         selected: PrintedWasteZone?, recommended: PrintedWasteZone?
     ) -> some View {
-        Section(group.region) {
+        VStack(alignment: .leading, spacing: 8) {
+            OpenNOWSectionHeader(group.region)
+                .padding(.horizontal, 4)
             ForEach(group.locations) { location in
+                let isSelected = selected.map { location.zoneIDs.contains($0.id) } ?? false
                 Button {
                     selectedZoneId = location.primary.id
                     routingPreference = .manual
@@ -435,52 +480,77 @@ struct PrintedWasteQueueView: View {
                         zone: selected.flatMap { location.zoneIDs.contains($0.id) ? $0 : nil } ?? location.primary,
                         title: location.title, alternateCount: location.alternateCount,
                         gpuTier: location.gpuTier,
-                        isSelected: selected.map { location.zoneIDs.contains($0.id) } ?? false,
+                        isSelected: isSelected,
                         isAuto: recommended.map { location.zoneIDs.contains($0.id) } ?? false
                     )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected.map { location.zoneIDs.contains($0.id) } == true ? .isSelected : [])
+                .buttonStyle(ZoneRowButtonStyle(isSelected: isSelected))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityHint("Select this location manually")
             }
         }
     }
 
     private var launchSummary: some View {
-        HStack(spacing: 14) {
-            GameArtworkView(game: game, iconSize: 26, fit: true)
-                .frame(width: 48, height: 72)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: 14) {
+            HStack(spacing: 14) {
+                GameArtworkView(game: game, iconSize: 26, fit: true)
+                    .frame(width: 48, height: 72)
+                    .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous))
+                    .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text(game.title)
-                    .font(.headline)
-                    .lineLimit(2)
-                Text(selectedRoutingZone?.title ?? "Automatic")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                if let updatedAt = selectedRoutingZone?.lastUpdated, updatedAt.isFinite {
-                    Text("Updated \(Date(timeIntervalSince1970: updatedAt), style: .relative) ago")
-                        .font(OpenNOWFont.overline)
-                        .foregroundStyle(OpenNOWPalette.textMuted)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(game.title)
+                        .font(.openNow.rowTitle)
+                        .foregroundStyle(theme.label)
+                        .lineLimit(2)
+                    Text(selectedRoutingZone?.title ?? "Automatic")
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
+                    if let updatedAt = selectedRoutingZone?.lastUpdated, updatedAt.isFinite {
+                        Text("Updated \(Date(timeIntervalSince1970: updatedAt), style: .relative) ago")
+                            .font(.openNow.monoSubtitle)
+                            .tracking(OpenNOWTracking.monoSubtitle)
+                            .foregroundStyle(theme.textMuted)
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 0)
+            .accessibilityElement(children: .combine)
         }
+    }
+
+    private var launchButton: some View {
+        Button {
+            if let updatedAt = selectedRoutingZone?.lastUpdated,
+               !PrintedWasteQueueFreshness.isFresh(updatedAt) {
+                Task { await loadZones() }
+                return
+            }
+            onConfirm(selectedZoneUrl)
+            dismiss()
+        } label: {
+            HStack(spacing: 8) {
+                Text("Launch")
+                Image(systemName: "arrow.right")
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.openNowPrimary)
+        .disabled(selectedZoneUrl == nil)
     }
 
     private var launchFooter: some View {
         VStack(spacing: 10) {
-            Divider()
-
             if isTestingPings {
                 HStack(spacing: 8) {
                     ProgressView()
                         .controlSize(.small)
+                        .tint(theme.textMuted)
                     Text("Measuring latency")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .font(.openNow.caption)
+                        .foregroundStyle(theme.textMuted)
                     Spacer()
                 }
             }
@@ -489,38 +559,40 @@ struct PrintedWasteQueueView: View {
                let selectedPing = selectedRoutingZone?.pingMs,
                let nearestPing = closestZone?.pingMs, selectedPing > nearestPing {
                 Label("Higher latency than Closest", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.warningText)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Button {
-                if let updatedAt = selectedRoutingZone?.lastUpdated,
-                   !PrintedWasteQueueFreshness.isFresh(updatedAt) {
-                    Task { await loadZones() }
-                    return
+            // Side by side and one height, as on desktop; stacked, Launch first, when they do
+            // not fit. At accessibility sizes only Launch is pinned (see `zoneList`).
+            if dynamicTypeSize.isAccessibilitySize {
+                launchButton
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        providerDefaultButton(fullWidth: false, inFooter: true)
+                            .fixedSize(horizontal: true, vertical: false)
+                        launchButton
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 10) {
+                        launchButton
+                        providerDefaultButton(fullWidth: true, inFooter: true)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                onConfirm(selectedZoneUrl)
-                dismiss()
-            } label: {
-                HStack {
-                    Text("Launch")
-                    Image(systemName: "arrow.right")
-                }
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(theme.focus)
-            .disabled(selectedZoneUrl == nil)
-
-            providerDefaultButton
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, gutter)
         .padding(.top, 12)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
-        .bottomSheetFooterBackground()
+        .background {
+            theme.shell
+                .overlay(alignment: .top) { theme.seam.frame(height: 1) }
+                .ignoresSafeArea(edges: .bottom)
+        }
     }
 
     private func loadZones() async {
@@ -734,6 +806,53 @@ struct PrintedWasteQueueView: View {
     ]
 }
 
+/// A server location as `DesktopQueueSelector` draws one: a glass row with a seam, raised and
+/// edged in `focus` when chosen. The check mark repeats the selection for anyone who cannot rely
+/// on the colour.
+private struct ZoneRowButtonStyle: ButtonStyle {
+    let isSelected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        ZoneRowButtonBody(configuration: configuration, isSelected: isSelected)
+    }
+}
+
+private struct ZoneRowButtonBody: View {
+    let configuration: ButtonStyleConfiguration
+    let isSelected: Bool
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
+        let rest = reduceTransparency ? theme.panel : theme.glass
+        configuration.label
+            .background(isSelected ? theme.raisedStrong : configuration.isPressed ? theme.raised : rest, in: shape)
+            .overlay(shape.strokeBorder(isSelected ? theme.focus : theme.seam, lineWidth: isSelected ? 1.5 : 1))
+            .contentShape(shape)
+            .openNowInteractive(shape, isPressed: configuration.isPressed, showsHover: !isSelected)
+    }
+}
+
+/// "RECOMMENDED" in a mint capsule. Mint text only reads on dark; light uses the darkened green.
+private struct RecommendedBadge: View {
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Text("Recommended")
+            .font(OpenNOWFont.mono(10, relativeTo: .caption2))
+            .textCase(.uppercase)
+            .tracking(0.8)
+            .foregroundStyle(colorScheme == .light ? theme.successText : theme.mint)
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(minHeight: 20)
+            .background(theme.mint.opacity(colorScheme == .light ? 0.22 : 0.14), in: Capsule())
+    }
+}
+
 private struct ZoneRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.openNowTheme) private var theme
@@ -745,31 +864,26 @@ private struct ZoneRow: View {
     let isAuto: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .layoutPriority(1)
-                    if alternateCount > 0 {
-                        Text("\(alternateCount + 1) servers")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
-                }
+                Text(title)
+                    .font(.openNow.rowTitle)
+                    .foregroundStyle(theme.label)
+                    .fixedSize(horizontal: false, vertical: true)
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { metadata }
+                    HStack(spacing: 8) { metadata }
                     VStack(alignment: .leading, spacing: 4) { metadata }
+                }
+                if isAuto {
+                    RecommendedBadge()
+                        .padding(.top, 2)
                 }
                 if dynamicTypeSize.isAccessibilitySize {
                     connectionMetrics
+                        .padding(.top, 4)
                 }
             }
-
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             if !dynamicTypeSize.isAccessibilitySize {
                 connectionMetrics
@@ -777,58 +891,53 @@ private struct ZoneRow: View {
             }
 
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(isSelected ? theme.focus : Color.secondary.opacity(0.35))
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(isSelected ? theme.focus : theme.textFaint)
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 6)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.hitTarget, alignment: .leading)
         .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
     private var metadata: some View {
-        statusText(zone.queuePosition >= 0 ? "Queue \(zone.queuePosition)" : "Queue unavailable",
-                   color: zone.queuePosition >= 0 ? queueColor(zone.queuePosition) : .secondary)
-        if let gpuTier { statusText(gpuTier, color: .secondary) }
-        if isAuto {
-            statusText("Recommended", color: .secondary)
-        }
+        Text(zone.queuePosition >= 0 ? "Queue \(zone.queuePosition)" : "Queue unavailable")
+            .font(OpenNOWFont.nunito(13, .extraBold, relativeTo: .footnote))
+            .foregroundStyle(zone.queuePosition >= 0 ? queueColor(zone.queuePosition) : theme.textMuted)
+        if let gpuTier { detailText(gpuTier) }
+        if alternateCount > 0 { detailText("\(alternateCount + 1) servers") }
     }
 
     private var connectionMetrics: some View {
         VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing, spacing: 4) {
             if let wait = PrintedWasteQueuePresentation.estimatedWait(etaMs: zone.etaMs) {
                 Text("Est. \(wait)")
-                    .font(.subheadline.weight(.semibold))
+                    .font(.openNow.body)
+                    .foregroundStyle(theme.label)
                     .accessibilityLabel("Estimated wait \(wait)")
             } else {
                 Text("Wait unavailable")
-                    .font(OpenNOWFont.rowFootnote)
-                    .foregroundStyle(OpenNOWPalette.textMuted)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
             }
             pingBadge
         }
     }
 
+    /// The measured round trip, only ever a number the picker probed itself (`pingMs`).
     private var pingBadge: some View {
         HStack(spacing: 3) {
             // Colour is never the only signal.
             if let level = pingLevel, level != .good, let glyph = level.glyph {
                 Image(systemName: glyph).font(.caption2)
             }
-            Group {
-                if zone.isMeasuring {
-                    Text("Testing")
-                } else if let pingMs = zone.pingMs {
-                    Text("\(pingMs) ms").monospacedDigit()
-                } else {
-                    Text("Latency unavailable")
-                }
-            }
+            Text(PrintedWasteQueuePresentation.pingLabel(pingMs: zone.pingMs, isMeasuring: zone.isMeasuring))
+                .font(zone.pingMs != nil && !zone.isMeasuring
+                      ? OpenNOWFont.mono(13, relativeTo: .footnote) : .openNow.caption)
         }
-        .font(.caption.weight(.semibold))
         .lineLimit(1)
         .minimumScaleFactor(0.85)
         .foregroundStyle(pingBadgeColor)
@@ -841,22 +950,22 @@ private struct ZoneRow: View {
     /// Reads from the same ladder the in-stream HUD and the session report use. A latency the
     /// picker calls fine must not be one the HUD calls poor thirty seconds later.
     private var pingBadgeColor: Color {
-        guard let level = pingLevel else { return .secondary }
-        return level.tint ?? OpenNOWPalette.textPrimary
+        guard let level = pingLevel else { return theme.textMuted }
+        return level.tint ?? theme.label
     }
 
-    private func statusText(_ text: String, color: Color) -> some View {
+    private func detailText(_ text: String) -> some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(color)
+            .font(.openNow.caption)
+            .foregroundStyle(theme.textMuted)
+            .lineLimit(1)
     }
 
     private func queueColor(_ queue: Int) -> Color {
-        if queue <= 15 { return OpenNOWPalette.textPrimary }
-        if queue <= 40 { return OpenNOWPalette.statusFair }
-        return OpenNOWPalette.statusPoor
+        if queue <= 15 { return theme.label }
+        if queue <= 40 { return theme.warningText }
+        return theme.dangerText
     }
-
 }
 
 extension View {

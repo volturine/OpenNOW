@@ -3117,21 +3117,19 @@ private struct OpenNOWBottomSheetHost<Content: View>: View {
     }
 }
 
+/// The server picker's sheet: `shell` with a 1 pt seam, as desktop's queue selector dialog.
+/// No material or glass effect (§1.5); the content draws over an opaque page.
 private struct OpenNOWBottomSheetSurfaceModifier: ViewModifier {
     let cornerRadius: CGFloat
 
+    @Environment(\.openNowTheme) private var theme
+
     func body(content: Content) -> some View {
         let shape = OpenNOWBottomSheetShape(cornerRadius: cornerRadius)
-        if #available(iOS 26, *) {
-            content
-                .background(.regularMaterial, in: shape)
-                .glassEffect(in: shape)
-                .clipShape(shape)
-        } else {
-            content
-                .background(.regularMaterial, in: shape)
-                .clipShape(shape)
-        }
+        content
+            .background(theme.shell, in: shape)
+            .clipShape(shape)
+            .overlay(shape.stroke(theme.seam, lineWidth: 1).allowsHitTesting(false))
     }
 }
 

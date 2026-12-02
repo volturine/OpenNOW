@@ -709,7 +709,8 @@ struct MainTabView: View {
             )
             .environmentObject(store)
             .onAppear { sessionReportPresented = true }
-            .presentationDetents([.medium, .large])
+            // Large only: the score, the chart and the suggestions are one read, not a peek.
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .sheet(item: $bugReportDeck, onDismiss: { bugReportPresented = false }) { deck in

@@ -1573,6 +1573,34 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertEqual(PrintedWasteQueuePresentation.estimatedWait(etaMs: .greatestFiniteMagnitude), "24+ hr")
     }
 
+    func testServerPickerShowsLatencyOnlyWhenMeasured() {
+        XCTAssertEqual(PrintedWasteQueuePresentation.pingLabel(pingMs: 23, isMeasuring: false), "23 ms")
+        XCTAssertEqual(PrintedWasteQueuePresentation.pingLabel(pingMs: nil, isMeasuring: true), "Testing")
+        // A reading from the previous probe is not shown while a new one runs.
+        XCTAssertEqual(PrintedWasteQueuePresentation.pingLabel(pingMs: 23, isMeasuring: true), "Testing")
+        XCTAssertEqual(PrintedWasteQueuePresentation.pingLabel(pingMs: nil, isMeasuring: false), "Latency unavailable")
+    }
+
+    @MainActor
+    func testSessionReportRendersInBothAppearancesAndLargeText() async throws {
+        XCTAssertEqual(SessionReportView.latencyAxisUnit, "ms")
+        let store = OpenNOWStore()
+        store.installDebugStorePreview()
+        store.installDebugSessionReportPreview()
+        let report = try XCTUnwrap(store.sessionReport)
+        XCTAssertTrue(report.showsTrendChart, "The preview report should draw the latency chart")
+        for (scheme, size) in [(ColorScheme.dark, DynamicTypeSize.large), (.light, .large), (.dark, .accessibility3)] {
+            let host = UIHostingController(rootView: SessionReportView(report: report, onReportProblem: {}, onDismiss: { _ in })
+                .environment(\.colorScheme, scheme)
+                .environment(\.dynamicTypeSize, size)
+                .openNowTheme(store.settings))
+            host.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+            host.view.layoutIfNeeded()
+            let fitting = host.sizeThatFits(in: CGSize(width: 393, height: 852))
+            XCTAssertLessThanOrEqual(fitting.width, 393.5, "\(scheme) \(size)")
+        }
+    }
+
     func testSessionScreenDoesNotAdvertiseUnverifiedReadyState() {
         var session = queueFixture()
         session.status = 3
