@@ -347,8 +347,7 @@ private struct OpenNOWFadeIn<Content: View>: View {
 ///
 /// The bar is `topBar` with a 1 pt seam once content scrolls under it. Before iOS 26 that is the
 /// bar's own background and shadow. iOS 26 replaces bar backgrounds with a scroll-edge effect,
-/// so there the soft effect is turned off and the same fill and seam are drawn behind the bar,
-/// shown while the page is scrolled.
+/// so there the same fill and seam are drawn behind the bar while the page is scrolled.
 struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
     let title: String
     var subtitle: String?
@@ -442,16 +441,18 @@ extension EnvironmentValues {
 ///
 /// Before iOS 26 that is the bar's own background, which UIKit shows once content scrolls under
 /// it, and its shadow line. iOS 26 bars have no background or shadow, only a scroll-edge
-/// effect: there the hard style cuts content off under the bar, and the seam is drawn here when
-/// the page's scroll view has moved.
+/// effect, so the fill (opaque `shell` under Reduce Transparency) and seam are drawn here, up
+/// through the top safe area, while the page's scroll view has moved. The system's soft effect
+/// stays under them: the hard style fixes the bar's light/dark style at launch, so the title,
+/// chips, search field and status bar kept the old appearance after a live appearance change.
 private struct OpenNOWHeaderBarBackground: ViewModifier {
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var isScrolled = false
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .scrollEdgeEffectStyle(.hard, for: .top)
                 .toolbarBackground(theme.topBar, for: .navigationBar)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top > 0.5
@@ -463,6 +464,11 @@ private struct OpenNOWHeaderBarBackground: ViewModifier {
                         Rectangle()
                             .fill(theme.seam)
                             .frame(height: 1)
+                            .background(alignment: .bottom) {
+                                Rectangle()
+                                    .fill(reduceTransparency ? theme.shell : theme.topBar)
+                                    .ignoresSafeArea(edges: .top)
+                            }
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
