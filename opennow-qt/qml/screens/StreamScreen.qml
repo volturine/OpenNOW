@@ -186,6 +186,13 @@ FocusScope {
         onTriggered: root.clipboardPasteMessage = ""
     }
 
+    // The radial and touch menus and action-set name of an imported Steam layout, over the game.
+    DesktopStreamLayoutMenus {
+        anchors.fill: parent
+        menus: ControllerInput.steamMenus || []
+        z: 4
+    }
+
     StreamIdleWarning {
         layer.enabled: HdrOutput.chromeRequired
         layer.effect: HdrChromeEffect {}

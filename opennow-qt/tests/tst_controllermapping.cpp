@@ -414,6 +414,207 @@ private slots:
         QCOMPARE(keys.size(), 4);
     }
 
+    void calibrationAndDeadZonesReachTheRunningLayout()
+    {
+        // The right trackpad is the mouse and the left stick is the left stick.
+        const auto layout = SteamInput::Config::fromVdf(QStringLiteral(R"vdf(
+"controller_mappings"
+{
+    "title" "Calibration"
+    "group" { "id" "0" "mode" "absolute_mouse" "inputs" { } }
+    "group" { "id" "1" "mode" "joystick_move" "inputs" { } }
+    "preset" { "id" "0" "name" "Default" "group_source_bindings" { "0" "right_trackpad active" "1" "joystick active" } }
+}
+)vdf"));
+        QVERIFY(layout.has_value());
+        ControllerInput input;
+        input.setLayoutProvider([&](const QString &id) {
+            return id == QStringLiteral("calibration") ? layout : std::nullopt;
+        });
+
+        // Out-of-range values are held to the sliders' ranges and anything else is the default.
+        input.setSteamInputTuning({{QStringLiteral("trackpadMouse"), 9999}, {QStringLiteral("stickMouse"), 1},
+                                   {QStringLiteral("gyro"), QStringLiteral("fast")}, {QStringLiteral("flickTurn"), 100}});
+        auto tuning = input.steamInputTuning();
+        QCOMPARE(tuning.value(QStringLiteral("trackpadMouse")).toInt(), 500);
+        QCOMPARE(tuning.value(QStringLiteral("stickMouse")).toInt(), 10);
+        QCOMPARE(tuning.value(QStringLiteral("gyro")).toInt(), 100);
+        QCOMPARE(tuning.value(QStringLiteral("scroll")).toInt(), 100);
+        QCOMPARE(tuning.value(QStringLiteral("flickTurn")).toInt(), 500);
+        input.setSteamInputTuning({});
+        QCOMPARE(input.steamInputTuning().value(QStringLiteral("trackpadMouse")).toInt(), 100);
+
+        MappingPad pad;
+        QVERIFY2(pad.id, SDL_GetError());
+        QTRY_COMPARE(input.controllerCount(), 1);
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("calibration")},
+                               {QStringLiteral("leftStickDeadzone"), 20}});
+        input.setShellCaptureEnabled(false);
+        QSignalSpy motion(&input, &ControllerInput::mappedMouseMotion);
+        QSignalSpy snapshots(&input, &ControllerInput::gamepadSnapshot);
+        auto *joystick = SDL_GetJoystickFromID(pad.id);
+
+        // A tenth of the pad's width is 120 counts as published, and twice that at 200%.
+        QVERIFY(pad.touch(1, true, 0.5f, 0.5f));
+        QTest::qWait(40);
+        QVERIFY(pad.touch(1, true, 0.6f, 0.5f));
+        QTRY_VERIFY(qAbs(totalMotion(motion).x() - 120) <= 1);
+        QVERIFY(pad.touch(1, false, 0.6f, 0.5f));
+        QTest::qWait(40);
+        // The change reaches the running layout without restarting it.
+        input.setSteamInputTuning({{QStringLiteral("trackpadMouse"), 200}});
+        motion.clear();
+        QVERIFY(pad.touch(1, true, 0.5f, 0.5f));
+        QTest::qWait(40);
+        QVERIFY(pad.touch(1, true, 0.6f, 0.5f));
+        QTRY_VERIFY(qAbs(totalMotion(motion).x() - 240) <= 1);
+        QVERIFY(pad.touch(1, false, 0.6f, 0.5f));
+
+        // The pad's own 20% dead zone keeps a drifting stick still and rescales the rest.
+        QVERIFY(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, static_cast<Sint16>(0.15 * 32767)));
+        QTest::qWait(60);
+        QVERIFY(lastArgument(snapshots, leftStickXArgument) <= 0);
+        QVERIFY(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, static_cast<Sint16>(0.6 * 32767)));
+        QTRY_VERIFY(qAbs(lastArgument(snapshots, leftStickXArgument) - 16384) <= 60);
+        // At 5% the same drift moves the stick: (0.15 - 0.05) / 0.95 of full travel.
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("calibration")},
+                               {QStringLiteral("leftStickDeadzone"), 5}});
+        QCOMPARE(metadataFor(input, pad.id).value(QStringLiteral("layout")).toString(), QStringLiteral("calibration"));
+        QVERIFY(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, static_cast<Sint16>(0.15 * 32767)));
+        QTRY_VERIFY(qAbs(lastArgument(snapshots, leftStickXArgument) - 3449) <= 60);
+    }
+
+    void aLayoutChosenForAGameIsUsedOnlyWhileItStreams()
+    {
+        const auto keyLayout = [](const QString &key) {
+            return SteamInput::Config::fromVdf(QStringLiteral(
+                R"vdf("controller_mappings" { "title" "%1" "group" { "id" "0" "mode" "four_buttons" "inputs" { "button_a" { "activators" { "Full_Press" { "bindings" { "binding" "key_press %1" } } } } } } "preset" { "id" "0" "name" "Default" "group_source_bindings" { "0" "button_diamond active" } } })vdf")
+                .arg(key));
+        };
+        const auto general = keyLayout(QStringLiteral("Q"));
+        const auto forGame = keyLayout(QStringLiteral("W"));
+        QVERIFY(general && forGame);
+        ControllerInput input;
+        input.setLayoutProvider([&](const QString &id) {
+            return id == QStringLiteral("general") ? general : id == QStringLiteral("for-game") ? forGame : std::nullopt;
+        });
+        MappingPad pad;
+        QVERIFY2(pad.id, SDL_GetError());
+        QTRY_COMPARE(input.controllerCount(), 1);
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("general")},
+                               {QStringLiteral("gameLayouts"), QVariantMap{{QStringLiteral("portal 2"), QStringLiteral("for-game")},
+                                                                          {QStringLiteral("hades"), QString()}}}});
+        auto metadata = metadataFor(input, pad.id);
+        QCOMPARE(metadata.value(QStringLiteral("layout")).toString(), QStringLiteral("general"));
+        QVERIFY(!metadata.contains(QStringLiteral("gameLayout")));
+
+        // The title is matched trimmed and in any case.
+        QSignalSpy titles(&input, &ControllerInput::gameTitleChanged);
+        input.setGameTitle(QStringLiteral("  Portal 2 "));
+        QCOMPARE(titles.size(), 1);
+        QCOMPARE(input.gameLayoutKey(), QStringLiteral("portal 2"));
+        metadata = metadataFor(input, pad.id);
+        QCOMPARE(metadata.value(QStringLiteral("layout")).toString(), QStringLiteral("for-game"));
+        QCOMPARE(metadata.value(QStringLiteral("gameLayout")).toString(), QStringLiteral("for-game"));
+
+        input.setShellCaptureEnabled(false);
+        QSignalSpy keys(&input, &ControllerInput::mappedKey);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTRY_COMPARE(keys.size(), 1);
+        QCOMPARE(keys.last().at(0).toInt(), 0x57);
+        QCOMPARE(keys.last().at(1).toBool(), true);
+
+        // Another game brings the pad's general layout back, and what the old one held comes up.
+        input.setGameTitle(QStringLiteral("Celeste"));
+        QCOMPARE(keys.size(), 2);
+        QCOMPARE(keys.last().at(0).toInt(), 0x57);
+        QCOMPARE(keys.last().at(1).toBool(), false);
+        metadata = metadataFor(input, pad.id);
+        QCOMPARE(metadata.value(QStringLiteral("layout")).toString(), QStringLiteral("general"));
+        QVERIFY(!metadata.contains(QStringLiteral("gameLayout")));
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTest::qWait(40);
+        keys.clear();
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTRY_COMPARE(keys.size(), 1);
+        QCOMPARE(keys.last().at(0).toInt(), 0x51);
+        QCOMPARE(keys.last().at(1).toBool(), true);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTRY_COMPARE(keys.size(), 2);
+
+        // An empty choice for a game means no layout there; no game means the general one.
+        input.setGameTitle(QStringLiteral("Hades"));
+        metadata = metadataFor(input, pad.id);
+        QCOMPARE(metadata.value(QStringLiteral("layout")).toString(), QString());
+        QVERIFY(metadata.contains(QStringLiteral("gameLayout")));
+        QCOMPARE(metadata.value(QStringLiteral("gameLayout")).toString(), QString());
+        input.setGameTitle(QString());
+        QCOMPARE(input.gameLayoutKey(), QString());
+        QCOMPARE(metadataFor(input, pad.id).value(QStringLiteral("layout")).toString(), QStringLiteral("general"));
+
+        // A game's choice naming a layout that was removed from the library counts as no choice:
+        // the pad runs its general layout and reports no game layout, so the page shows what runs.
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("general")},
+                               {QStringLiteral("gameLayouts"), QVariantMap{{QStringLiteral("portal 2"), QStringLiteral("removed")}}}});
+        input.setGameTitle(QStringLiteral("Portal 2"));
+        metadata = metadataFor(input, pad.id);
+        QCOMPARE(metadata.value(QStringLiteral("layout")).toString(), QStringLiteral("general"));
+        QVERIFY(!metadata.contains(QStringLiteral("gameLayout")));
+        keys.clear();
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTRY_COMPARE(keys.size(), 1);
+        QCOMPARE(keys.last().at(0).toInt(), 0x51);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTRY_COMPARE(keys.size(), 2);
+    }
+
+    void switchingActionSetsIsAnnouncedOncePerChange()
+    {
+        // Start moves between two named action sets.
+        const auto layout = SteamInput::Config::fromVdf(QStringLiteral(R"vdf(
+"controller_mappings"
+{
+    "title" "Sets"
+    "actions" { "Default" { "title" "On Foot" "legacy_set" "1" } "Preset_1000002" { "title" "Flying" "legacy_set" "1" } }
+    "group" { "id" "0" "mode" "switches" "inputs" { "button_escape" { "activators" { "Full_Press" { "bindings" { "binding" "controller_action CHANGE_PRESET 2 0 0" } } } } } }
+    "group" { "id" "1" "mode" "switches" "inputs" { "button_escape" { "activators" { "Full_Press" { "bindings" { "binding" "controller_action CHANGE_PRESET 1 0 0" } } } } } }
+    "preset" { "id" "0" "name" "Default" "group_source_bindings" { "0" "switch active" } }
+    "preset" { "id" "1" "name" "Preset_1000002" "group_source_bindings" { "1" "switch active" } }
+}
+)vdf"));
+        QVERIFY(layout.has_value());
+        ControllerInput input;
+        input.setLayoutProvider([&](const QString &id) {
+            return id == QStringLiteral("sets") ? layout : std::nullopt;
+        });
+        MappingPad pad;
+        QVERIFY2(pad.id, SDL_GetError());
+        QTRY_COMPARE(input.controllerCount(), 1);
+        QSignalSpy sets(&input, &ControllerInput::steamActionSetChanged);
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("sets")}});
+        input.setShellCaptureEnabled(false);
+        // The set a layout starts in is not a change.
+        QTest::qWait(60);
+        QVERIFY(sets.isEmpty());
+
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_START, true));
+        QTRY_COMPARE(sets.size(), 1);
+        QCOMPARE(sets.last().at(0).toString(), QStringLiteral("Flying"));
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_START, false));
+        QTest::qWait(60);
+        QCOMPARE(sets.size(), 1);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_START, true));
+        QTRY_COMPARE(sets.size(), 2);
+        QCOMPARE(sets.last().at(0).toString(), QStringLiteral("On Foot"));
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_START, false));
+
+        // Choosing the layout again starts it afresh, which is not announced either.
+        assign(input, pad.id, {});
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("sets")}});
+        QTest::qWait(60);
+        QCOMPARE(sets.size(), 2);
+    }
+
     void valveTouchSensorsDoNotHoldShellInput_data()
     {
         QTest::addColumn<int>("vendor");

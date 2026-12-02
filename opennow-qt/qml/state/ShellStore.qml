@@ -1081,6 +1081,21 @@ QtObject {
         return ""
     }
 
+    // The streamed game's title for per-game controller layouts. Games started from the Store or
+    // favourites, or before a large library has loaded, are not in catalogGames, so the selected
+    // game is used when it is the one the session runs. The placeholder for an unknown running
+    // game has no variants and never matches.
+    function streamedGameTitle(session) {
+        const title = sessionGameTitle(session)
+        if (title !== "" || !session || !selectedGame || !selectedGame.title)
+            return title
+        const appId = String(session.appId || "")
+        if (appId === "")
+            return ""
+        const variants = selectedGame.variants || []
+        return variants.some(variant => String(variant && variant.id || "") === appId) ? String(selectedGame.title) : ""
+    }
+
     function selectGameForSession(session) {
         if (!session)
             return

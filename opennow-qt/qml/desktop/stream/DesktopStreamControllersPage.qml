@@ -30,14 +30,22 @@ FocusScope {
     readonly property var selectedProfile: selectedPad ? (profiles[selectedPad.profileKey] || ({})) : ({})
     readonly property var mappingFields: ["bindPaddle1", "bindPaddle2", "bindPaddle3", "bindPaddle4", "bindMisc1",
         "bindTouchpad", "bindMisc2", "gyroMode", "gyroActivation", "gyroSensitivity", "leftPadMode", "rightPadMode",
-        "leftPadSensitivity", "rightPadSensitivity", "layout"]
+        "leftPadSensitivity", "rightPadSensitivity", "layout", "gameLayouts"]
     readonly property bool custom: ["leftStickDeadzone", "rightStickDeadzone", "vibrationIntensity"].concat(mappingFields)
         .some(field => root.selectedProfile[field] !== undefined)
     readonly property var bindableButtons: ["paddle1", "paddle2", "paddle3", "paddle4", "misc1", "touchpad", "misc2"]
     readonly property var extraButtonOrder: ["paddle1", "paddle2", "paddle3", "paddle4", "misc1", "touchpad", "misc2",
         "misc3", "misc4", "misc5", "misc6"]
     readonly property var steamLayouts: typeof SteamLayouts !== "undefined" && SteamLayouts ? SteamLayouts.layouts : []
+    // The layout the pad runs now: the one chosen for the game being streamed, else its general one.
     readonly property string selectedLayout: selectedPad ? String(selectedPad.layout || "") : ""
+    readonly property string generalLayout: String(selectedProfile.layout || "")
+    readonly property string gameTitle: String(ControllerInput.gameTitle || "").trim()
+    readonly property string gameKey: String(ControllerInput.gameLayoutKey || "")
+    // The game row's value when the pad has no choice for this game.
+    readonly property string sameAsOtherGames: "*"
+    readonly property string gameLayout: selectedPad && selectedPad.gameLayout !== undefined
+        ? String(selectedPad.gameLayout) : sameAsOtherGames
     readonly property bool layoutActive: selectedLayout !== ""
     readonly property var layoutEntry: steamLayouts.find(layout => layout.id === selectedLayout) || null
     readonly property var layoutNotes: layoutEntry && layoutEntry.notes ? layoutEntry.notes : []
@@ -207,6 +215,18 @@ FocusScope {
             label: String(layout.title)
         })))
     }
+    function gameLayoutOptions() {
+        return [{value: sameAsOtherGames, label: qsTr("Same as other games")}].concat(layoutOptions())
+    }
+    function writeGameLayout(value) {
+        if (!selectedPad || gameKey === "") return
+        const layouts = Object.assign({}, selectedProfile.gameLayouts || {})
+        if (value === sameAsOtherGames)
+            delete layouts[gameKey]
+        else
+            layouts[gameKey] = value
+        writePad(selectedPad, {gameLayouts: Object.keys(layouts).length > 0 ? layouts : undefined})
+    }
     function padModeOptions() {
         return [
             {value: "", label: qsTr("Off")},
@@ -232,6 +252,9 @@ FocusScope {
         if (!pad) return
         const updated = profileCopy()
         const profile = Object.assign({}, updated[pad.profileKey] || {}, changes)
+        for (const field in changes) {
+            if (changes[field] === undefined) delete profile[field]
+        }
         profile.name = String(pad.name || "")
         profile.lastSeen = Date.now()
         updated[pad.profileKey] = profile
@@ -448,6 +471,9 @@ FocusScope {
         Text {
             x: 6
             anchors.verticalCenter: parent.verticalCenter
+            // A game's name can be long; it gives way to the value.
+            width: Math.max(0, prevGlyph.x - x - 8)
+            elide: Text.ElideRight
             text: choice.title
             color: DesktopTokens.textHigh
             font.family: DesktopTokens.bodyFont; font.pixelSize: 13; font.weight: Font.Bold
@@ -1112,8 +1138,16 @@ FocusScope {
                     visible: root.layoutCapable
                     title: qsTr("Layout")
                     options: root.layoutOptions()
-                    value: root.selectedLayout
+                    value: root.generalLayout
                     onPicked: value => root.writePad(root.selectedPad, {layout: value})
+                }
+                ChoiceRow {
+                    objectName: "controllerGameLayout"
+                    visible: root.layoutCapable && root.gameKey !== ""
+                    title: qsTr("For %1").arg(root.gameTitle)
+                    options: root.gameLayoutOptions()
+                    value: root.gameLayout
+                    onPicked: value => root.writeGameLayout(value)
                 }
                 Notice {
                     objectName: "controllerLayoutNotice"

@@ -1646,6 +1646,20 @@ keeps these string fields only when they hold 1–40 ASCII letters, digits, colo
 hyphens and does not interpret them; Qt ignores values it does not know. They count as tuning fields, so a profile holding
 only a mapping is kept.
 
+`gameLayouts` is an optional object that picks a layout for one game: its keys are game
+titles trimmed and lowercased (1–120 characters after that), and each value is a layout ID
+under the same rule as `layout`, or `""` for no layout in that game. While Qt streams a game
+whose key is listed, that value is used instead of `layout`. Keys that collide after
+normalization keep the first, at most 64 entries are kept, and anything else is dropped; an
+object left empty is removed, and one with entries counts as a tuning field.
+
+`steamInputTrackpadMouse`, `steamInputStickMouse`, `steamInputGyro` and
+`steamInputScroll` (integers 10–500, default 100) scale the trackpad pointer, stick
+pointer, gyro and scroll output of whichever imported layout a pad runs, and
+`steamInputFlickTurn` (integer 500–20000, default 4000) is how far the pointer travels for
+one full flick-stick turn. Out-of-range values are clamped and other values reset to the
+default. They apply live in Qt.
+
 Provider discovery falls back to NVIDIA's
 default service when discovery is unavailable. Device-login tokens are stored
 through the OS credential store (DPAPI/Credential Manager, Keychain or Secret

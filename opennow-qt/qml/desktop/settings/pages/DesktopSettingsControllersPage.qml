@@ -179,4 +179,33 @@ DesktopSettingsPanel {
             }
         }
     }
+    DesktopSettingsSection {
+        objectName: "steamLayoutCalibration"
+        text: qsTr("STEAM LAYOUT CALIBRATION")
+        description: qsTr("These scale whichever Steam layout a controller runs, on top of its own settings. A layout does not know how fast a game moves its pointer, so set these to taste, or to match how the same layout feels in Steam. For flick stick, raise or lower the full turn until pushing the stick straight back turns the view exactly halfway round. Each controller's stick dead zones apply to layouts too.")
+    }
+    Repeater {
+        model: [
+            {key: "steamInputTrackpadMouse", title: qsTr("Trackpad pointer speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputStickMouse", title: qsTr("Stick pointer speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputGyro", title: qsTr("Gyro speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputScroll", title: qsTr("Scroll speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputFlickTurn", title: qsTr("Flick stick full turn"), from: 500, to: 20000, step: 100, fallback: 4000, suffix: ""}
+        ]
+        delegate: DesktopSettingsRow {
+            id: calibrationRow
+            required property var modelData
+            width: parent.width; paperStyle: true; glyph: "controller"
+            title: modelData.title
+            DesktopSettingsSlider {
+                objectName: calibrationRow.modelData.key + "Slider"
+                accessibleName: calibrationRow.modelData.title
+                from: calibrationRow.modelData.from; to: calibrationRow.modelData.to
+                stepSize: calibrationRow.modelData.step
+                suffix: calibrationRow.modelData.suffix
+                value: Number(controlsRoot.settingsScreen.valueSetting(calibrationRow.modelData.key, calibrationRow.modelData.fallback))
+                onCommitted: value => controlsRoot.settingsScreen.setSetting(calibrationRow.modelData.key, Math.round(value))
+            }
+        }
+    }
 }

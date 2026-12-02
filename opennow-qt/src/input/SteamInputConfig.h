@@ -149,6 +149,9 @@ struct Tuning {
     int scroll = 100;
     // How far the pointer must travel to turn the view once round, for flick stick.
     int flickTurn = 4'000;
+    // Percent of each stick's travel ignored around the centre, whatever the stick drives.
+    int leftStickDeadZone = 12;
+    int rightStickDeadZone = 12;
 };
 
 // A layout in Steam Input's own terms: action sets and layers, each assigning a group to a source

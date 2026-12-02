@@ -33,6 +33,17 @@ const MAXIMUM_CONTROLLER_PROFILES: usize = 32;
 const MAXIMUM_CONTROLLER_PROFILE_KEY_CHARS: usize = 160;
 const MAXIMUM_CONTROLLER_PROFILE_NAME_CHARS: usize = 80;
 const MAXIMUM_CONTROLLER_PROFILE_MAPPING_CHARS: usize = 40;
+/// A profile's per-game Steam Input layout choices, keyed by the game's trimmed, lowercased title.
+const MAXIMUM_CONTROLLER_GAME_LAYOUTS: usize = 64;
+const MAXIMUM_CONTROLLER_GAME_KEY_CHARS: usize = 120;
+/// The player's scaling of imported Steam Input layouts: percentages, then the flick-stick turn.
+const STEAM_INPUT_TUNING: [(&str, i64, i64, i64); 5] = [
+    ("steamInputTrackpadMouse", 10, 500, 100),
+    ("steamInputStickMouse", 10, 500, 100),
+    ("steamInputGyro", 10, 500, 100),
+    ("steamInputScroll", 10, 500, 100),
+    ("steamInputFlickTurn", 500, 20_000, 4_000),
+];
 const CONTROLLER_PROFILE_TUNING: [(&str, i64); 6] = [
     ("leftStickDeadzone", 50),
     ("rightStickDeadzone", 50),
@@ -649,6 +660,9 @@ impl SettingsStore {
             100,
             100,
         );
+        for (key, minimum, maximum, fallback) in STEAM_INPUT_TUNING {
+            clamp_integer(&mut self.values, key, minimum, maximum, fallback);
+        }
         clamp_integer(&mut self.values, "fps", 30, 360, 60);
         clamp_bitrate_mbps(&mut self.values);
         clamp_integer(&mut self.values, "windowWidth", 960, 7680, 1400);
@@ -1200,16 +1214,17 @@ fn normalize_controller_profiles(value: &Value) -> Map<String, Value> {
                 }
             }
             for field in CONTROLLER_PROFILE_MAPPING {
-                let value = profile.get(field).and_then(Value::as_str).filter(|value| {
-                    !value.is_empty()
-                        && value.len() <= MAXIMUM_CONTROLLER_PROFILE_MAPPING_CHARS
-                        && value.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || byte == b':' || byte == b'-'
-                        })
-                });
+                let value = profile
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.is_empty() && is_controller_mapping_value(value));
                 if let Some(value) = value {
                     normalized.insert(field.to_owned(), Value::String(value.to_owned()));
                 }
+            }
+            let game_layouts = normalize_controller_game_layouts(profile.get("gameLayouts"));
+            if !game_layouts.is_empty() {
+                normalized.insert("gameLayouts".to_owned(), Value::Object(game_layouts));
             }
             if normalized.is_empty() {
                 return None;
@@ -1239,6 +1254,39 @@ fn normalize_controller_profiles(value: &Value) -> Map<String, Value> {
         .take(MAXIMUM_CONTROLLER_PROFILES)
         .map(|(key, profile, _)| (key, Value::Object(profile)))
         .collect()
+}
+
+fn is_controller_mapping_value(value: &str) -> bool {
+    value.len() <= MAXIMUM_CONTROLLER_PROFILE_MAPPING_CHARS
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b':' || byte == b'-')
+}
+
+/// Game key to layout ID, or to `""` for no layout in that game. Keys are trimmed and lowercased
+/// as Qt looks them up; the first entry wins when two keys meet, and anything else is dropped.
+fn normalize_controller_game_layouts(value: Option<&Value>) -> Map<String, Value> {
+    let mut normalized = Map::new();
+    for (key, layout) in value.and_then(Value::as_object).into_iter().flatten() {
+        if normalized.len() >= MAXIMUM_CONTROLLER_GAME_LAYOUTS {
+            break;
+        }
+        let key = key.trim().to_lowercase();
+        let Some(layout) = layout
+            .as_str()
+            .filter(|layout| is_controller_mapping_value(layout))
+        else {
+            continue;
+        };
+        if key.is_empty()
+            || key.chars().count() > MAXIMUM_CONTROLLER_GAME_KEY_CHARS
+            || normalized.contains_key(&key)
+        {
+            continue;
+        }
+        normalized.insert(key, Value::String(layout.to_owned()));
+    }
+    normalized
 }
 
 /// Measured frame-generation capability per preset. Keys are opaque strings composed by
@@ -1481,6 +1529,8 @@ fn defaults() -> Map<String, Value> {
         "swapControllerAB":false,
         "controllerLeftStickDeadzone":5, "controllerRightStickDeadzone":5,
         "controllerVibrationIntensity":100, "controllerProfiles":{},
+        "steamInputTrackpadMouse":100, "steamInputStickMouse":100, "steamInputGyro":100,
+        "steamInputScroll":100, "steamInputFlickTurn":4000,
         "reducedMotion":false, "uiSoundsEnabled":true, "confirmQuitWhenIdle":true,
         "launchInConsoleMode":false, "startAsLastUsedAccount":false,
         "desktopRailCollapsed":true, "desktopSidebarHover":true, "desktopBackground":"art",
@@ -3996,6 +4046,104 @@ mod tests {
             assert_eq!(store.set("controllerProfiles", invalid).unwrap(), json!({}));
         }
         assert_eq!(store.all()["controllerLeftStickDeadzone"], json!(9));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn steam_input_tuning_is_bounded_and_persisted() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = env::temp_dir().join(format!("opennow-steam-input-tuning-{unique}"));
+        let mut store = SettingsStore::load(Some(directory.clone())).unwrap();
+        for (key, minimum, maximum, default) in [
+            ("steamInputTrackpadMouse", 10, 500, 100),
+            ("steamInputStickMouse", 10, 500, 100),
+            ("steamInputGyro", 10, 500, 100),
+            ("steamInputScroll", 10, 500, 100),
+            ("steamInputFlickTurn", 500, 20_000, 4_000),
+        ] {
+            assert_eq!(store.all()[key], json!(default));
+            assert_eq!(store.set(key, json!(0)).unwrap(), json!(minimum));
+            assert_eq!(store.set(key, json!(1_000_000)).unwrap(), json!(maximum));
+            for invalid in [json!("fast"), json!(null), json!(true), json!(1.5)] {
+                assert_eq!(store.set(key, invalid).unwrap(), json!(default));
+            }
+            store.set(key, json!(minimum + 10)).unwrap();
+            assert_eq!(
+                SettingsStore::load(Some(directory.clone())).unwrap().all()[key],
+                json!(minimum + 10)
+            );
+        }
+        assert_eq!(store.reset().unwrap()["steamInputFlickTurn"], json!(4_000));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn controller_profiles_keep_bounded_per_game_layouts() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = env::temp_dir().join(format!("opennow-controller-game-layouts-{unique}"));
+        let mut store = SettingsStore::load(Some(directory.clone())).unwrap();
+        let long_key = "g".repeat(MAXIMUM_CONTROLLER_GAME_KEY_CHARS + 1);
+        let longest_key = "g".repeat(MAXIMUM_CONTROLLER_GAME_KEY_CHARS);
+        let saved = store
+            .set(
+                "controllerProfiles",
+                json!({
+                    "guid:steam": {
+                        "layout": "general-layout",
+                        "gameLayouts": {
+                            "  Cyberpunk 2077 ": "0b6f3f0e-4c1d-4d0a-9d55-2f1f6f0c7a11",
+                            "portal 2": "",
+                            "   ": "empty-key",
+                            "bad value": "has spaces",
+                            "too long value": "x".repeat(MAXIMUM_CONTROLLER_PROFILE_MAPPING_CHARS + 1),
+                            "not a string": 7,
+                            (long_key.as_str()): "dropped",
+                            (longest_key.as_str()): "kept"
+                        },
+                        "unknown": "dropped"
+                    },
+                    "guid:only-games": {"gameLayouts": {"Hades": "hades-layout"}},
+                    "guid:nothing-valid": {"gameLayouts": {"": "x", "a": null}},
+                    "guid:wrong-type": {"gameLayouts": ["Hades"]}
+                }),
+            )
+            .unwrap();
+        assert_eq!(
+            saved,
+            json!({
+                "guid:steam": {
+                    "layout": "general-layout",
+                    "gameLayouts": {
+                        "cyberpunk 2077": "0b6f3f0e-4c1d-4d0a-9d55-2f1f6f0c7a11",
+                        "portal 2": "",
+                        (longest_key.as_str()): "kept"
+                    },
+                    "lastSeen": 0
+                },
+                "guid:only-games": {"gameLayouts": {"hades": "hades-layout"}, "lastSeen": 0}
+            })
+        );
+        let reloaded = SettingsStore::load(Some(directory.clone())).unwrap();
+        assert_eq!(reloaded.all()["controllerProfiles"], saved);
+
+        let many: Map<String, Value> = (0..MAXIMUM_CONTROLLER_GAME_LAYOUTS + 10)
+            .map(|index| (format!("game {index:03}"), json!("layout")))
+            .collect();
+        let saved = store
+            .set(
+                "controllerProfiles",
+                json!({"guid:many": {"gameLayouts": Value::Object(many)}}),
+            )
+            .unwrap();
+        let kept = saved["guid:many"]["gameLayouts"].as_object().unwrap();
+        assert_eq!(kept.len(), MAXIMUM_CONTROLLER_GAME_LAYOUTS);
+        assert!(kept.contains_key("game 000"));
         fs::remove_dir_all(directory).unwrap();
     }
 

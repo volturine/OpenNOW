@@ -907,10 +907,7 @@ if(BUILD_TESTING)
     qt_add_resources(opennow-qt "pointer-lock-hint-acceptance"
         PREFIX "/acceptance" BASE tests FILES tests/PointerLockHintAcceptance.qml)
     foreach(surface desktop console)
-        set(pointer_lock_surface_args)
-        if(surface STREQUAL "desktop")
-            list(APPEND pointer_lock_surface_args --desktop)
-        endif()
+        set(pointer_lock_surface_args --${surface})
         add_test(NAME qml-pointer-lock-hint-${surface}
             COMMAND opennow-qt --smoke-test --allow-multiple-instances ${pointer_lock_surface_args}
                 --route stream --smoke-pointer-lock --reduced-motion)

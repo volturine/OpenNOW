@@ -47,14 +47,22 @@ QtObject {
         property int rightStickDeadzone: 5
         property int vibrationIntensity: 100
         property var steamMenus: []
+        property var steamInputTuning: ({})
+        property string gameTitle: ""
+        readonly property string gameLayoutKey: gameTitle.trim().toLowerCase()
+        signal steamActionSetChanged(string title)
         function tuned(pad) {
             const profile = controllerProfiles[pad.profileKey] || {}
-            return Object.assign({}, pad, {
+            const games = profile.gameLayouts || {}
+            const forGame = gameLayoutKey !== "" && typeof games[gameLayoutKey] === "string"
+            const tunedPad = Object.assign({}, pad, {
                 leftStickDeadzone: profile.leftStickDeadzone ?? leftStickDeadzone,
                 rightStickDeadzone: profile.rightStickDeadzone ?? rightStickDeadzone,
                 vibrationIntensity: profile.vibrationIntensity ?? vibrationIntensity,
-                layout: profile.layout || ""
+                layout: forGame ? games[gameLayoutKey] : profile.layout || ""
             })
+            if (forGame) tunedPad.gameLayout = games[gameLayoutKey]
+            return tunedPad
         }
         readonly property var availableControllers: basePads.map(pad => tuned(pad))
         property int inputControllerId: 0
@@ -154,7 +162,8 @@ QtObject {
         owner.coreClient = settingsClient
         owner.ready = true
         ShellStore.selectedGame = {title: "Cyberpunk 2077", imageUrl: ""}
-        ShellStore.activeSession = {sessionId: sessionId, phase: "ready", status: 2,
+        ShellStore.catalogGames = [{id: "cyberpunk", title: "Cyberpunk 2077", launchAppId: "1091500", variants: []}]
+        ShellStore.activeSession = {sessionId: sessionId, appId: "1091500", phase: "ready", status: 2,
             streamProfile: {height: 1440, codec: "av1"}}
         ShellStore.streamer = {status: "streaming", sessionId: sessionId, fps: 120, bitrateMbps: 48,
             transport: "nvst", codec: "av1", mediaBackend: "vaapi"}
@@ -474,6 +483,70 @@ QtObject {
             check(need("controllerLayoutNotice").visible && need("controllerLayoutNotice").title === "Acceptance Layout",
                 "the layout notice names the chosen layout")
             check(need("controllerLayout").value === acceptanceLayout, "the Layout row shows the chosen layout")
+            const game = need("controllerGameLayout")
+            check(input.gameTitle === "Cyberpunk 2077", "the streamed game's title reaches the input owner")
+            // A game started from the Store or favourites is not in the account library.
+            const savedCatalog = ShellStore.catalogGames
+            const savedGame = ShellStore.selectedGame
+            ShellStore.catalogGames = []
+            ShellStore.selectedGame = {title: "Cyberpunk 2077", variants: [{id: "1091500"}], selectedVariantIndex: 0}
+            check(input.gameTitle === "Cyberpunk 2077", "a streamed game outside the library keeps its title")
+            ShellStore.selectedGame = {title: "Portal 2", variants: [{id: "620"}], selectedVariantIndex: 0}
+            check(input.gameTitle === "", "a selected game that is not the streamed one lends no title")
+            ShellStore.selectedGame = {title: qsTr("Your running game"), launchAppId: "1091500", variants: [],
+                selectedVariantIndex: -1}
+            check(input.gameTitle === "", "the placeholder for an unknown running game is not a game title")
+            ShellStore.catalogGames = savedCatalog
+            ShellStore.selectedGame = savedGame
+            check(input.gameTitle === "Cyberpunk 2077", "the library title returns")
+            check(game.visible && game.title === qsTr("For %1").arg("Cyberpunk 2077"), "the pad offers a layout for this game")
+            check(game.value === "*" && game.currentLabel === qsTr("Same as other games"),
+                "without a choice for this game the general layout applies")
+            game.control.forceActiveFocus()
+            press(Qt.Key_Right)
+        },
+        function() {
+            const saved = profiles()[steamPad.profileKey]
+            if (!saved || !saved.gameLayouts || saved.gameLayouts["cyberpunk 2077"] !== "") return false
+            const page = need("streamControllersPage")
+            check(saved.layout === acceptanceLayout, "the general layout stays chosen")
+            check(page.selectedLayout === "" && !need("controllerLayoutNotice").visible,
+                "Made in OpenNOW for this game turns the layout off while it streams")
+            check(need("controllerBind-paddle1").visible, "the pad's own bindings return for this game")
+            check(need("controllerLayout").value === acceptanceLayout, "the Layout row still shows the general layout")
+            press(Qt.Key_Right)
+        },
+        function() {
+            const saved = profiles()[steamPad.profileKey]
+            if (!saved || !saved.gameLayouts || saved.gameLayouts["cyberpunk 2077"] !== acceptanceLayout) return false
+            check(need("controllerGameLayout").value === acceptanceLayout, "the game row shows the layout chosen for it")
+            check(need("controllerLayoutNotice").visible && need("controllerLayoutNotice").title === "Acceptance Layout",
+                "the notice follows the layout chosen for the game")
+            input.gameTitle = "Portal 2"
+            check(need("controllerGameLayout").title === qsTr("For %1").arg("Portal 2")
+                && need("controllerGameLayout").value === "*", "another game has no choice of its own")
+            check(need("streamControllersPage").selectedLayout === acceptanceLayout, "another game uses the general layout")
+            input.gameTitle = "Cyberpunk 2077"
+            need("controllerGameLayout").picked("*")
+            const after = profiles()[steamPad.profileKey]
+            check(after.gameLayouts === undefined && after.layout === acceptanceLayout,
+                "Same as other games removes the game's entry and keeps the general layout")
+            input.gameTitle = ""
+            check(!need("controllerGameLayout").visible, "without a game there is no per-game row")
+            input.gameTitle = "Cyberpunk 2077"
+
+            const menus = need("streamLayoutMenus")
+            check(!menus.enabled, "the layout overlay never takes input")
+            check(!need("streamLayoutActionSet").visible, "no action set is named before a change")
+            actionSetShownAt = Date.now()
+            input.steamActionSetChanged("Flying")
+            check(menus.actionSet === "Flying" && menus.actionSetShown && need("streamLayoutActionSet").visible,
+                "a set change names the new set")
+        },
+        function() {
+            const menus = need("streamLayoutMenus")
+            if (menus.actionSetShown) return false
+            check(Date.now() - actionSetShownAt >= 1400, "the set's name stays up for about 1.5 s")
             SteamLayouts.remove(acceptanceLayout)
         },
         function() {
@@ -494,6 +567,19 @@ QtObject {
     property int shortTabs: 0
     property int customiseWalk: 0
     property string acceptanceLayout: ""
+    property real actionSetShownAt: 0
+    // Stands in for the game behind the layout overlay in the action-set picture.
+    property Component sceneBackdrop: Component {
+        Rectangle {
+            anchors.fill: parent
+            z: -0.5
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#1B3350" }
+                GradientStop { position: 0.57; color: "#DDA66A" }
+                GradientStop { position: 1; color: "#181713" }
+            }
+        }
+    }
     property real endBeforeY: -1
     property bool sceneReady: false
     property int sceneTicks: 0
@@ -529,6 +615,28 @@ QtObject {
             need("streamPointerLockRow").visible = true
         }
         const page = need("streamControllersPage")
+        if (name === "game-layout" || name === "action-set") {
+            const layout = title => '"controller_mappings" { "title" "' + title + '" "group" { "id" "0" "mode" "four_buttons" "inputs" { "button_a" { "activators" { "Full_Press" { "bindings" { "binding" "key_press Q" } } } } } } "preset" { "id" "0" "name" "Default" "group_source_bindings" { "0" "button_diamond active" } } }'
+            const general = SteamLayouts.importText(layout("Acceptance Layout"))
+            const forGame = SteamLayouts.importText(layout("Night City Driving"))
+            input.basePads = [xboxOne, steamPad]
+            ShellStore.settings = Object.assign({}, ShellStore.settings, {controllerProfiles: {
+                [steamPad.profileKey]: {name: steamPad.name, layout: general,
+                    gameLayouts: {"cyberpunk 2077": forGame}, lastSeen: 2}
+            }})
+        }
+        if (name === "game-layout") {
+            need("streamControllersRow").clicked()
+            page.selectedInstanceId = steamPad.instanceId
+        }
+        if (name === "action-set") {
+            AppController.showOverlay("")
+            ShellStore.streamer = Object.assign({}, ShellStore.streamer, {firstFrameLatencyMs: 120})
+            sceneBackdrop.createObject(video.parent)
+            input.steamMenus = [{id: "15:right_trackpad", left: false, radial: true, title: "Mounts",
+                items: ["Raptor", "Skimmer", "Griffon", "Jackal"], selected: 1, columns: 2}]
+            input.steamActionSetChanged("Flying")
+        }
         if (name.indexOf("controllers") === 0 || name === "disconnect" || name === "four") {
             need("streamControllersRow").clicked()
             if (name === "four") page.selectedInstanceId = xboxTwin.instanceId
@@ -546,6 +654,7 @@ QtObject {
             : name.endsWith("keyboard") ? "keyboard" : "pointer"
         if (name === "main-keyboard") need("streamAntiAfkControl").forceActiveFocus()
         if (name === "controllers-keyboard") need("controllerLeftDeadzone").control.forceActiveFocus()
+        if (name === "game-layout") need("controllerGameLayout").control.forceActiveFocus()
     }
 
     function advance() {

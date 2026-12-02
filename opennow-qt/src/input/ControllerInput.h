@@ -45,6 +45,9 @@ class ControllerInput final : public QObject
     Q_PROPERTY(QVariantMap controllerProfiles READ controllerProfiles WRITE setControllerProfiles NOTIFY controllerProfilesChanged)
     Q_PROPERTY(bool leftStickNavigationEnabled READ leftStickNavigationEnabled WRITE setLeftStickNavigationEnabled NOTIFY leftStickNavigationEnabledChanged)
     Q_PROPERTY(QVariantList steamMenus READ steamMenus NOTIFY steamMenusChanged)
+    Q_PROPERTY(QVariantMap steamInputTuning READ steamInputTuning WRITE setSteamInputTuning NOTIFY steamInputTuningChanged)
+    Q_PROPERTY(QString gameTitle READ gameTitle WRITE setGameTitle NOTIFY gameTitleChanged)
+    Q_PROPERTY(QString gameLayoutKey READ gameLayoutKey NOTIFY gameTitleChanged)
 
 public:
     static constexpr quint32 syntheticControllerScanCode = 0x4f504e57;
@@ -106,6 +109,15 @@ public:
     void setLeftStickNavigationEnabled(bool enabled);
     // The radial and touch menus imported layouts have open, for drawing over the game.
     [[nodiscard]] QVariantList steamMenus() const { return m_steamMenus; }
+    // The player's pointer, gyro, scroll and flick-stick scaling for imported layouts, as
+    // trackpadMouse, stickMouse, gyro, scroll (percent) and flickTurn (counts per turn).
+    [[nodiscard]] QVariantMap steamInputTuning() const;
+    void setSteamInputTuning(const QVariantMap &tuning);
+    // The game being streamed. A pad's profile can name a layout for one game, under its key.
+    [[nodiscard]] QString gameTitle() const { return m_gameTitle; }
+    void setGameTitle(const QString &title);
+    [[nodiscard]] QString gameLayoutKey() const { return gameKey(m_gameTitle); }
+    [[nodiscard]] static QString gameKey(const QString &title) { return title.trimmed().toLower(); }
     // Where pads' imported Steam layouts come from. A pad's profile names one by ID.
     using LayoutProvider = std::function<std::optional<SteamInput::Config>(const QString &id)>;
     void setLayoutProvider(LayoutProvider provider);
@@ -163,6 +175,10 @@ signals:
     void mappedMouseAbsolute(double x, double y);
     void mappedMouseWheel(qint16 deltaX, qint16 deltaY);
     void steamMenusChanged();
+    void steamInputTuningChanged();
+    void gameTitleChanged();
+    // A pad's imported layout switched to another action set, named here.
+    void steamActionSetChanged(const QString &title);
 
 private slots:
     void poll();
@@ -231,7 +247,11 @@ private:
         bool mappingDirty = false;
         // An imported Steam layout, which then decides everything this pad sends.
         QString layoutId;
+        // The profile's choice for the game being streamed, when it has one; empty means none.
+        std::optional<QString> gameLayout;
         std::optional<SteamInput::Engine> layout;
+        // The action set last reported, so only a change is announced.
+        std::optional<QString> layoutActionSet;
         SteamInput::Engine::Pad layoutPad;
         float layoutGyroPitch = 0.0f;
         float layoutGyroYaw = 0.0f;
@@ -299,6 +319,7 @@ private:
     void refreshFlightDevices();
     void applySlotTuning();
     void tuneSlot(GamepadSlot &slot) const;
+    void tuneLayout(GamepadSlot &slot) const;
     [[nodiscard]] quint16 gameplayButtons(const GamepadSlot &slot) const;
     static quint16 buttonMask(Uint8 button);
     static QPair<qint16, qint16> radialDeadzone(qint16 x, qint16 y, int percent);
@@ -330,6 +351,8 @@ private:
     QVariantMap m_controllerProfiles;
     LayoutProvider m_layoutProvider;
     QVariantList m_steamMenus;
+    SteamInput::Tuning m_steamInputTuning;
+    QString m_gameTitle;
     bool m_swapControllerAB = false;
     bool m_leftStickNavigationEnabled = true;
     qint64 m_lastControllerMetadataAt = 0;

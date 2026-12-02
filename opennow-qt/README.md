@@ -777,21 +777,34 @@ A pad can instead run a layout made for Steam Input. **Settings → Controls →
 layouts** imports one from a share link (`steam://controllerconfig/<app>/<id>`), a
 Workshop link or ID, fetched through Steam's public file-details service without an
 account or key, or from a layout file. The Controllers page then offers **Layout** for
-each pad except PlayStation pads, which reach the game as the real device. While a
-layout is chosen it decides everything the pad sends, and the bindings made in OpenNOW
-are kept but not used. Layouts run as published: action sets, layers, mode shifts, long,
+each pad except PlayStation pads, which reach the game as the real device. While a game
+streams, it also offers **For <game>**: a layout, or Made in OpenNOW, that the pad uses
+whenever that game is played, saved per pad under the game's title; **Same as other
+games** removes it. While a layout is chosen it decides everything the pad sends, and the
+bindings made in OpenNOW are kept but not used. Layouts run as published: action sets, layers, mode shifts, long,
 double, start and release presses, toggles and turbo, gamepad, key, mouse and wheel
 bindings, gyro with its enable buttons, flick stick, mouse regions, two-way scrolling,
-and radial and touch menus, which are drawn over the stream. Steam names every pad's
+and radial and touch menus, which are drawn over the stream in desktop and console
+mode. Switching to another action set shows its name at the top for 1.5 s. **Settings →
+Controls → Steam layout calibration** scales the trackpad pointer, stick pointer, gyro
+and scroll output of whichever layout runs (10–500 %) and sets how far the pointer
+travels for one full flick-stick turn, live during a stream. A pad's left and right stick
+dead zones apply to its layout's stick output as well, so the pad's 5 % default replaces
+the fixed 12 % layouts used before. Steam names every pad's
 controls after the Steam Controller's, so SDL's buttons, paddles, touchpads and gyro
 stand in for them on any pad. A control bound to a game's native Steam Input action is
 sent as the gamepad control of the same name; what else has no meaning outside Steam is
 listed after import. The engine is the one the iOS client uses, ported with its tests:
 `^opennow-steaminput-tests$` covers the file format and the engine, and
-`^opennow-controllermapping-tests$` a pad driven by an imported layout. Searching
-Steam for layouts, re-binding single controls of an imported layout and the calibration
-sliders exist only in the iOS client so far, and none of this has been run with a
-physical controller.
+`^opennow-controllermapping-tests$` a pad driven by an imported layout, its calibration,
+dead zones, per-game choice and action-set changes. Searching Steam for layouts and
+re-binding single controls of an imported layout exist only in the iOS client so far.
+
+The second-generation Steam Controller works over USB or Valve's wireless receiver on
+Windows, macOS and Linux with SDL 3.4, which exposes its paddles, trackpads, grip
+sensors and gyro to all of the above. SDL does not use Bluetooth for it in the Windows
+and macOS desktop builds. None of this has been run with a physical controller on
+desktop.
 
 The desktop controller rows and source picker use SDL's reported device name and
 [`SDL_GetRealGamepadType`](https://wiki.libsdl.org/SDL3/SDL_GetRealGamepadType)
