@@ -838,7 +838,8 @@ struct OpenNOWChoiceTile: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private struct ChoiceTileStyle: ButtonStyle {
+    /// The tile's surface, shared with tiles that draw their own content (`OpenNOWThemePackTile`).
+    struct ChoiceTileStyle: ButtonStyle {
         let isSelected: Bool
 
         func makeBody(configuration: Configuration) -> some View {
@@ -846,7 +847,7 @@ struct OpenNOWChoiceTile: View {
         }
     }
 
-    private struct ChoiceTileBody: View {
+    fileprivate struct ChoiceTileBody: View {
         let configuration: ButtonStyleConfiguration
         let isSelected: Bool
 

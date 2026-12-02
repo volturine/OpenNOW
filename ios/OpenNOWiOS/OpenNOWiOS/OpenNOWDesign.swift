@@ -158,7 +158,11 @@ enum ThemeAccentChoice: Hashable, Identifiable, CaseIterable {
 struct ThemePack: Equatable, Identifiable {
     let id: String
     let name: String
+    /// "Dark", "Light" or "High contrast". A "Light" pack's `bg` is its light shell and it
+    /// brings `darkBg` / `darkAccent` for dark appearance; the others bring `lightBg` / `lightAccent`.
     let category: String
+    /// The short caps description desktop shows under the name ("SKY GLASS").
+    let detail: String
     let bg: OpenNOWThemeColor
     var lightBg: OpenNOWThemeColor? = nil
     var darkBg: OpenNOWThemeColor? = nil
@@ -176,18 +180,51 @@ struct ThemePack: Equatable, Identifiable {
         light ? (lightAccent ?? accentColor) : (darkAccent ?? accentColor)
     }
 
+    // The rows of `Theme.qml` `packs`, in its order.
+
     static let nocturne = ThemePack(
-        id: "nocturne",
-        name: "Nocturne",
-        category: "Dark",
-        bg: OpenNOWThemeColor(0x0B0F1A),
-        lightBg: OpenNOWThemeColor(0xEEF3FA),
-        accentColor: OpenNOWThemeColor(0x7FD4FF),
-        lightAccent: OpenNOWThemeColor(0x12638C)
+        id: "nocturne", name: "Nocturne", category: "Dark", detail: "SKY GLASS",
+        bg: OpenNOWThemeColor(0x0B0F1A), lightBg: OpenNOWThemeColor(0xEEF3FA),
+        accentColor: OpenNOWThemeColor(0x7FD4FF), lightAccent: OpenNOWThemeColor(0x12638C)
+    )
+    static let aurora = ThemePack(
+        id: "aurora", name: "Aurora", category: "Dark", detail: "MINT AURORA",
+        bg: OpenNOWThemeColor(0x071A20), lightBg: OpenNOWThemeColor(0xEAF5F2),
+        accentColor: OpenNOWThemeColor(0x6EE7B7), lightAccent: OpenNOWThemeColor(0x126B4E)
+    )
+    static let kraft = ThemePack(
+        id: "kraft", name: "Kraft", category: "Dark", detail: "WARM BRASS",
+        bg: OpenNOWThemeColor(0x211D17), lightBg: OpenNOWThemeColor(0xF4ECDD),
+        accentColor: OpenNOWThemeColor(0xD3A85C), lightAccent: OpenNOWThemeColor(0x796020)
+    )
+    static let phosphor = ThemePack(
+        id: "phosphor", name: "Phosphor", category: "High contrast", detail: "CRT GLOW",
+        bg: OpenNOWThemeColor(0x07120B), lightBg: OpenNOWThemeColor(0xEDF8EA),
+        accentColor: OpenNOWThemeColor(0x6BFF8A), lightAccent: OpenNOWThemeColor(0x216C31)
+    )
+    static let bone = ThemePack(
+        id: "bone", name: "Bone", category: "Light", detail: "WARM MINIMAL",
+        bg: OpenNOWThemeColor(0xEEE7DB), darkBg: OpenNOWThemeColor(0x201D18),
+        accentColor: OpenNOWThemeColor(0x7F6A4D), darkAccent: OpenNOWThemeColor(0xD3BA91)
+    )
+    static let cobalt = ThemePack(
+        id: "cobalt", name: "Cobalt", category: "Light", detail: "COBALT PAPER",
+        bg: OpenNOWThemeColor(0xF7F9FF), darkBg: OpenNOWThemeColor(0x0E1730),
+        accentColor: OpenNOWThemeColor(0x245BDB), darkAccent: OpenNOWThemeColor(0x93B5FF)
+    )
+    static let hibiscus = ThemePack(
+        id: "hibiscus", name: "Hibiscus", category: "Dark", detail: "ROSE GLASS",
+        bg: OpenNOWThemeColor(0x1F0C18), lightBg: OpenNOWThemeColor(0xFAEDF3),
+        accentColor: OpenNOWThemeColor(0xFF6F9F), lightAccent: OpenNOWThemeColor(0xAA285B)
+    )
+    static let chapel = ThemePack(
+        id: "chapel", name: "Chapel", category: "Dark", detail: "GOLD GLASS",
+        bg: OpenNOWThemeColor(0x151225), lightBg: OpenNOWThemeColor(0xF3EFF9),
+        accentColor: OpenNOWThemeColor(0xFFD166), lightAccent: OpenNOWThemeColor(0x806017)
     )
 
     /// Every pack the app ships. The first is the fallback for unknown ids, as on desktop.
-    static let all: [ThemePack] = [.nocturne]
+    static let all: [ThemePack] = [.nocturne, .aurora, .kraft, .phosphor, .bone, .cobalt, .hibiscus, .chapel]
 
     static func pack(id: String) -> ThemePack {
         all.first { $0.id == id } ?? all[0]
@@ -597,8 +634,20 @@ extension EnvironmentValues {
 private struct OpenNOWThemeModifier: ViewModifier {
     let settings: AppSettings
 
+    /// `--opennow-theme-pack` in debug builds; the stored settings otherwise.
+    private var themeSettings: AppSettings {
+        #if DEBUG
+        guard let pack = OpenNOWDebugLaunchOptions.themePack else { return settings }
+        var settings = settings
+        settings.themePack = pack
+        return settings
+        #else
+        return settings
+        #endif
+    }
+
     func body(content: Content) -> some View {
-        let theme = OpenNOWTheme(settings: settings)
+        let theme = OpenNOWTheme(settings: themeSettings)
         #if DEBUG
         let appearance = OpenNOWDebugLaunchOptions.appearance ?? settings.appTheme
         #else

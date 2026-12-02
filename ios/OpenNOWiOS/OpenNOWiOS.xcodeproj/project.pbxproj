@@ -193,6 +193,8 @@
 		FB1800000000000000000003 /* OpenNOWChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000013 /* OpenNOWChips.swift */; };
 		FB1800000000000000000004 /* OpenNOWSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000014 /* OpenNOWSearchField.swift */; };
 		FB1800000000000000000005 /* OpenNOWSettingsControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000015 /* OpenNOWSettingsControls.swift */; };
+		4A0A7E000000000000000001 /* OpenNOWThemePackPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A0A7E000000000000000011 /* OpenNOWThemePackPicker.swift */; };
+		4A0A7E000000000000000002 /* ThemePackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A0A7E000000000000000012 /* ThemePackTests.swift */; };
 		FB1800000000000000000006 /* OpenNOWRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000016 /* OpenNOWRows.swift */; };
 		FB1800000000000000000007 /* OpenNOWComponentGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000017 /* OpenNOWComponentGallery.swift */; };
 		FB1800000000000000000008 /* Lucide-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000018 /* Lucide-LICENSE.txt */; };
@@ -454,6 +456,8 @@
 		FB1800000000000000000013 /* OpenNOWChips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWChips.swift; sourceTree = "<group>"; };
 		FB1800000000000000000014 /* OpenNOWSearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSearchField.swift; sourceTree = "<group>"; };
 		FB1800000000000000000015 /* OpenNOWSettingsControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSettingsControls.swift; sourceTree = "<group>"; };
+		4A0A7E000000000000000011 /* OpenNOWThemePackPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWThemePackPicker.swift; sourceTree = "<group>"; };
+		4A0A7E000000000000000012 /* ThemePackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemePackTests.swift; sourceTree = "<group>"; };
 		FB1800000000000000000016 /* OpenNOWRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWRows.swift; sourceTree = "<group>"; };
 		FB1800000000000000000017 /* OpenNOWComponentGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWComponentGallery.swift; sourceTree = "<group>"; };
 		FB1800000000000000000018 /* Lucide-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Lucide-LICENSE.txt; sourceTree = "<group>"; };
@@ -737,6 +741,7 @@
 				FC3E00000000000000000013 /* ConsoleLibraryTests.swift */,
 				FC3F00000000000000000012 /* ConsoleDetailsTests.swift */,
 				FC3E7A00000000000000A013 /* ConsoleSettingsTests.swift */,
+				4A0A7E000000000000000012 /* ThemePackTests.swift */,
 			);
 			path = OpenNOWiOSTests;
 			sourceTree = "<group>";
@@ -764,6 +769,7 @@
 				FB1800000000000000000013 /* OpenNOWChips.swift */,
 				FB1800000000000000000014 /* OpenNOWSearchField.swift */,
 				FB1800000000000000000015 /* OpenNOWSettingsControls.swift */,
+				4A0A7E000000000000000011 /* OpenNOWThemePackPicker.swift */,
 				FB1800000000000000000016 /* OpenNOWRows.swift */,
 				FB1800000000000000000017 /* OpenNOWComponentGallery.swift */,
 				FB1800000000000000000018 /* Lucide-LICENSE.txt */,
@@ -1081,6 +1087,7 @@
 				FB1800000000000000000003 /* OpenNOWChips.swift in Sources */,
 				FB1800000000000000000004 /* OpenNOWSearchField.swift in Sources */,
 				FB1800000000000000000005 /* OpenNOWSettingsControls.swift in Sources */,
+				4A0A7E000000000000000001 /* OpenNOWThemePackPicker.swift in Sources */,
 				FB1800000000000000000006 /* OpenNOWRows.swift in Sources */,
 				FB1800000000000000000007 /* OpenNOWComponentGallery.swift in Sources */,
 				FB1C00000000000000000001 /* OpenNOWNavPill.swift in Sources */,
@@ -1146,6 +1153,7 @@
 				FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */,
 				FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */,
 				FC3E7A00000000000000A003 /* ConsoleSettingsTests.swift in Sources */,
+				4A0A7E000000000000000002 /* ThemePackTests.swift in Sources */,
 				CC0000000000000000000008 /* QueueLiveActivityWidget.swift in Tests */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

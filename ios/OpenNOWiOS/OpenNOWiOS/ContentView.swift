@@ -6,7 +6,8 @@ import UIKit
 
 #if DEBUG
 /// Launch arguments that change how the whole app renders, for screenshots and checks.
-/// `--opennow-appearance=light|dark` overrides `appTheme` for the run without saving it;
+/// `--opennow-appearance=light|dark` overrides `appTheme` for the run without saving it, and
+/// `--opennow-theme-pack=<ThemePack id>` (for example `kraft`) does the same for `themePack`;
 /// `--opennow-dynamic-type=<DynamicTypeSize case>` (for example `accessibility3`) fixes the
 /// text size. Both are applied by `openNowTheme(_:)`. `--opennow-components-preview` shows the
 /// design-system gallery (`OpenNOWComponentGallery`).
@@ -24,6 +25,8 @@ import UIKit
 /// Edit Home tile sheet, or move mode, on console Home's first tile.
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
+
+    static let themePack: String? = value(for: "--opennow-theme-pack")
 
     static let tab: OpenNOWTab? = value(for: "--opennow-tab").flatMap(OpenNOWTab.init(rawValue:))
 
@@ -340,6 +343,8 @@ private struct IntroSetupView: View {
             }
         case .appearance:
             introCard {
+                Text("Theme").font(.openNow.rowTitle)
+                OpenNOWThemePackPicker(selection: $store.settings.themePack)
                 Text("Accent").font(.openNow.rowTitle)
                 Picker("Accent", selection: $store.settings.accentChoice) {
                     ForEach(ThemeAccentChoice.allCases) { choice in
@@ -406,6 +411,7 @@ private struct IntroSetupView: View {
             .toggleStyle(.openNow)
         case .ready:
             introCard {
+                summaryRow("Theme", value: ThemePack.pack(id: store.settings.themePack).name)
                 summaryRow("Appearance", value: store.settings.accentChoice.label)
                 summaryRow("Streaming", value: store.settings.streamPreset.label)
                 summaryRow("Touch", value: store.settings.fingerMouseEnabled ? "Finger mouse" : "Off")

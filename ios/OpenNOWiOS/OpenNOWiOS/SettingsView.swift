@@ -75,7 +75,7 @@ enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
         case .input:
             return ["input", "mouse", "sensitivity", "acceleration", "scroll", "pointer", "keyboard", "layout", "language", "clipboard", "paste", "touch", "native touch", "joystick", "stick", "dead zone", "aim", "controller", "rumble", "haptics", "steam", "trackpad", "gyro", "back buttons", "tutorial", "guide", "replay"]
         case .interface:
-            return ["interface", "ui", "accent", "color", "theme", "appearance", "dark mode", "light mode", "cards", "titles", "favorites", "favourites", "pinned", "badge", "store labels", "card size", "launch page", "stats", "hud", "metrics", "position", "afk", "idle", "keep awake", "server selector", "queue", "live activities", "sound", "chime", "ready", "catalog", "wallpaper", "console", "home", "background", "photo", "session report", "counter"]
+            return ["interface", "ui", "accent", "color", "theme", "pack", "translucent", "appearance", "dark mode", "light mode", "cards", "titles", "favorites", "favourites", "pinned", "badge", "store labels", "card size", "launch page", "stats", "hud", "metrics", "position", "afk", "idle", "keep awake", "server selector", "queue", "live activities", "sound", "chime", "ready", "catalog", "wallpaper", "console", "home", "background", "photo", "session report", "counter"]
         case .advanced:
             return ["advanced", "experimental", "l4s", "diagnostics", "debug", "logs", "codec", "probe", "decoder", "decoders", "hardware", "native", "h264", "h265", "hevc", "av1"]
         case .account:
@@ -1722,12 +1722,18 @@ struct SettingsView: View {
 
     // MARK: Interface
 
-    /// Interface › Appearance (§6.5): Auto · Light · Dark, the accent swatches, and the background
-    /// with its custom photo rows.
+    /// Interface › Appearance (§6.5), in desktop's order: the theme pack tiles, Auto · Light · Dark,
+    /// the accent swatches and Translucent interface, then the background with its custom photo rows.
     private var interfaceAppearanceSection: some View {
         let hasCustomBackground = store.settings.catalogWallpaperFilename != nil
         let pack = ThemePack.pack(id: store.settings.themePack)
         return Section {
+            VStack(alignment: .leading, spacing: 10) {
+                OpenNOWSettingLabel("Theme", description: "Applies the pack's appearance, accent and surfaces")
+                OpenNOWThemePackPicker(selection: $store.settings.themePack)
+            }
+            .padding(.vertical, 6)
+
             LabeledContent {
                 OpenNOWSegmented(selection: $store.settings.appTheme,
                                  options: AppThemeMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) },
@@ -1750,6 +1756,11 @@ struct SettingsView: View {
                 .accessibilityLabel("Accent")
             }
             .padding(.vertical, 6)
+
+            Toggle(isOn: $store.settings.translucentUI) {
+                OpenNOWSettingLabel("Translucent interface",
+                                    description: "Use translucent shell surfaces when supported")
+            }
 
             LabeledContent {
                 OpenNOWSegmented(selection: $store.settings.background,

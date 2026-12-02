@@ -46,7 +46,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .nativeTouch: return String(localized: "Native touch routing and tap stability")
         case .touchController: return String(localized: "Preset, sticks, size, and placement")
         case .controller: return String(localized: "Game input, vibration, and shortcuts")
-        case .appearance: return String(localized: "Light or dark, accent, and background")
+        case .appearance: return String(localized: "Theme, light or dark, accent, and background")
         case .catalog: return String(localized: "Launch page and cards")
         case .consoleMode: return String(localized: "Startup and automatic switching")
         case .stats: return String(localized: "HUD style, position, metrics, and clock")
@@ -69,7 +69,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
         case .nativeTouch: return "input native touch automatic never always scroll speed jitter tap stability 444 4:4:4"
         case .touchController: return "input touch virtual gamepad gamecontroller joystick sticks dead zone aim lock split touchpad style opacity scale buttons size edge bottom padding offset placement reset layout xbox geforce"
         case .controller: return "input physical bluetooth gamepad passthrough rumble haptics vibration phone shortcuts prompt"
-        case .appearance: return "interface ui theme appearance light dark mode auto accent color background wallpaper art gradient solid custom photo image opacity"
+        case .appearance: return "interface ui theme pack appearance light dark mode auto accent color translucent transparency glass background wallpaper art gradient solid custom photo image opacity nocturne aurora kraft phosphor bone cobalt hibiscus chapel"
         case .catalog: return "interface store library launch page home compact cards titles favorite favourite badge size labels"
         case .consoleMode: return "interface console mode controller gamepad couch tv startup launch automatic switching touch shell"
         case .stats: return "interface stream statistics hud overlay fps displayed ping latency decode bitrate packet loss renderer gpu codec resolution server battery network time clock metrics position"
