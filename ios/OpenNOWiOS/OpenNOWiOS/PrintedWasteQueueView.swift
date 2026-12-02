@@ -951,7 +951,7 @@ private struct ZoneRow: View {
     /// picker calls fine must not be one the HUD calls poor thirty seconds later.
     private var pingBadgeColor: Color {
         guard let level = pingLevel else { return theme.textMuted }
-        return level.tint ?? theme.label
+        return level.tint(theme) ?? theme.label
     }
 
     private func detailText(_ text: String) -> some View {

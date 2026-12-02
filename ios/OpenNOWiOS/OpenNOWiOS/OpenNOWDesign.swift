@@ -328,58 +328,6 @@ private func dynamicColor(dark: OpenNOWThemeColor, light: OpenNOWThemeColor) -> 
 private func dynamicColor(dark: OpenNOWThemeColor, light: OpenNOWThemeColor) -> Color { dark.color }
 #endif
 
-// MARK: - Palette
-
-/// The colours views used before `OpenNOWTheme`, re-pointed at the Nocturne tokens.
-///
-/// Deprecated: new code reads `@Environment(\.openNowTheme)`. The remaining uses move to theme
-/// tokens and this enum is deleted in redesign step 2e. Not marked `@available(deprecated)` so
-/// the 70-odd remaining call sites don't bury real warnings until then.
-enum OpenNOWPalette {
-    private static let nocturne = OpenNOWTheme.standard
-
-    static let surfaceRaised = nocturne.panel
-    static let surfaceInset = nocturne.raised
-    static let imagePlaceholder = nocturne.dark.panel.color
-
-    // Text
-    static let textPrimary = nocturne.label
-    static let textMuted = nocturne.textMuted
-    static let textFaint = nocturne.textFaint
-
-    /// Fixed light text for chrome that stays dark regardless of appearance.
-    static let textOnDark = nocturne.mediaForeground
-    static let textMutedOnDark = nocturne.mediaMuted
-
-    /// The quality ladder, shared by the in-stream stats HUD and the post-session report so the
-    /// two never disagree about what "bad" looks like.
-    ///
-    /// `statusGood` is deliberately absent: a good reading renders in `textPrimary`. Tinting the
-    /// normal case is what makes the abnormal one hard to spot.
-    static let statusFair = nocturne.warningText
-    static let statusPoor = nocturne.dangerText
-
-    /// Advisory notices that are neither an error nor a quality reading — privacy disclosures,
-    /// plan gates, "this applies next session".
-    static let statusNotice = nocturne.warningText
-
-    // Chrome over live video. All fixed — there is no light appearance on top of a game.
-
-    /// Panel fill. Not opaque, so the game stays visible, but not below 96 % either, so muted
-    /// text keeps 4.5 : 1 over a bright frame.
-    static let panelOverVideo = nocturne.dark.panel.opacity(0.96).color
-
-    /// Row fills inside a panel over video: `raised` and `raisedStrong` flattened onto the dark
-    /// panel, because translucent white composites differently against every frame.
-    static let rowOverVideoRest = Color(hex: 0x272D38)
-    static let rowOverVideoFocused = Color(hex: 0x323743)
-
-    /// Hairline that keeps an overlay's edge visible against a bright frame.
-    static let hairlineOverVideo = nocturne.dark.raised.color
-
-    static let hairline = nocturne.seam
-}
-
 // MARK: - Quality ladder
 
 /// Shared by the stats HUD, the session report and the pre-flight deck.
@@ -389,11 +337,15 @@ enum StreamQualityLevel: Equatable {
     case poor
 
     /// `nil` when the metric is fine and should render in the normal text colour.
-    var tint: Color? {
+    ///
+    /// There is deliberately no tint for `.good`: tinting the normal case is what makes the
+    /// abnormal one hard to spot. Shared by the in-stream stats HUD and the post-session report so
+    /// the two never disagree about what "bad" looks like.
+    func tint(_ theme: OpenNOWTheme) -> Color? {
         switch self {
         case .good: return nil
-        case .fair: return OpenNOWPalette.statusFair
-        case .poor: return OpenNOWPalette.statusPoor
+        case .fair: return theme.warningText
+        case .poor: return theme.dangerText
         }
     }
 
@@ -694,22 +646,6 @@ extension View {
             .contentShape(Rectangle())
     }
 
-    /// Standard card container: raised surface, 12 pt continuous radius, hairline edge.
-    func openNowCard(
-        fill: Color = OpenNOWPalette.surfaceRaised,
-        radius: CGFloat = OpenNOWRadius.md,
-        bordered: Bool = false
-    ) -> some View {
-        self
-            .background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay {
-                if bordered {
-                    RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(OpenNOWPalette.hairline, lineWidth: 1)
-                }
-            }
-    }
-
     /// Controller focus ring. Appears only after the first controller event; see
     /// `ControllerFocusCoordinator`. Two points at the element's own radius, plus a small scale
     /// so the ring reads even when the accent is close to the artwork behind it.
@@ -726,21 +662,6 @@ extension View {
             }
             .scaleEffect(focused ? scale : 1)
             .animation(OpenNOWMotion.standard, value: focused)
-    }
-
-    /// Honours Reduce Transparency by swapping a material for an opaque surface. A blur of a
-    /// moving 60 fps frame also costs GPU time the decoder needs, so anything over live video
-    /// passes `overVideo: true` and never gets a material at all.
-    @ViewBuilder
-    func openNowPanelBackground(overVideo: Bool, reduceTransparency: Bool, radius: CGFloat = OpenNOWRadius.lg) -> some View {
-        if overVideo || reduceTransparency {
-            self.background(
-                overVideo ? OpenNOWPalette.panelOverVideo : OpenNOWPalette.surfaceRaised,
-                in: RoundedRectangle(cornerRadius: radius, style: .continuous)
-            )
-        } else {
-            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-        }
     }
 }
 

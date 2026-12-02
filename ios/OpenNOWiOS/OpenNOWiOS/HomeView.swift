@@ -1463,10 +1463,12 @@ struct ErrorBannerView: View {
     /// No tinted ground of its own, for a container that draws one (`CatalogFailureNotice`).
     var isPlain = false
 
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: symbol)
-                .foregroundStyle(OpenNOWPalette.statusFair)
+                .foregroundStyle(theme.warningText)
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 3) {
@@ -1505,7 +1507,7 @@ struct ErrorBannerView: View {
             }
         }
         .padding(isPlain ? 0 : 12)
-        .background(isPlain ? Color.clear : OpenNOWPalette.statusFair.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+        .background(isPlain ? Color.clear : theme.warningText.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
         .accessibilityElement(children: .contain)
     }
 
@@ -2763,6 +2765,8 @@ struct GameArtworkLoadingPlaceholder: View {
     let iconSize: CGFloat
     let isFailure: Bool
 
+    @Environment(\.openNowTheme) private var theme
+
     var body: some View {
         ground
             .overlay {
@@ -2779,7 +2783,7 @@ struct GameArtworkLoadingPlaceholder: View {
         LinearGradient(
             colors: [
                 gameColor(for: game.title).opacity(isFailure ? 0.22 : 0.16),
-                OpenNOWPalette.imagePlaceholder
+                theme.dark.panel.color
             ],
             startPoint: .topLeading,
             endPoint: .bottomTrailing
@@ -2792,12 +2796,12 @@ struct GameArtworkLoadingPlaceholder: View {
         VStack(spacing: 3) {
             Text(initials)
                 .font(.system(size: max(17, iconSize * 0.62), weight: .semibold, design: .rounded))
-                .foregroundStyle(OpenNOWPalette.textOnDark.opacity(0.32))
+                .foregroundStyle(theme.mediaForeground.opacity(0.32))
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
             Image(systemName: game.icon)
                 .font(.system(size: max(9, iconSize * 0.22), weight: .semibold))
-                .foregroundStyle(OpenNOWPalette.textMutedOnDark.opacity(0.55))
+                .foregroundStyle(theme.mediaMuted.opacity(0.55))
         }
         .padding(6)
     }

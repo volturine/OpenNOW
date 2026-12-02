@@ -1120,6 +1120,7 @@ private struct NativeStreamDeviceStatus: Equatable {
 private struct NativeStreamModePill: View {
     let notice: StreamModeChangeNotice
     let onDismiss: () -> Void
+    @Environment(\.openNowTheme) private var theme
 
     var body: some View {
         HStack(spacing: 10) {
@@ -1146,7 +1147,7 @@ private struct NativeStreamModePill: View {
         .background(.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(OpenNOWPalette.statusFair.opacity(0.6), lineWidth: 1)
+                .stroke(theme.warningText.opacity(0.6), lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isStaticText)
@@ -1157,11 +1158,12 @@ private struct NativeStreamModePill: View {
 /// nothing more: it exists so a player can tell the input they did not make came from OpenNOW.
 private struct NativeStreamAntiAfkIndicator: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openNowTheme) private var theme
     @State private var pulsing = false
 
     var body: some View {
         Circle()
-            .fill(OpenNOWPalette.statusNotice)
+            .fill(theme.warningText)
             .frame(width: 12, height: 12)
             .opacity(pulsing ? 0.35 : 0.9)
             .animation(
@@ -1259,6 +1261,7 @@ private struct NativeStreamStatsPill: View {
     let sessionDurationText: String?
 
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+    @Environment(\.openNowTheme) private var theme
 
     private struct Readout: Identifiable {
         let id: String
@@ -1323,7 +1326,7 @@ private struct NativeStreamStatsPill: View {
                     }
                     Text(item.compact)
                 }
-                .foregroundStyle(item.level.tint ?? Color.white)
+                .foregroundStyle(item.level.tint(theme) ?? Color.white)
             }
         }
     }
@@ -1343,7 +1346,7 @@ private struct NativeStreamStatsPill: View {
                         Image(systemName: glyph).font(.caption2)
                     }
                     Text(item.detailed)
-                        .foregroundStyle(item.level.tint ?? Color.white)
+                        .foregroundStyle(item.level.tint(theme) ?? Color.white)
                 }
                 .font(.caption2.monospacedDigit())
                 .lineLimit(1)

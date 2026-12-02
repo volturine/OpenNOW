@@ -156,7 +156,7 @@ struct SessionReportView: View {
     }
 
     private var ringTint: Color {
-        report.rating.qualityLevel.tint ?? theme.focus
+        report.rating.qualityLevel.tint(theme) ?? theme.focus
     }
 
     private var durationLabel: String {
@@ -451,7 +451,7 @@ struct SessionReportView: View {
                     Text(primary)
                         .font(.openNow.monoValue)
                 }
-                .foregroundStyle(level.tint ?? theme.label)
+                .foregroundStyle(level.tint(theme) ?? theme.label)
             }
             .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
             .padding(.vertical, 11)
