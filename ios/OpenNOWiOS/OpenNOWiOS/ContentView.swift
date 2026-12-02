@@ -10,8 +10,21 @@ import UIKit
 /// `--opennow-dynamic-type=<DynamicTypeSize case>` (for example `accessibility3`) fixes the
 /// text size. Both are applied by `openNowTheme(_:)`. `--opennow-components-preview` shows the
 /// design-system gallery (`OpenNOWComponentGallery`).
+///
+/// Shell previews: `--opennow-tab=home|library|store|settings` opens `MainTabView` on that tab
+/// with the preview catalog and a preview account; `--opennow-active-session-preview=queue|ready`
+/// adds a running session without the queue overlay, so the chip, the Home dot and the sidebar
+/// card show; `--opennow-settings-route=<SettingsRouteTarget>` opens that Settings page after
+/// launch (with `--opennow-tab` or `--opennow-settings-preview`).
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
+
+    static let tab: OpenNOWTab? = value(for: "--opennow-tab").flatMap(OpenNOWTab.init(rawValue:))
+
+    static let activeSessionPreview: String? = value(for: "--opennow-active-session-preview")
+
+    static let settingsRoute: SettingsRouteTarget? = value(for: "--opennow-settings-route")
+        .flatMap(SettingsRouteTarget.init(rawValue:))
 
     static let dynamicTypeSize: DynamicTypeSize? = value(for: "--opennow-dynamic-type").flatMap { name in
         DynamicTypeSize.allCases.first { String(describing: $0) == name }
@@ -53,7 +66,16 @@ struct ContentView: View {
                 // Inside the real shell: Settings lays out differently beside the iPad sidebar
                 // than it does alone, and alone is not how anyone sees it.
                 MainTabView(initialPage: .store)
-                    .task { store.installDebugStorePreview() }
+                    .task {
+                        store.installDebugStorePreview()
+                        installDebugShellExtras()
+                    }
+            } else if OpenNOWDebugLaunchOptions.tab != nil {
+                MainTabView(initialPage: .store)
+                    .task {
+                        store.installDebugLibraryPreview()
+                        installDebugShellExtras()
+                    }
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-session-report-preview") {
                 MainTabView(initialPage: .store)
                     .task {
@@ -95,6 +117,7 @@ struct ContentView: View {
                   !ProcessInfo.processInfo.arguments.contains("--opennow-store-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-stream-controls-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-settings-preview"),
+                  OpenNOWDebugLaunchOptions.tab == nil,
                   !ProcessInfo.processInfo.arguments.contains("--opennow-session-report-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-details-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-server-picker-preview") else { return }
@@ -121,6 +144,16 @@ struct ContentView: View {
     }
 
     #if DEBUG
+    /// `--opennow-active-session-preview` and `--opennow-settings-route`, on top of a shell preview.
+    private func installDebugShellExtras() {
+        if let route = OpenNOWDebugLaunchOptions.settingsRoute {
+            store.pendingSettingsRoute = route
+        }
+        if let kind = OpenNOWDebugLaunchOptions.activeSessionPreview {
+            store.installDebugActiveSessionPreview(ready: kind == "ready")
+        }
+    }
+
     private var debugQueuePreviewPosition: Int? {
         ProcessInfo.processInfo.arguments
             .first(where: { $0.hasPrefix("--opennow-queue-preview=") })
@@ -402,33 +435,7 @@ private struct SplashView: View {
 
 struct MainTabView: View {
     @Environment(\.openNowTheme) private var theme
-    private enum Tab: String, CaseIterable, Hashable {
-        case home
-        case browse
-        case library
-        case sessions
-        case settings
-
-        var title: String {
-            switch self {
-            case .home: return "Home"
-            case .browse: return "Browse"
-            case .library: return "Library"
-            case .sessions: return "Sessions"
-            case .settings: return "Settings"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .home: return "house.fill"
-            case .browse: return "square.grid.2x2.fill"
-            case .library: return "books.vertical.fill"
-            case .sessions: return "clock.arrow.circlepath"
-            case .settings: return "slider.horizontal.3"
-            }
-        }
-    }
+    private typealias Tab = OpenNOWTab
 
     @EnvironmentObject private var store: OpenNOWStore
     @StateObject private var catalogControllerShortcuts = CatalogControllerShortcutCoordinator()
@@ -443,7 +450,13 @@ struct MainTabView: View {
     @State private var streamerCovers = 0
     @State private var bugReportPresented = false
     @State private var sidebarVisibility: NavigationSplitViewVisibility = .all
+    /// Bumped per tab when the pill's Search is used on it; the page focuses its search.
+    @State private var searchRequests: [Tab: Int] = [:]
+    /// Bumped per tab when its pill item is chosen again; the page pops to root or scrolls up.
+    @State private var reselections: [Tab: Int] = [:]
+    @State private var keyboardVisible = false
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private static let maxStreamerAutoRetries = 3
 
     init(initialPage: AppLaunchPage) {
@@ -457,6 +470,10 @@ struct MainTabView: View {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--opennow-settings-preview") {
             _selectedTab = State(initialValue: .settings)
+            return
+        }
+        if let tab = OpenNOWDebugLaunchOptions.tab {
+            _selectedTab = State(initialValue: tab)
             return
         }
         #endif
@@ -546,13 +563,13 @@ struct MainTabView: View {
     }
 
     private var tabSurface: some View {
-        // A tab bar is the iPhone idiom and a sidebar is the iPad one. Splitting on size class
-        // rather than device also covers Slide Over and Stage Manager, where an iPad is compact.
+        // The split view needs room both ways (§4.1). Splitting on size class rather than
+        // device also covers Slide Over and Stage Manager, where an iPad is compact, and Plus
+        // and Pro Max phones in landscape, which are regular wide but compact tall.
         Group {
-            if horizontalSizeClass == .regular {
-                sidebarSurface
-            } else {
-                tabBarSurface
+            switch OpenNOWShellLayout(horizontal: horizontalSizeClass, vertical: verticalSizeClass) {
+            case .split: sidebarSurface
+            case .pill: pillSurface
             }
         }
         .environmentObject(catalogControllerShortcuts)
@@ -568,16 +585,6 @@ struct MainTabView: View {
             }
         }
         .animation(queueSurfaceAnimation, value: store.queueOverlayVisible)
-        .safeAreaInset(edge: .top) {
-            if horizontalSizeClass != .regular, store.canJumpBackToSession, !store.queueOverlayVisible {
-                JumpBackStatusBanner()
-                    .environmentObject(store)
-                    .padding(.horizontal)
-                    .padding(.top, 6)
-                    .padding(.bottom, 4)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
         // The report is presented over the tab surface rather than the streamer, so it survives
         // the streamer being torn down and never competes with the video layer for the screen.
         // `Text(verbatim:)` because the title is composed from a game name at runtime. Passing a
@@ -645,63 +652,84 @@ struct MainTabView: View {
         }
     }
 
-    private var tabBarSurface: some View {
+    private var sessionSummary: SessionStatusSummary? {
+        SessionStatusSummary(store: store)
+    }
+
+    /// A `TabView` whose bar is hidden, so UIKit still has its tab bar controller, with the
+    /// floating pill in the bottom safe area so every page's scroll view clears it.
+    private var pillSurface: some View {
         TabView(selection: $selectedTab) {
-            ForEach(Tab.allCases, id: \.self) { tab in
+            ForEach(Tab.allCases) { tab in
                 destination(for: tab)
-                    .tabItem { Label(tab.title, systemImage: tab.symbol) }
+                    .toolbar(.hidden, for: .tabBar)
+                    .tabItem { Text(tab.title) }
                     .tag(tab)
             }
         }
         .tint(theme.focus)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !keyboardVisible {
+                OpenNOWNavPill(selection: selectedTab, session: sessionSummary,
+                               onSelect: select, onSearch: requestSearch)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardVisible = false
+        }
     }
 
     private var sidebarSurface: some View {
         NavigationSplitView(columnVisibility: $sidebarVisibility) {
-            // iOS sidebars take an optional selection; a nil write (deselect) is ignored so the
-            // detail column can never end up showing nothing.
-            List(selection: Binding<Tab?>(
-                get: { selectedTab },
-                set: { newValue in if let newValue { selectedTab = newValue } }
-            )) {
-                Section {
-                    ForEach(Tab.allCases, id: \.self) { tab in
-                        Label(tab.title, systemImage: tab.symbol).tag(tab)
-                    }
-                }
-
-                // On iPhone the running session lives in a floating banner. Here there is a
-                // permanent place for it, which is better: it never covers content and it does
-                // not have to compete with the top safe area.
-                if store.canJumpBackToSession {
-                    Section("Session") {
-                        JumpBackStatusBanner()
-                            .environmentObject(store)
-                            .listRowInsets(EdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8))
-                    }
-                }
-            }
-            .listStyle(.sidebar)
-            .navigationTitle("OpenNOW")
+            OpenNOWSidebar(selection: $selectedTab, session: sessionSummary,
+                           onOpenAccount: { store.pendingSettingsRoute = .account },
+                           onCollapse: { sidebarVisibility = .detailOnly })
+            .navigationSplitViewColumnWidth(232)
         } detail: {
             destination(for: selectedTab)
                 // Each tab owns a different navigation path. Replacing the detail without a
                 // new identity lets the split column compare Settings paths with another tab's.
                 .id(selectedTab)
+                // With the sidebar hidden, the system puts its toggle at the header's leading edge.
+                .environment(\.openNowHeaderLeadingInset, sidebarVisibility == .detailOnly ? 56 : 0)
         }
         .navigationSplitViewStyle(.balanced)
         .tint(theme.focus)
     }
 
+    private func select(_ tab: Tab) {
+        if tab == selectedTab {
+            reselections[tab, default: 0] += 1
+        } else {
+            selectedTab = tab
+        }
+    }
+
+    /// The pill's Search acts on the page that is showing (§3).
+    private func requestSearch() {
+        searchRequests[selectedTab, default: 0] += 1
+    }
+
     @ViewBuilder
     private func destination(for tab: Tab) -> some View {
-        switch tab {
-        case .home: HomeView()
-        case .browse: BrowseView()
-        case .library: LibraryView()
-        case .sessions: StreamSessionsView(history: store.sessionHistory)
-        case .settings: SettingsView()
+        Group {
+            switch tab {
+            case .home: HomeView()
+            case .library: LibraryView()
+            case .store: BrowseView()
+            case .settings: SettingsView()
+            }
         }
+        .environment(\.openNowSearchRequest, searchRequests[tab] ?? 0)
+        .environment(\.openNowTabReselection, reselections[tab] ?? 0)
     }
 
     private func streamerSurface(session: ActiveSession) -> some View {
@@ -804,7 +832,7 @@ struct MainTabView: View {
     }
 
     private func synchronizeCatalogControllerShortcuts() {
-        let catalogTabSelected = selectedTab == .home || selectedTab == .browse || selectedTab == .library
+        let catalogTabSelected = selectedTab == .home || selectedTab == .library || selectedTab == .store
         catalogControllerShortcuts.setEnabled(
             catalogTabSelected && presentedStreamerSession == nil && !store.queueOverlayVisible
                 && !store.sessionManagementPresented
@@ -940,137 +968,6 @@ extension View {
                 placement: placement,
                 prompt: Text(prompt)
             )
-        }
-    }
-}
-
-private struct JumpBackStatusBanner: View {
-    @EnvironmentObject private var store: OpenNOWStore
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var pendingEnd: SessionEndTarget?
-
-    private var statusColor: Color {
-        if store.activeSession == nil || store.sessionAvailability != .available { return .secondary }
-        switch currentStatus {
-        case 3:
-            return .green
-        case 2:
-            return Color(red: 0.84, green: 0.72, blue: 0.12)
-        default:
-            return .orange
-        }
-    }
-
-    private var currentStatus: Int {
-        store.activeSession?.status ?? store.primaryRemoteJumpBackSession?.status ?? 1
-    }
-
-    private var title: String {
-        if let active = store.activeSession {
-            return active.game.title
-        }
-        if let candidate = store.primaryRemoteJumpBackSession,
-           let game = store.gameForRemoteSession(candidate) {
-            return game.title
-        }
-        return "Cloud session"
-    }
-
-    private var subtitle: String {
-        if let session = store.activeSession {
-            if store.sessionAvailability == .checking { return "Checking cloud session…" }
-            if store.sessionAvailability == .unverified { return "Status unavailable · Tap to check" }
-            return subtitle(for: session.status, queuePosition: session.queuePosition)
-        }
-        return "Check cloud session"
-    }
-
-    private func subtitle(for status: Int, queuePosition: Int?) -> String {
-        switch status {
-        case 3:
-            guard store.supportsEmbeddedStreamer else { return "Ready on another platform" }
-            return "Ready to return"
-        case 2:
-            return "Ready to connect"
-        default:
-            if let queue = queuePosition {
-                return queue == 1 ? "Next in queue" : "Queue #\(queue)"
-            }
-            return "Queued"
-        }
-    }
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Button {
-                Haptics.light()
-                store.jumpBackToSession()
-            } label: {
-                HStack(spacing: 10) {
-                    if store.activeSession != nil && store.sessionAvailability == .checking {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Circle()
-                            .fill(statusColor)
-                            .frame(width: 10, height: 10)
-                    }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title)
-                            .font(.caption.bold())
-                            .lineLimit(1)
-                        Text(subtitle)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.up")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(store.isLaunchingSession || store.isEndingSession
-                || (store.activeSession != nil && store.sessionAvailability == .checking))
-
-            if let session = store.activeSession {
-                Button(role: .destructive) {
-                    Haptics.medium()
-                    pendingEnd = .current(session)
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.caption.bold())
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                        .foregroundStyle(.red)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("End Cloud Session")
-                .disabled(store.isEndingSession)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .animation(reduceMotion ? nil : OpenNOWMotion.standard, value: subtitle)
-        .confirmationDialog(
-            pendingEnd?.title ?? "End Cloud Session?",
-            isPresented: Binding(get: { pendingEnd != nil }, set: { if !$0 { pendingEnd = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingEnd
-        ) { target in
-            Button(target.actionTitle, role: .destructive) {
-                guard target.matches(activeSession: store.activeSession, remoteSessions: store.resumableSessions) else {
-                    pendingEnd = nil
-                    return
-                }
-                pendingEnd = nil
-                Task { await store.endSession() }
-            }
-            Button("Keep Session", role: .cancel) { pendingEnd = nil }
-        } message: { target in
-            Text(target.message)
         }
     }
 }

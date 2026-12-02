@@ -721,6 +721,7 @@ extension CatalogGameSort {
 
 struct HomeView: View {
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowSearchRequest) private var searchRequest
     @EnvironmentObject private var store: OpenNOWStore
     @State private var pendingLaunchRequest: GameLaunchRequest?
     @State private var selectedGameForDetails: CloudGame?
@@ -753,12 +754,12 @@ struct HomeView: View {
                 prompt: "Search games"
             )
             .refreshable { await store.refreshCatalog() }
-            .navigationTitle("Store")
-            .navigationBarTitleDisplayMode(.inline)
+            .openNowRootPageHeader("Home", subtitle: "Your library")
             .background {
                 CatalogWallpaperBackdrop(settings: store.settings)
             }
         }
+        .onChangeCompat(of: searchRequest) { _ in isSearchPresented = true }
         .presentGameDetailsSheet(selectedGame: $selectedGameForDetails, store: store) { game, option in
             pendingLaunchRequest = GameLaunchRequest(game: game, launchOption: option)
         }
@@ -1397,9 +1398,13 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
         ]
     }
 
+    @Environment(\.openNowTabReselection) private var reselection
+
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
+                Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -12)
                 header()
                     .padding(.horizontal, 14)
 
@@ -1454,6 +1459,8 @@ struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
             .padding(.bottom, 12)
         }
         .scrollDismissesKeyboard(.interactively)
+        .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
+        }
     }
 }
 

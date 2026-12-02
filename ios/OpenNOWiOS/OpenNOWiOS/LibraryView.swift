@@ -12,14 +12,19 @@ struct LibraryView: View {
     @State private var pendingLaunchRequest: GameLaunchRequest?
     @State private var selectedGameForDetails: CloudGame?
     @State private var selectedGameForLauncher: CloudGame?
+    @State private var isSearchPresented = false
+    @Environment(\.openNowSearchRequest) private var searchRequest
+    @Environment(\.openNowTabReselection) private var reselection
 
     private var edge: CGFloat { OpenNOWSpacing.screenEdge(sizeClass) }
     private var effectiveLayout: LibraryLayout { dynamicTypeSize.isAccessibilitySize ? .list : layout }
 
     var body: some View {
         NavigationStack {
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: OpenNOWSpacing.xl) {
+                    Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -OpenNOWSpacing.xl)
                     if store.user == nil {
                         OpenNOWUnavailableView("Sign In to See Your Library", systemImage: "person.crop.circle")
                             .frame(maxWidth: .infinity, minHeight: 320)
@@ -35,24 +40,19 @@ struct LibraryView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Library")
-            .navigationBarTitleDisplayMode(.large)
-            .searchable(text: $criteria.query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search your games")
-            .refreshable { await store.refreshCatalog() }
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button { showingAddGame = true } label: {
-                        Label("Add Game", systemImage: "plus")
-                    }
-                    .disabled(store.user == nil)
-                }
+            .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
             }
+            .openNowRootPageHeader("Library", subtitle: store.user == nil ? nil : presentation.headerSubtitle)
+            .searchableCompat(text: $criteria.query, isPresented: $isSearchPresented,
+                              placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search your games")
+            .refreshable { await store.refreshCatalog() }
             .background {
                 CatalogWallpaperBackdrop(settings: store.settings)
             }
             .sheet(isPresented: $showingAddGame) { AddLibraryGameSheet().environmentObject(store) }
             .sheet(isPresented: $showingFilters) { filterSheet }
         }
+        .onChangeCompat(of: searchRequest) { _ in isSearchPresented = true }
         .onAppear { updatePresentation() }
         .onChangeCompat(of: store.catalogRevision) { _ in updatePresentation() }
         .onChangeCompat(of: store.user?.userId) { _ in updatePresentation() }
@@ -109,6 +109,14 @@ struct LibraryView: View {
                 .accessibilityLabel("Filter Library")
                 .accessibilityValue(criteria.hasFilters ? "Filters active" : "No filters")
                 libraryOptions
+                // Here rather than in the header, whose trailing room belongs to the session
+                // and profile chips.
+                Button { showingAddGame = true } label: {
+                    Image(systemName: "plus")
+                        .font(.title3)
+                        .minimumHitTarget()
+                }
+                .accessibilityLabel("Add Game")
             }
 
             if presentation.stores.count > 1 || criteria.storefront != nil {
@@ -591,6 +599,14 @@ private final class LibraryPresentationModel: ObservableObject {
     var countLabel: String {
         if isUpdating && totalCount == 0 { return "Gathering your games" }
         return items.count == 1 ? "1 game" : "\(items.count) games"
+    }
+
+    /// The header subtitle, counted from the same `items` the grid shows (§4.4): "N games", or
+    /// "N of M games" while a search or filter narrows the library. Nil until the first count.
+    var headerSubtitle: String? {
+        if isUpdating && totalCount == 0 { return nil }
+        if items.count == totalCount { return countLabel }
+        return "\(items.count) of \(totalCount) games"
     }
 
     func update(games: [CloudGame], sourceRevision: UUID, accountID: String?, favoriteIDs: [String], criteria: LibraryScreenCriteria) {

@@ -12,6 +12,8 @@ struct BrowseView: View {
     @State private var pendingLaunchRequest: GameLaunchRequest?
     @State private var selectedGameForDetails: CloudGame?
     @State private var selectedGameForLauncher: CloudGame?
+    @State private var isSearchPresented = false
+    @Environment(\.openNowSearchRequest) private var searchRequest
 
     var body: some View {
         NavigationStack {
@@ -38,13 +40,16 @@ struct BrowseView: View {
                     .tint(theme.focus)
                 }
             }
-            .navigationTitle("Browse")
-            .searchable(text: $store.searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search games")
+            .openNowRootPageHeader("Store", subtitle: store.allGames.isEmpty ? nil
+                                   : store.allGames.count == 1 ? "1 game" : "\(store.allGames.count) games")
+            .searchableCompat(text: $store.searchText, isPresented: $isSearchPresented,
+                              placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search games")
             .refreshable { await store.refreshCatalog() }
             .background {
                 CatalogWallpaperBackdrop(settings: store.settings)
             }
         }
+        .onChangeCompat(of: searchRequest) { _ in isSearchPresented = true }
         .presentGameDetailsSheet(selectedGame: $selectedGameForDetails, store: store) { game, option in
             pendingLaunchRequest = GameLaunchRequest(game: game, launchOption: option)
         }

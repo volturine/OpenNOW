@@ -1030,6 +1030,8 @@ enum SettingsRouteTarget: String, Equatable {
     case stream
     case input
     case interface
+    /// Account › Session History.
+    case sessionHistory
 }
 
 /// A launch the user asked for, held so it can be replayed after a confirmation.
@@ -6799,7 +6801,7 @@ final class OpenNOWStore: ObservableObject {
             defaults.removeObject(forKey: activeStreamSettingsKey)
         }
         #if DEBUG
-        if activeSession?.id == "debug-queue-preview" {
+        if activeSession?.id == "debug-queue-preview" || activeSession?.id == Self.debugActiveSessionPreviewID {
             activeSession = nil
             defaults.removeObject(forKey: activeSessionSnapshotKey)
             defaults.removeObject(forKey: activeStreamSettingsKey)
@@ -7094,18 +7096,12 @@ final class OpenNOWStore: ObservableObject {
     }
 
     #if DEBUG
-    func installDebugQueuePreview(position: Int, isSettingUp: Bool = false) {
-        sessionAvailability = .available
-        if activeSession?.id == "debug-queue-preview" {
-            activeSession?.queuePosition = max(1, position)
-            activeSession?.status = isSettingUp ? 2 : 1
-            activeSession?.seatSetupStep = isSettingUp ? 4 : 1
-            syncTrackedSessionSurface()
-            return
-        }
+    static let debugActiveSessionPreviewID = "debug-active-session-preview"
+
+    private static var debugQueuePreviewGame: CloudGame {
         let heroUrl = "https://cdn.cloudflare.steamstatic.com/steam/apps/714010/library_hero.jpg"
         let boxArtUrl = "https://cdn.cloudflare.steamstatic.com/steam/apps/714010/library_600x900.jpg"
-        let game = CloudGame(
+        return CloudGame(
             id: "debug-aimlabs",
             title: "Aimlabs",
             genre: "Action",
@@ -7132,6 +7128,46 @@ final class OpenNOWStore: ObservableObject {
             catalogSectionTitle: nil,
             contentRatings: ["ESRB T"]
         )
+    }
+
+    /// A running session for shell previews, with the queue overlay hidden so the header chip,
+    /// the pill's Home dot and the sidebar card show it. Queue position 12, or ready to return.
+    func installDebugActiveSessionPreview(ready: Bool) {
+        sessionAvailability = .available
+        activeSession = ActiveSession(
+            id: Self.debugActiveSessionPreviewID,
+            game: Self.debugQueuePreviewGame,
+            startedAt: Date(),
+            status: ready ? 3 : 1,
+            queuePosition: ready ? nil : 12,
+            seatSetupStep: ready ? nil : 1,
+            serverIp: nil,
+            mediaIp: nil,
+            mediaPort: 0,
+            signalingServer: nil,
+            signalingUrl: nil,
+            iceServers: [],
+            zone: "NP-DAL-01",
+            streamingBaseUrl: "https://preview.invalid",
+            clientId: "preview",
+            deviceId: "preview",
+            adState: nil
+        )
+        showStreamLoading = false
+        queueOverlayVisible = false
+        isBootstrapping = false
+    }
+
+    func installDebugQueuePreview(position: Int, isSettingUp: Bool = false) {
+        sessionAvailability = .available
+        if activeSession?.id == "debug-queue-preview" {
+            activeSession?.queuePosition = max(1, position)
+            activeSession?.status = isSettingUp ? 2 : 1
+            activeSession?.seatSetupStep = isSettingUp ? 4 : 1
+            syncTrackedSessionSurface()
+            return
+        }
+        let game = Self.debugQueuePreviewGame
         activeSession = ActiveSession(
             id: "debug-queue-preview",
             game: game,
@@ -9326,6 +9362,10 @@ final class OpenNOWStore: ObservableObject {
 
     func handleScenePhase(_ phase: ScenePhase) {
         currentScenePhase = phase
+        #if DEBUG
+        // The shell preview's session is made up; reconciling it would mark it unverified.
+        if activeSession?.id == Self.debugActiveSessionPreviewID { return }
+        #endif
         if phase == .active {
             sessionPollBackgroundAllowanceConsumed = false
             endSessionPollBackgroundTask()

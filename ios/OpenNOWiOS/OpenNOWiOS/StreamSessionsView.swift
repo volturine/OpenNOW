@@ -1,13 +1,11 @@
 import SwiftUI
 
+/// Settings › Account › Session History. Pushed onto the Settings stack, so it has no stack of
+/// its own.
 struct StreamSessionsView: View {
     @ObservedObject var history: StreamSessionHistoryStore
 
     var body: some View {
-        NavigationStack { content }
-    }
-
-    private var content: some View {
         Group {
             if history.records.isEmpty {
                 VStack(spacing: 12) {
@@ -40,7 +38,8 @@ struct StreamSessionsView: View {
                 }
             }
         }
-        .navigationTitle("Sessions")
+        .navigationTitle("Session History")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar { if !history.records.isEmpty { EditButton() } }
     }
 

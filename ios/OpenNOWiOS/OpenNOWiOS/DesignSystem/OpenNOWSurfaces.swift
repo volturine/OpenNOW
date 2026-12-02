@@ -343,28 +343,63 @@ private struct OpenNOWFadeIn<Content: View>: View {
 
 /// Toolbar content for an inline, visible navigation bar (§2, §4.4): the leading `pageTitle` and
 /// mono subtitle, an empty principal slot, and a trailing slot. `navigationTitle` stays set so
-/// UIKit (and the navigation tests) still see the title; the bar is `topBar` once content
-/// scrolls under it.
+/// UIKit (and the navigation tests) still see the title.
+///
+/// The bar is `topBar` with a 1 pt seam once content scrolls under it. Before iOS 26 that is the
+/// bar's own background and shadow. iOS 26 replaces bar backgrounds with a scroll-edge effect,
+/// so there the soft effect is turned off and the same fill and seam are drawn behind the bar,
+/// shown while the page is scrolled.
 struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
     let title: String
     var subtitle: String?
+    /// The UIKit title, when it should differ from the one drawn (a wide Settings shows
+    /// "Settings" while its stack title names the open category for the back button).
+    var navigationTitle: String?
     @ViewBuilder let trailing: () -> Trailing
 
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowHeaderLeadingInset) private var leadingInset
     @State private var pageWidth: CGFloat = 0
-
-    /// The title takes at most 60 % of the bar so the trailing chips always keep their room;
-    /// the subtitle drops first, then the title shrinks, instead of the bar folding both
-    /// items into an overflow menu at large text sizes.
-    private var titleWidth: CGFloat? {
-        pageWidth > 0 ? max(160, pageWidth * 0.6) : nil
-    }
 
     private var titleText: some View {
         Text(title)
             .font(.openNow.pageTitle)
             .tracking(OpenNOWTracking.pageTitle)
             .foregroundStyle(theme.label)
+    }
+
+    /// Title and chips laid out together, so the chips always keep their room: the subtitle
+    /// drops first, then the title shrinks. As separate bar items, the bar would instead fold
+    /// the chips into an overflow menu.
+    private var bar: some View {
+        HStack(spacing: 12) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    titleText
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.openNow.monoSubtitle)
+                            .tracking(OpenNOWTracking.monoSubtitle)
+                            .foregroundStyle(theme.textMuted)
+                    }
+                }
+                .fixedSize()
+                titleText
+                    .minimumScaleFactor(0.6)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
+            .accessibilityAddTraits(.isHeader)
+
+            HStack(spacing: 8) { trailing() }
+                .fixedSize()
+        }
+        .openNowChromeText()
+        // The bar's 16 pt margins on both sides. The bar centres this item, so room kept for
+        // a leading system button (the split view's sidebar toggle) is kept on both sides.
+        .frame(width: pageWidth > 32 + 2 * leadingInset ? pageWidth - 32 - 2 * leadingInset : nil)
     }
 
     func body(content: Content) -> some View {
@@ -376,47 +411,72 @@ struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
                         .onChangeCompat(of: proxy.size.width) { pageWidth = $0 }
                 }
             }
-            .navigationTitle(title)
+            .navigationTitle(navigationTitle ?? title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            titleText
-                            if let subtitle {
-                                Text(subtitle)
-                                    .font(.openNow.monoSubtitle)
-                                    .tracking(OpenNOWTracking.monoSubtitle)
-                                    .foregroundStyle(theme.textMuted)
-                            }
-                        }
-                        .fixedSize()
-                        titleText
-                            .minimumScaleFactor(0.6)
-                    }
-                    .lineLimit(1)
-                    .frame(width: titleWidth, alignment: .leading)
-                    .openNowChromeText()
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(subtitle.map { "\(title), \($0)" } ?? title)
-                    .accessibilityAddTraits(.isHeader)
-                }
-                .openNowPlainToolbarBackground()
                 ToolbarItem(placement: .principal) {
-                    // Suppresses the system's centred title; the leading item carries it.
-                    Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                    bar
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    HStack(spacing: 8) { trailing() }
-                        .openNowChromeText()
-                }
+                // The chips draw their own glass and the title is text on the bar, as on
+                // desktop; iOS 26 would otherwise put a shared glass capsule around them.
+                .openNowPlainToolbarBackground()
             }
-            .toolbarBackground(theme.topBar, for: .navigationBar)
+            .modifier(OpenNOWHeaderBarBackground())
+    }
+}
+
+private struct OpenNOWHeaderLeadingInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    /// Room the page header leaves at its leading edge for a system bar button, such as the
+    /// split view's sidebar toggle while the sidebar is hidden.
+    var openNowHeaderLeadingInset: CGFloat {
+        get { self[OpenNOWHeaderLeadingInsetKey.self] }
+        set { self[OpenNOWHeaderLeadingInsetKey.self] = newValue }
+    }
+}
+
+/// `topBar` behind the navigation bar and a 1 pt `seam` under it while content is scrolled.
+///
+/// Before iOS 26 that is the bar's own background, which UIKit shows once content scrolls under
+/// it, and its shadow line. iOS 26 bars have no background or shadow, only a scroll-edge
+/// effect: there the hard style cuts content off under the bar, and the seam is drawn here when
+/// the page's scroll view has moved.
+private struct OpenNOWHeaderBarBackground: ViewModifier {
+    @Environment(\.openNowTheme) private var theme
+    @State private var isScrolled = false
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .scrollEdgeEffectStyle(.hard, for: .top)
+                .toolbarBackground(theme.topBar, for: .navigationBar)
+                .onScrollGeometryChange(for: Bool.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top > 0.5
+                } action: { _, scrolled in
+                    isScrolled = scrolled
+                }
+                .overlay(alignment: .top) {
+                    if isScrolled {
+                        Rectangle()
+                            .fill(theme.seam)
+                            .frame(height: 1)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
+        } else {
+            content
+                .toolbarBackground(theme.topBar, for: .navigationBar)
+        }
     }
 }
 
 private extension ToolbarContent {
-    /// iOS 26 puts toolbar items on glass; the page title is text on the bar, as on desktop.
+    /// iOS 26 puts toolbar items on glass; the page title is text on the bar, as on desktop,
+    /// and the trailing chips bring their own glass.
     @ToolbarContentBuilder
     func openNowPlainToolbarBackground() -> some ToolbarContent {
         if #available(iOS 26.0, *) {
@@ -431,12 +491,13 @@ extension View {
     func openNowPageHeader<Trailing: View>(
         _ title: String,
         subtitle: String? = nil,
+        navigationTitle: String? = nil,
         @ViewBuilder trailing: @escaping () -> Trailing
     ) -> some View {
-        modifier(OpenNOWPageHeader(title: title, subtitle: subtitle, trailing: trailing))
+        modifier(OpenNOWPageHeader(title: title, subtitle: subtitle, navigationTitle: navigationTitle, trailing: trailing))
     }
 
-    func openNowPageHeader(_ title: String, subtitle: String? = nil) -> some View {
-        modifier(OpenNOWPageHeader(title: title, subtitle: subtitle) { EmptyView() })
+    func openNowPageHeader(_ title: String, subtitle: String? = nil, navigationTitle: String? = nil) -> some View {
+        modifier(OpenNOWPageHeader(title: title, subtitle: subtitle, navigationTitle: navigationTitle) { EmptyView() })
     }
 }

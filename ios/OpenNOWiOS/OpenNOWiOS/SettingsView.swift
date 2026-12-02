@@ -79,7 +79,7 @@ private enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
         case .advanced:
             return ["advanced", "experimental", "l4s", "diagnostics", "debug", "logs", "codec", "probe", "decoder", "decoders", "hardware", "native", "h264", "h265", "hevc", "av1"]
         case .account:
-            return ["account", "login", "logout", "sign in", "saved", "provider", "membership", "subscription", "storage", "hours", "play time", "stores", "steam", "epic", "xbox"]
+            return ["account", "login", "logout", "sign in", "saved", "provider", "membership", "subscription", "storage", "hours", "play time", "stores", "steam", "epic", "xbox", "sessions", "session history", "history"]
         case .about:
             return ["about", "version", "build", "github", "repository", "developer", "kiefer", "zortos", "thanks", "credits", "contributors", "community", "licence", "license"]
         }
@@ -91,7 +91,7 @@ private enum SettingsCategory: String, CaseIterable, Hashable, Identifiable {
 
     init(_ route: SettingsRouteTarget) {
         switch route {
-        case .account: self = .account
+        case .account, .sessionHistory: self = .account
         case .general: self = .general
         case .stream: self = .stream
         case .input: self = .input
@@ -137,13 +137,24 @@ private extension SettingsPage {
     }
 }
 
+/// Settings screens that are neither a category nor a page.
+private enum SettingsDestination: Hashable {
+    /// Account › Session History (`StreamSessionsView`).
+    case sessionHistory
+}
+
 struct SettingsView: View {
     @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowSearchRequest) private var searchRequest
+    @Environment(\.openNowTabReselection) private var reselection
     @AppStorage("OpenNOW.iOS.setupCompletedVersion") private var setupCompletedVersion = 0
     @Environment(\.openURL) private var openURL
     // Use the same type-erased path storage as the surrounding tab/split-view
     // navigation. A typed array can trap when SwiftUI compares column paths.
     @State private var path = NavigationPath()
+    /// The wide layout's own stack: it has no category pages to push, only Session History.
+    @State private var widePath = NavigationPath()
+    @State private var isSearchPresented = false
     /// The category shown beside the sidebar on wide layouts.
     @State private var selectedCategory: SettingsCategory = .stream
     /// The tab last opened in each category, so switching categories does not lose your place.
@@ -196,12 +207,17 @@ struct SettingsView: View {
         }
         .onChangeCompat(of: store.pendingSettingsRoute) { route in
             guard let route else { return }
-            // Search filters the category list, so an inbound route has to clear it or the
-            // destination the caller asked for may not be reachable.
-            searchText = ""
-            selectedCategory = SettingsCategory(route)
-            path = NavigationPath([SettingsCategory(route)])
-            store.pendingSettingsRoute = nil
+            open(route)
+        }
+        // A route can arrive before this tab has ever been shown, e.g. from the header's
+        // profile chip; then there was no change to observe, so take it on appearing.
+        .onAppear {
+            if let route = store.pendingSettingsRoute { open(route) }
+        }
+        .onChangeCompat(of: searchRequest) { _ in
+            path = NavigationPath()
+            widePath = NavigationPath()
+            isSearchPresented = true
         }
         .confirmationDialog("Reset settings?", isPresented: $showingResetConfirmation, titleVisibility: .visible) {
             Button("Reset Settings", role: .destructive) {
@@ -315,15 +331,50 @@ struct SettingsView: View {
 
     private static let wideLayoutMinimumWidth: CGFloat = 700
 
+    private func open(_ route: SettingsRouteTarget) {
+        // Search filters the category list, so an inbound route has to clear it or the
+        // destination the caller asked for may not be reachable.
+        searchText = ""
+        selectedCategory = SettingsCategory(route)
+        if route == .sessionHistory {
+            path = NavigationPath()
+            path.append(SettingsCategory.account)
+            path.append(SettingsDestination.sessionHistory)
+            widePath = NavigationPath([SettingsDestination.sessionHistory])
+        } else {
+            path = NavigationPath([SettingsCategory(route)])
+            widePath = NavigationPath()
+        }
+        store.pendingSettingsRoute = nil
+    }
+
+    private var sessionHistoryPage: some View {
+        StreamSessionsView(history: store.sessionHistory)
+    }
+
     private var stackLayout: some View {
         NavigationStack(path: $path) {
-            List {
-                accountLandingSection
-                settingsCategorySection
+            ScrollViewReader { proxy in
+                List {
+                    accountLandingSection
+                    settingsCategorySection
+                }
+                .overlay { noSearchResultsOverlay }
+                .onChangeCompat(of: reselection) { _ in
+                    // A second tap on Settings goes back to the landing, then to its top.
+                    if path.isEmpty {
+                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : .easeOut(duration: 0.25)) {
+                            proxy.scrollTo(landingTopID, anchor: .top)
+                        }
+                    } else {
+                        path = NavigationPath()
+                    }
+                }
             }
-            .overlay { noSearchResultsOverlay }
-            .navigationTitle("Settings")
-            .searchable(text: $searchText, prompt: "Search settings")
+            .openNowRootPageHeader("Settings")
+            .searchableCompat(text: $searchText, isPresented: $isSearchPresented,
+                              placement: .automatic, prompt: "Search settings")
+            .navigationDestination(for: SettingsDestination.self) { _ in sessionHistoryPage }
             .navigationDestination(for: SettingsCategory.self) { category in
                 categoryDetail(category)
                     .navigationTitle(category.title)
@@ -343,7 +394,7 @@ struct SettingsView: View {
     /// app's split view, which adopts a root stack as its own; a second stack nested inside it
     /// draws its bar over part of the column and its title across all of it.
     private var wideLayout: some View {
-        NavigationStack {
+        NavigationStack(path: $widePath) {
             VStack(spacing: 0) {
                 wideHeader
                 GeometryReader { proxy in
@@ -353,14 +404,11 @@ struct SettingsView: View {
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
             // The stack's title stays the open category, which is what a pushed page goes back
             // to; the bar itself names the screen, because the tabs below already name the category.
-            .navigationTitle(selectedCategory.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text("Settings").font(.headline)
-                }
-            }
-            .searchable(text: $searchText, prompt: "Search settings")
+            .openNowRootPageHeader("Settings", navigationTitle: selectedCategory.title)
+            .searchableCompat(text: $searchText, isPresented: $isSearchPresented,
+                              placement: .automatic, prompt: "Search settings")
+            .navigationDestination(for: SettingsDestination.self) { _ in sessionHistoryPage }
+            .onChangeCompat(of: reselection) { _ in widePath = NavigationPath() }
         }
     }
 
@@ -665,6 +713,8 @@ struct SettingsView: View {
         }
     }
 
+    private let landingTopID = "settingsLandingTop"
+
     @ViewBuilder
     private var accountLandingSection: some View {
         if accountLandingVisible {
@@ -672,6 +722,7 @@ struct SettingsView: View {
                 NavigationLink(value: SettingsCategory.account) {
                     accountLandingLabel(avatarSize: 52)
                 }
+                .id(landingTopID)
             }
         }
     }
@@ -750,6 +801,7 @@ struct SettingsView: View {
         case .input:
             inputTutorialSection
         case .account:
+            sessionHistorySection
             savedAccountsSection
             accountActionsSection
             playTimeSection
@@ -811,6 +863,27 @@ struct SettingsView: View {
     private var accountLandingVisible: Bool {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty || SettingsCategory.account.matches(trimmed)
+    }
+
+    /// Moved here from the old Sessions tab (§3): what this device has recorded about its streams.
+    private var sessionHistorySection: some View {
+        Section {
+            // A value link works in both stacks: the narrow one pushes it after Account, the
+            // wide one straight from the Account column.
+            NavigationLink(value: SettingsDestination.sessionHistory) {
+                HStack(spacing: 14) {
+                    OpenNOWIconSquare(systemImage: "clock.arrow.circlepath")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Session History")
+                            .font(.openNow.rowTitle)
+                        Text("Play time and battery for streams on this device")
+                            .font(.openNow.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
     }
 
     private var savedAccountsSection: some View {

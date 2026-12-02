@@ -196,6 +196,10 @@
 		FB1800000000000000000006 /* OpenNOWRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000016 /* OpenNOWRows.swift */; };
 		FB1800000000000000000007 /* OpenNOWComponentGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000017 /* OpenNOWComponentGallery.swift */; };
 		FB1800000000000000000008 /* Lucide-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000018 /* Lucide-LICENSE.txt */; };
+		FB1C00000000000000000001 /* OpenNOWNavPill.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000011 /* OpenNOWNavPill.swift */; };
+		FB1C00000000000000000002 /* OpenNOWSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000012 /* OpenNOWSidebar.swift */; };
+		FB1C00000000000000000003 /* OpenNOWProfileChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000013 /* OpenNOWProfileChip.swift */; };
+		FB1C00000000000000000004 /* OpenNOWSessionChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000014 /* OpenNOWSessionChip.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -430,6 +434,10 @@
 		FB1800000000000000000016 /* OpenNOWRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWRows.swift; sourceTree = "<group>"; };
 		FB1800000000000000000017 /* OpenNOWComponentGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWComponentGallery.swift; sourceTree = "<group>"; };
 		FB1800000000000000000018 /* Lucide-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Lucide-LICENSE.txt; sourceTree = "<group>"; };
+		FB1C00000000000000000011 /* OpenNOWNavPill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWNavPill.swift; sourceTree = "<group>"; };
+		FB1C00000000000000000012 /* OpenNOWSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSidebar.swift; sourceTree = "<group>"; };
+		FB1C00000000000000000013 /* OpenNOWProfileChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWProfileChip.swift; sourceTree = "<group>"; };
+		FB1C00000000000000000014 /* OpenNOWSessionChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSessionChip.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -705,6 +713,10 @@
 				FB1800000000000000000016 /* OpenNOWRows.swift */,
 				FB1800000000000000000017 /* OpenNOWComponentGallery.swift */,
 				FB1800000000000000000018 /* Lucide-LICENSE.txt */,
+				FB1C00000000000000000011 /* OpenNOWNavPill.swift */,
+				FB1C00000000000000000012 /* OpenNOWSidebar.swift */,
+				FB1C00000000000000000013 /* OpenNOWProfileChip.swift */,
+				FB1C00000000000000000014 /* OpenNOWSessionChip.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -994,6 +1006,10 @@
 				FB1800000000000000000005 /* OpenNOWSettingsControls.swift in Sources */,
 				FB1800000000000000000006 /* OpenNOWRows.swift in Sources */,
 				FB1800000000000000000007 /* OpenNOWComponentGallery.swift in Sources */,
+				FB1C00000000000000000001 /* OpenNOWNavPill.swift in Sources */,
+				FB1C00000000000000000002 /* OpenNOWSidebar.swift in Sources */,
+				FB1C00000000000000000003 /* OpenNOWProfileChip.swift in Sources */,
+				FB1C00000000000000000004 /* OpenNOWSessionChip.swift in Sources */,
 				A26000000000000000000002 /* QueueVisualComponents.swift in Sources */,
 				CC0000000000000000000001 /* QueueActivityAttributes.swift in Sources */,
 				CC0000000000000000000002 /* QueueLiveActivityManager.swift in Sources */,

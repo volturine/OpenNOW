@@ -1229,9 +1229,15 @@ final class OpenNOWiOSParityTests: XCTestCase {
         let store = OpenNOWStore()
         store.settings.analyticsConsentAsked = true
         store.settings.analyticsOptOut = true
+        // The split view needs both size classes regular (§4.1); the phone case is compact wide.
         let host = UIHostingController(rootView: MainTabView(initialPage: .store)
-            .environmentObject(store).environment(\.horizontalSizeClass, compact ? .compact : .regular))
-        if #available(iOS 17.0, *) { host.traitOverrides.horizontalSizeClass = compact ? .compact : .regular }
+            .environmentObject(store)
+            .environment(\.horizontalSizeClass, compact ? .compact : .regular)
+            .environment(\.verticalSizeClass, .regular))
+        if #available(iOS 17.0, *) {
+            host.traitOverrides.horizontalSizeClass = compact ? .compact : .regular
+            host.traitOverrides.verticalSizeClass = .regular
+        }
         let window = UIWindow(windowScene: scene)
         if !compact { window.frame = CGRect(x: 0, y: 0, width: 1024, height: 768) }
         window.rootViewController = host
@@ -1263,7 +1269,7 @@ final class OpenNOWiOSParityTests: XCTestCase {
             }
             let sidebar = try XCTUnwrap(descendants(host.view).compactMap { $0 as? UICollectionView }
                 .first {
-                    $0.numberOfSections > 0 && $0.numberOfItems(inSection: 0) == 5
+                    $0.numberOfSections > 0 && $0.numberOfItems(inSection: 0) == 4
                         && $0.convert($0.bounds, to: host.view).minX < host.view.bounds.width * 0.25
                         && $0.bounds.width < host.view.bounds.width * 0.5
                 })
@@ -1287,13 +1293,20 @@ final class OpenNOWiOSParityTests: XCTestCase {
         }
         try await settle()
         XCTAssertEqual(host.traitCollection.horizontalSizeClass, compact ? .compact : .regular)
+        // Tabs are Home 0, Library 1, Store 2, Settings 3 (§4.6). Session history moved from its
+        // own tab into Settings › Account, so it is reached through its route.
+        XCTAssertTrue(titles().contains("Home"), "Home must open first: \(titles())")
         try await selectSidebarRow(3)
-        XCTAssertTrue(titles().contains("Sessions"), "Sessions must open its actual history page: \(titles())")
+        store.pendingSettingsRoute = .sessionHistory
+        try await settle()
+        XCTAssertNil(store.pendingSettingsRoute)
+        XCTAssertTrue(titles().contains("Session History"), "Session History must open its actual page: \(titles())")
         try await selectSidebarRow(0)
         for route in [SettingsRouteTarget.general, .stream, .input, .interface, .account] {
             NSLog("[SettingsNavigationTest] opening settings for %@", String(describing: route))
-            try await selectSidebarRow(4)
-            let settingsTitles = ["Settings", "General", "Stream", "Input", "Interface", "Account"]
+            try await selectSidebarRow(3)
+            // A phone tab keeps its stack, so Settings may come back on Session History.
+            let settingsTitles = ["Settings", "General", "Stream", "Input", "Interface", "Account", "Session History"]
             XCTAssertTrue(titles().contains(where: settingsTitles.contains),
                           "Selection must open the actual Settings view: \(titles())")
             store.pendingSettingsRoute = route
@@ -1304,7 +1317,7 @@ final class OpenNOWiOSParityTests: XCTestCase {
                           "The requested settings category must actually be pushed: \(titles())")
             try await selectSidebarRow(0)
             NSLog("[SettingsNavigationTest] home selected")
-            XCTAssertTrue(titles().contains("Store") && !titles().contains(where: settingsTitles.contains),
+            XCTAssertTrue(titles().contains("Home") && !titles().contains(where: settingsTitles.contains),
                           "Home navigation must replace the settings stack: \(titles())")
         }
     }
@@ -7697,5 +7710,86 @@ extension OpenNOWiOSParityTests {
         }
         XCTAssertNotNil(UIImage(named: "WallpaperDefault"))
         XCTAssertNotNil(Bundle.main.url(forResource: "Lucide-LICENSE", withExtension: "txt"))
+    }
+    @MainActor
+    func testNavPillFitsCompactWidth() {
+        func pill(_ tab: OpenNOWTab, _ variant: OpenNOWNavPill.Variant) -> some View {
+            OpenNOWNavPill(selection: tab, variant: variant, onSelect: { _ in }, onSearch: {})
+                .environment(\.openNowTheme, .standard)
+                .environment(\.verticalSizeClass, .regular)
+        }
+        // 6 pt padding each side, four tabs and Search at 44 pt, five 2 pt gaps, a 1 pt seam
+        // with 2 pt margins: every item is exactly 44 pt wide.
+        let iconOnlyWidth: CGFloat = 12 + 5 * 44 + 5 * 2 + 5
+        for width: CGFloat in [320, 375, 393] {
+            let available = width - 24
+            for size in [DynamicTypeSize.large, .xLarge, .xxLarge, .xxxLarge, .accessibility3] {
+                for tab in OpenNOWTab.allCases {
+                    let labelled = fittingSize(pill(tab, .labelled), width: 1_000, dynamicType: size)
+                    let iconOnly = fittingSize(pill(tab, .iconOnly), width: 1_000, dynamicType: size)
+                    let fitted = fittingSize(pill(tab, .automatic), width: available, dynamicType: size)
+                    let context = "\(tab) at \(size) on \(width) pt"
+                    XCTAssertLessThanOrEqual(fitted.width, available, context)
+                    XCTAssertEqual(iconOnly.width, iconOnlyWidth, accuracy: 0.5, context)
+                    XCTAssertEqual(iconOnly.height, 56, accuracy: 0.5, context)
+                    XCTAssertEqual(fitted.height, 56, accuracy: 0.5, context)
+                    XCTAssertGreaterThan(labelled.width, iconOnly.width, context)
+                    let showsLabel = OpenNOWNavPill.allowsLabels(at: size) && labelled.width <= available
+                    XCTAssertEqual(fitted.width, showsLabel ? labelled.width : iconOnly.width, accuracy: 0.5, context)
+                }
+            }
+        }
+        XCTAssertTrue(OpenNOWNavPill.allowsLabels(at: .xLarge))
+        XCTAssertFalse(OpenNOWNavPill.allowsLabels(at: .xxLarge))
+        // At the default size the labelled pill is about 319 pt with Settings selected, so a
+        // 375 pt phone shows the label.
+        let settings = fittingSize(pill(.settings, .automatic), width: 375 - 24)
+        XCTAssertEqual(settings.width, 319, accuracy: 12)
+        XCTAssertGreaterThan(settings.width, iconOnlyWidth)
+        // Landscape: a 52 pt bar with 4 pt padding around the same 44 pt items.
+        let landscape = fittingSize(OpenNOWNavPill(selection: .home, variant: .iconOnly, onSelect: { _ in }, onSearch: {})
+            .environment(\.verticalSizeClass, .compact), width: 1_000)
+        XCTAssertEqual(landscape.height, 52, accuracy: 0.5)
+        XCTAssertEqual(landscape.width, iconOnlyWidth - 4, accuracy: 0.5)
+    }
+
+    func testShellChoiceUsesBothSizeClasses() {
+        XCTAssertEqual(OpenNOWShellLayout(horizontal: .regular, vertical: .regular), .split)
+        XCTAssertEqual(OpenNOWShellLayout(horizontal: .regular, vertical: .compact), .pill, "Pro Max landscape")
+        XCTAssertEqual(OpenNOWShellLayout(horizontal: .compact, vertical: .regular), .pill, "phone portrait, Slide Over")
+        XCTAssertEqual(OpenNOWShellLayout(horizontal: .compact, vertical: .compact), .pill, "phone landscape")
+        XCTAssertEqual(OpenNOWShellLayout(horizontal: nil, vertical: .regular), .pill)
+        XCTAssertEqual(OpenNOWTab.allCases.map(\.title), ["Home", "Library", "Store", "Settings"])
+        // `--opennow-settings-route=sessionHistory` and deep links name the route by raw value.
+        XCTAssertEqual(SettingsRouteTarget(rawValue: "sessionHistory"), .sessionHistory)
+    }
+
+    func testSessionStatusSummaryLabels() throws {
+        func summary(_ status: Int?, queue: Int? = nil, availability: SessionAvailability = .available,
+                     remote: Bool = false, embedded: Bool = true) throws -> SessionStatusSummary {
+            try XCTUnwrap(SessionStatusSummary(title: "Game", activeStatus: status, queuePosition: queue,
+                                               availability: availability, hasRemoteCandidate: remote,
+                                               supportsEmbeddedStreamer: embedded))
+        }
+        XCTAssertNil(SessionStatusSummary(title: "Game", activeStatus: nil, queuePosition: nil, availability: .available,
+                                          hasRemoteCandidate: false, supportsEmbeddedStreamer: true))
+        let cases: [(SessionStatusSummary, SessionStatusSummary.Tone, String, String, String)] = [
+            (try summary(1, queue: 12), .waiting, "Queue #12", "Queue #12", "queue position 12"),
+            (try summary(1, queue: 1), .waiting, "Next", "Next in queue", "next in queue"),
+            (try summary(1), .waiting, "Queued", "Queued", "session queued"),
+            (try summary(2), .ready, "Ready", "Ready to connect", "session ready"),
+            (try summary(3), .ready, "Ready", "Ready to return", "session ready"),
+            (try summary(3, embedded: false), .ready, "Ready", "Ready on another platform", "session ready"),
+            (try summary(1, queue: 4, availability: .checking), .checking, "Checking", "Checking cloud session…", "checking session"),
+            (try summary(3, availability: .unverified), .unknown, "Check", "Status unavailable · Tap to check",
+             "session status unavailable"),
+            (try summary(nil, remote: true), .unknown, "Check", "Check cloud session", "session status unavailable"),
+        ]
+        for (value, tone, short, long, home) in cases {
+            XCTAssertEqual(value.tone, tone, long)
+            XCTAssertEqual(value.shortLabel, short, long)
+            XCTAssertEqual(value.longSubtitle, long)
+            XCTAssertEqual(value.homeAccessibilityValue, home, long)
+        }
     }
 }
