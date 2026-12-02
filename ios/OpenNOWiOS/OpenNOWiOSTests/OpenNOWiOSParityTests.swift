@@ -8706,6 +8706,41 @@ extension OpenNOWiOSParityTests {
         }
     }
 
+    /// The stream's root ignores the safe area (ContentView's `.ignoresSafeArea()` on
+    /// StreamerView), so the drawer must still clear the Dynamic Island, the rounded corners
+    /// and the home indicator from the window's real insets.
+    @MainActor
+    func testDrawerClearsSafeAreaUnderIgnoresSafeArea() async throws {
+        for ignoring in [true, false] {
+            let coordinator = makeDrawerCoordinator()
+            let panel = NativeStreamControlsPanel(coordinator: coordinator)
+                .openNowTheme(AppSettings.default)
+            let root = ignoring ? AnyView(ZStack { panel }.ignoresSafeArea()) : AnyView(panel)
+            let (window, host) = try hostInWindow(root, size: CGSize(width: 874, height: 402))
+            defer { window.isHidden = true; window.rootViewController = nil }
+            // iPhone 17 Pro in landscape with the Dynamic Island on the leading side.
+            host.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 62, bottom: 20, right: 62)
+            window.layoutIfNeeded()
+            try await Task.sleep(nanoseconds: 500_000_000)
+            let safe = window.bounds.inset(by: host.view.safeAreaInsets)
+            XCTAssertGreaterThanOrEqual(host.view.safeAreaInsets.left, 62)
+            XCTAssertGreaterThanOrEqual(host.view.safeAreaInsets.bottom, 20)
+
+            for label in ["Back to game", "Audio", "Leave stream", "End session…"] {
+                let frame = try XCTUnwrap(drawerElement(label, in: host), "\(label), ignoring \(ignoring)")
+                    .accessibilityFrame
+                XCTAssertGreaterThanOrEqual(frame.minX, safe.minX - 0.5,
+                    "\(label) sits under the leading inset (ignoring \(ignoring)): \(frame) vs \(safe)")
+                XCTAssertGreaterThanOrEqual(frame.minY, safe.minY - 0.5, "\(label), ignoring \(ignoring)")
+                XCTAssertLessThanOrEqual(frame.maxY, safe.maxY + 0.5,
+                    "\(label) sits over the home indicator (ignoring \(ignoring)): \(frame) vs \(safe)")
+            }
+            // Still min(400, 46 %) of the screen, not of the safe width.
+            let back = try XCTUnwrap(drawerElement("Back to game", in: host)).accessibilityFrame
+            XCTAssertLessThan(back.maxX, safe.minX + 400, "ignoring \(ignoring): \(back)")
+        }
+    }
+
     @MainActor
     func testDrawerRootTargetsAreAtLeastFortyEightPoints() async throws {
         let coordinator = makeDrawerCoordinator()

@@ -1660,6 +1660,9 @@ struct NativeStreamControlsPanel: View {
     @State private var draftCodec: String?
     @State private var draftResolution: String?
     @State private var draftFPS: Int?
+    /// The part of the window's safe area this view covers but SwiftUI no longer reports: the
+    /// stream's root ignores the safe area, so every proxy below it reads zero insets.
+    @State private var ignoredSafeArea = EdgeInsets()
     @StateObject private var controllerNavigator = NativeStreamControllerHUDNavigator()
     /// The end-session confirmation has its own navigator, so the D-pad moves only between its
     /// two buttons while it is open.
@@ -1726,19 +1729,23 @@ struct NativeStreamControlsPanel: View {
     var body: some View {
         // Laid out inside the safe area, so the drawer starts at the leading inset (clear of the
         // Dynamic Island) and runs the full safe height; only the scrims reach the screen edges.
+        // Under the stream's `.ignoresSafeArea()` the proxy reports no insets, so the window's
+        // real ones come from UIKit and pad the drawer instead.
         GeometryReader { proxy in
-            let insets = proxy.safeAreaInsets
-            let screenWidth = proxy.size.width + insets.leading + insets.trailing
+            let reported = proxy.safeAreaInsets
+            let ignored = ignoredSafeArea
+            let screenWidth = proxy.size.width + reported.leading + reported.trailing
             ZStack(alignment: .topLeading) {
                 scrim
 
                 drawer
                     .frame(width: Self.drawerWidth(forScreenWidth: screenWidth))
                     .frame(maxHeight: .infinity)
-                    // At least 10 pt from a screen edge that has no inset of its own.
-                    .padding(.leading, max(0, 10 - insets.leading))
-                    .padding(.top, max(0, 10 - insets.top))
-                    .padding(.bottom, max(0, 10 - insets.bottom))
+                    // Clear of the safe area, and at least 10 pt from a screen edge that has no
+                    // inset of its own.
+                    .padding(.leading, ignored.leading + max(0, 10 - reported.leading - ignored.leading))
+                    .padding(.top, ignored.top + max(0, 10 - reported.top - ignored.top))
+                    .padding(.bottom, ignored.bottom + max(0, 10 - reported.bottom - ignored.bottom))
 
                 if endConfirmationVisible {
                     endConfirmation
@@ -1747,6 +1754,7 @@ struct NativeStreamControlsPanel: View {
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+            .background(NativeStreamSafeAreaReader(insets: $ignoredSafeArea).accessibilityHidden(true))
         }
         .onChangeCompat(of: coordinator.controllerHUDInput) { input in
             guard let input else { return }
@@ -2872,6 +2880,8 @@ struct NativeStreamControlsPreview: View {
                     .buttonStyle(.openNowSecondary)
             }
         }
+        // As in a real stream, where ContentView lays StreamerView out ignoring the safe area.
+        .ignoresSafeArea()
         .environment(\.colorScheme, .dark)
     }
 }
@@ -8820,6 +8830,48 @@ struct NativeStreamTouchGeometry {
     var zoomOffset: CGSize = .zero
     var scrollScale: CGFloat = 1
     var jitterThreshold: CGFloat = 0
+}
+
+/// Reports the window safe area that overlaps this view in its own coordinates. A SwiftUI
+/// proxy below an `.ignoresSafeArea()` reads zero insets, but UIKit still knows where the
+/// Dynamic Island, the rounded corners and the home indicator are.
+struct NativeStreamSafeAreaReader: UIViewRepresentable {
+    @Binding var insets: EdgeInsets
+
+    func makeUIView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: ReaderView, context: Context) {
+        let insets = $insets
+        view.onChange = { next in
+            // Never from inside the layout pass that produced the value.
+            DispatchQueue.main.async { if insets.wrappedValue != next { insets.wrappedValue = next } }
+        }
+        view.report(force: true)
+    }
+
+    final class ReaderView: UIView {
+        var onChange: (EdgeInsets) -> Void = { _ in }
+        private var last: EdgeInsets?
+
+        override func didMoveToWindow() { super.didMoveToWindow(); report() }
+        override func layoutSubviews() { super.layoutSubviews(); report() }
+        override func safeAreaInsetsDidChange() { super.safeAreaInsetsDidChange(); report() }
+
+        func report(force: Bool = false) {
+            guard window != nil else { return }
+            let raw = safeAreaInsets
+            let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let next = EdgeInsets(top: raw.top, leading: rtl ? raw.right : raw.left,
+                                  bottom: raw.bottom, trailing: rtl ? raw.left : raw.right)
+            guard force || next != last else { return }
+            last = next
+            onChange(next)
+        }
+    }
 }
 
 struct NativeStreamTouchCaptureView: UIViewRepresentable {
