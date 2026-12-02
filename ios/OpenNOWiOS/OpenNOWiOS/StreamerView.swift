@@ -2180,62 +2180,20 @@ struct NativeStreamControlsPanel: View {
     }
 
     private var endConfirmationCard: some View {
-        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.glass, style: .continuous)
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("END SESSION")
-                .openNowOverline()
-                .foregroundStyle(theme.dangerText)
-                .accessibilityHidden(true)
-            Text("End this cloud session?")
-                .font(Font.openNow.pageTitle)
-                .tracking(OpenNOWTracking.pageTitle)
-                .foregroundStyle(theme.label)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
-                .accessibilityAddTraits(.isHeader)
-            Text("Your game will close on the remote rig. This session cannot be resumed after it ends.")
-                .font(Font.openNow.body)
-                .foregroundStyle(theme.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 10)
-
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    Spacer(minLength: 0)
-                    keepPlayingButton
-                    confirmEndButton
-                }
-                VStack(spacing: 10) {
-                    keepPlayingButton
-                    confirmEndButton
-                }
-            }
-            .padding(.top, 22)
+        OpenNOWConfirmCard(
+            eyebrow: "END SESSION",
+            title: "End this cloud session?",
+            message: "Your game will close on the remote rig. This session cannot be resumed after it ends."
+        ) {
+            Button { cancelEndSession() } label: { OpenNOWConfirmButtonLabel("Keep playing") }
+                .buttonStyle(.openNowPrimary)
+                .controllerHUDControl(activate: cancelEndSession)
+        } confirm: {
+            Button { confirmEndSession() } label: { OpenNOWConfirmButtonLabel("End session") }
+                .buttonStyle(.openNowDanger)
+                .controllerHUDControl(activate: confirmEndSession)
         }
-        .padding(28)
-        .frame(maxWidth: 520, alignment: .leading)
-        .background(theme.shell, in: shape)
-        .overlay(shape.strokeBorder(theme.seam, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { cancelEndSession() }
-    }
-
-    private var keepPlayingButton: some View {
-        Button("Keep playing") { cancelEndSession() }
-            .buttonStyle(.openNowPrimary)
-            .controllerHUDControl(activate: cancelEndSession)
-    }
-
-    private var confirmEndButton: some View {
-        Button {
-            confirmEndSession()
-        } label: {
-            Text("End session")
-                .frame(minHeight: OpenNOWSpacing.hitTargetInStream - 16)
-        }
-        .buttonStyle(.openNowDanger)
-        .controllerHUDControl(activate: confirmEndSession)
     }
 
     // MARK: Stream

@@ -564,8 +564,8 @@ enum OpenNOWFont {
         .custom(bold ? monoBold : monoMedium, size: size, relativeTo: relativeTo)
     }
 
-    // System styles used before the bundled faces, still used by the queue, server picker and
-    // session report. They move to the ramp with those screens in redesign Phase 2.
+    // System styles used before the bundled faces, still used by the server picker and session
+    // report. They move to the ramp with those screens in redesign step 2d.
     static let sectionHead = Font.title3.weight(.semibold)
     static let rowFootnote = Font.footnote
     static let overline = Font.caption2.weight(.semibold)

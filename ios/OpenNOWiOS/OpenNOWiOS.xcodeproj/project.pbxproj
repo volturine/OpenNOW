@@ -200,6 +200,7 @@
 		FB1C00000000000000000002 /* OpenNOWSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000012 /* OpenNOWSidebar.swift */; };
 		FB1C00000000000000000003 /* OpenNOWProfileChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000013 /* OpenNOWProfileChip.swift */; };
 		FB1C00000000000000000004 /* OpenNOWSessionChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000014 /* OpenNOWSessionChip.swift */; };
+		FB2C00000000000000000001 /* OpenNOWConfirmCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2C00000000000000000011 /* OpenNOWConfirmCard.swift */; };
 		FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1D00000000000000000011 /* OpenNOWGameCards.swift */; };
 		FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1E00000000000000000011 /* CatalogFilterSheet.swift */; };
 /* End PBXBuildFile section */
@@ -440,6 +441,7 @@
 		FB1C00000000000000000012 /* OpenNOWSidebar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSidebar.swift; sourceTree = "<group>"; };
 		FB1C00000000000000000013 /* OpenNOWProfileChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWProfileChip.swift; sourceTree = "<group>"; };
 		FB1C00000000000000000014 /* OpenNOWSessionChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSessionChip.swift; sourceTree = "<group>"; };
+		FB2C00000000000000000011 /* OpenNOWConfirmCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWConfirmCard.swift; sourceTree = "<group>"; };
 		FB1D00000000000000000011 /* OpenNOWGameCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWGameCards.swift; sourceTree = "<group>"; };
 		FB1E00000000000000000011 /* CatalogFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogFilterSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -723,6 +725,7 @@
 				FB1C00000000000000000014 /* OpenNOWSessionChip.swift */,
 				FB1D00000000000000000011 /* OpenNOWGameCards.swift */,
 				FB1E00000000000000000011 /* CatalogFilterSheet.swift */,
+				FB2C00000000000000000011 /* OpenNOWConfirmCard.swift */,
 			);
 			path = DesignSystem;
 			sourceTree = "<group>";
@@ -1016,6 +1019,7 @@
 				FB1C00000000000000000002 /* OpenNOWSidebar.swift in Sources */,
 				FB1C00000000000000000003 /* OpenNOWProfileChip.swift in Sources */,
 				FB1C00000000000000000004 /* OpenNOWSessionChip.swift in Sources */,
+				FB2C00000000000000000001 /* OpenNOWConfirmCard.swift in Sources */,
 				FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */,
 				FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */,
 				A26000000000000000000002 /* QueueVisualComponents.swift in Sources */,

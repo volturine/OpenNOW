@@ -1,12 +1,21 @@
 import AVKit
 import SwiftUI
 
+/// The queue and loading screen (§6.7): the game's art behind a centred glass panel with the
+/// STARTING overline, the title and queue position, the status line, desktop's four launch steps
+/// (`LaunchStage.qml`), "Your rig", how long this device has waited, Minimize and Cancel. Cancel
+/// always asks first, with desktop's queue copy. Always dark: it covers the app like the stream.
 struct StreamLoadingView: View {
   @EnvironmentObject private var store: OpenNOWStore
   @Environment(\.openNowTheme) private var theme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   var coversBottomBar = false
+
+  /// The window's safe area. The view lays itself out ignoring the safe area, as the tab
+  /// surface's overlay already does, so the proxy reports none and UIKit supplies them.
+  @State private var safeArea = EdgeInsets()
+  @State private var cancelConfirmationVisible = false
 
   private var isPastQueue: Bool {
     store.activeSession.map(QueueSessionPhase.isPastQueue) ?? false
@@ -46,13 +55,25 @@ struct StreamLoadingView: View {
     return nil
   }
 
+  private var backgroundArt: URL? {
+    guard let raw = store.activeSession?.game.queueArtworkUrl else { return nil }
+    return URL(string: optimizedNvidiaArtworkURL(raw, targetPixelWidth: 1600))
+  }
+
+  private var rigRows: [QueueRigRow] {
+    QueueRigRow.rows(
+      for: store.activeSession,
+      settings: store.currentStreamerSettings,
+      membershipTier: store.subscription?.membershipTier ?? store.user?.membershipTier
+    )
+  }
+
   var body: some View {
     GeometryReader { proxy in
       let isWide = proxy.size.width >= 600 && proxy.size.width > proxy.size.height
         && !dynamicTypeSize.isAccessibilitySize
       ZStack {
-        QueueAmbientBackdrop(accent: theme.focus)
-          .ignoresSafeArea(edges: ignoredBackgroundEdges)
+        OpenNOWScreenBackground(style: .art, art: backgroundArt)
 
         ScrollView {
           Group {
@@ -62,114 +83,180 @@ struct StreamLoadingView: View {
               queueStatusPanel(isWide: isWide)
             }
           }
-          .padding(OpenNOWSpacing.xl)
-          .padding(proxy.safeAreaInsets)
+          .padding(.horizontal, OpenNOWSpacing.lg)
+          .padding(.vertical, OpenNOWSpacing.xl)
+          .padding(safeArea)
           .frame(maxWidth: .infinity)
           .frame(minHeight: proxy.size.height)
         }
         #if os(iOS)
           .scrollBounceBehavior(.basedOnSize)
         #endif
+        .accessibilityHidden(cancelConfirmationVisible)
+
+        if cancelConfirmationVisible {
+          cancelConfirmation
+            .transition(.opacity)
+            .zIndex(1)
+        }
       }
+      .frame(width: proxy.size.width, height: proxy.size.height)
+      .background(NativeStreamSafeAreaReader(insets: $safeArea).accessibilityHidden(true))
     }
+    .ignoresSafeArea(edges: coversBottomBar ? .all : [.top, .leading, .trailing])
     .environment(\.colorScheme, .dark)
   }
 
-  private var ignoredBackgroundEdges: Edge.Set {
-    coversBottomBar ? .all : [.top, .leading, .trailing]
-  }
+  // MARK: Panels
 
   private func queueStatusPanel(isWide: Bool) -> some View {
-    let layout = isWide
-      ? AnyLayout(HStackLayout(alignment: .center, spacing: OpenNOWSpacing.xxl))
-      : AnyLayout(VStackLayout(spacing: OpenNOWSpacing.xl))
-    return layout {
-      VStack(spacing: OpenNOWSpacing.md) {
-        queueGameArtwork
-        gameHeading
-      }
-      .frame(maxWidth: isWide ? 260 : .infinity)
+    Group {
+      if isWide {
+        HStack(alignment: .top, spacing: OpenNOWSpacing.xxl) {
+          VStack(alignment: .leading, spacing: 18) {
+            header
+            statusBlock
+            QueueLaunchStepsView(current: QueueLaunchStep.current(for: store.activeSession))
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
 
-      queueDetails(compact: isWide)
-        .frame(maxWidth: 430)
-    }
-    .frame(maxWidth: isWide ? 780 : 540)
-  }
-
-  private func queueAdPanel(ad: SessionAdInfo, isWide: Bool) -> some View {
-    let layout = isWide
-      ? AnyLayout(HStackLayout(alignment: .center, spacing: OpenNOWSpacing.lg))
-      : AnyLayout(VStackLayout(spacing: OpenNOWSpacing.lg))
-    return layout {
-      QueueAdPlayerCard(ad: ad, compact: isWide)
-        .environmentObject(store)
-
-      VStack(spacing: OpenNOWSpacing.md) {
-        gameHeading
-        queueDetails(compact: true)
-      }
-      .frame(maxWidth: isWide ? 300 : .infinity)
-    }
-    .padding(OpenNOWSpacing.lg)
-    .openNowCard(radius: OpenNOWRadius.xl, bordered: true)
-    .frame(maxWidth: isWide ? 900 : 620)
-  }
-
-  private var gameHeading: some View {
-    Text(store.activeSession?.game.title ?? "Starting stream")
-      .font(.title3.weight(.bold))
-      .foregroundStyle(OpenNOWPalette.textPrimary)
-      .fixedSize(horizontal: false, vertical: true)
-      .multilineTextAlignment(.center)
-  }
-
-  private func queueDetails(compact: Bool) -> some View {
-    VStack(spacing: compact ? OpenNOWSpacing.sm : OpenNOWSpacing.lg) {
-      AndroidQueueStatusText(text: queueStatusText, position: visibleQueuePosition, compact: compact)
-      if visibleQueuePosition != nil {
-        QueueTrendStrip(trend: store.queueTrend)
-      }
-
-      if isPastQueue {
-        SessionSetupProgressView()
+          VStack(alignment: .leading, spacing: 18) {
+            rigAndWait
+            footer
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+        }
       } else {
-        OscillatingQueueProgressView()
+        VStack(alignment: .leading, spacing: 18) {
+          header
+          statusBlock
+          QueueLaunchStepsView(current: QueueLaunchStep.current(for: store.activeSession))
+          rigAndWait
+          footer
+        }
       }
-
-      if let message = queueAdNotice {
-        Label(message, systemImage: "info.circle")
-          .font(OpenNOWFont.rowFootnote)
-          .foregroundStyle(OpenNOWPalette.statusNotice)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-
-      actionButtons
-      queueError
     }
+    .padding(OpenNOWSpacing.xl)
+    .openNowGlass(radius: OpenNOWRadius.glass, strong: true)
+    .frame(maxWidth: isWide ? 820 : 540)
     .animation(reduceMotion ? nil : OpenNOWMotion.standard, value: isPastQueue)
   }
 
-  private var queueGameArtwork: some View {
-    ZStack {
-      if let game = store.activeSession?.game {
-        GameArtworkView(
-          game: game,
-          iconSize: 52,
-          role: .queue
-        )
+  private func queueAdPanel(ad: SessionAdInfo, isWide: Bool) -> some View {
+    Group {
+      if isWide {
+        HStack(alignment: .center, spacing: OpenNOWSpacing.xl) {
+          QueueAdPlayerCard(ad: ad, compact: true)
+            .environmentObject(store)
+          VStack(alignment: .leading, spacing: 14) {
+            header
+            statusBlock
+            footer
+          }
+          .frame(maxWidth: 300, alignment: .leading)
+        }
       } else {
-        BrandLogoView(size: 64)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(.regularMaterial)
+        VStack(alignment: .leading, spacing: 14) {
+          header
+          QueueAdPlayerCard(ad: ad)
+            .environmentObject(store)
+          statusBlock
+          footer
+        }
       }
     }
-    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-    .frame(maxWidth: 220)
-    .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.lg, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: OpenNOWRadius.lg, style: .continuous)
-        .stroke(Color.white.opacity(0.1), lineWidth: 1)
-    )
+    .padding(OpenNOWSpacing.xl)
+    .openNowGlass(radius: OpenNOWRadius.glass, strong: true)
+    .frame(maxWidth: isWide ? 900 : 620)
+  }
+
+  // MARK: Pieces
+
+  /// Art, the STARTING overline with the position chip, and the title.
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 8) {
+          startingOverline
+          Spacer(minLength: 8)
+          positionChip
+        }
+        VStack(alignment: .leading, spacing: 8) {
+          startingOverline
+          positionChip
+        }
+      }
+
+      HStack(spacing: 14) {
+        if let game = store.activeSession?.game {
+          GameArtworkView(game: game, iconSize: 22, role: .queue)
+            .frame(width: 52, height: 52)
+            .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous))
+            .overlay(
+              RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
+                .strokeBorder(theme.seam, lineWidth: 1)
+            )
+            .accessibilityHidden(true)
+        } else {
+          BrandLogoView(size: 36)
+            .frame(width: 52, height: 52)
+            .background(theme.raised, in: RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous))
+            .accessibilityHidden(true)
+        }
+
+        Text(store.activeSession?.game.title ?? "Starting stream")
+          .font(Font.openNow.sheetTitle)
+          .tracking(OpenNOWTracking.sheetTitle)
+          .foregroundStyle(theme.label)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityAddTraits(.isHeader)
+      }
+    }
+  }
+
+  private var startingOverline: some View {
+    Text("STARTING")
+      .openNowOverline()
+      .foregroundStyle(theme.focus)
+  }
+
+  @ViewBuilder private var positionChip: some View {
+    if let position = visibleQueuePosition {
+      QueuePositionChip(position: position)
+    }
+  }
+
+  /// The status line, the queue trend and any ad notice.
+  private var statusBlock: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      AndroidQueueStatusText(text: queueStatusText, position: visibleQueuePosition)
+      if visibleQueuePosition != nil {
+        QueueTrendStrip(trend: store.queueTrend)
+      }
+      if let message = queueAdNotice {
+        Label(message, systemImage: "info.circle")
+          .font(Font.openNow.caption)
+          .foregroundStyle(theme.warningText)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  @ViewBuilder private var rigAndWait: some View {
+    let rows = rigRows
+    if !rows.isEmpty {
+      QueueRigPanel(rows: rows)
+    }
+    if let startedAt = store.activeSession?.startedAt {
+      QueueWaitedText(since: startedAt)
+    }
+  }
+
+  private var footer: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      actionButtons
+      queueError
+    }
   }
 
   private var actionButtons: some View {
@@ -182,15 +269,18 @@ struct StreamLoadingView: View {
         store.minimizeQueueOverlay()
       } label: {
         Text("Minimize")
+          .frame(maxWidth: .infinity)
       }
       .accessibilityHint("Keep waiting while browsing OpenNOW")
 
       Button(role: .destructive) {
-        Haptics.medium()
-        Task { await store.endSession() }
+        Haptics.light()
+        presentCancelConfirmation()
       } label: {
         Text("Cancel")
+          .frame(maxWidth: .infinity)
       }
+      .accessibilityHint("Asks before ending the session")
     }
     .buttonStyle(QueueActionButtonStyle())
   }
@@ -198,29 +288,130 @@ struct StreamLoadingView: View {
   @ViewBuilder private var queueError: some View {
     if let error = store.sessionError, !error.isEmpty {
       Text(error)
-        .font(.footnote)
-        .foregroundStyle(OpenNOWPalette.statusPoor)
-        .multilineTextAlignment(.center)
-        .padding(.top, 12)
+        .font(Font.openNow.caption)
+        .foregroundStyle(theme.dangerText)
+        .fixedSize(horizontal: false, vertical: true)
     }
   }
 
+  // MARK: Cancel confirmation
+
+  private func presentCancelConfirmation() {
+    withAnimation(OpenNOWMotionToken.sheetIn.animation(reduceMotion: reduceMotion)) {
+      cancelConfirmationVisible = true
+    }
+  }
+
+  private func keepWaiting() {
+    withAnimation(OpenNOWMotionToken.sheetOut.animation(reduceMotion: reduceMotion)) {
+      cancelConfirmationVisible = false
+    }
+  }
+
+  private func confirmCancel() {
+    Haptics.medium()
+    cancelConfirmationVisible = false
+    Task { await store.endSession() }
+  }
+
+  /// Desktop's `DesktopStreamExitConfirm` with its queue copy (§8).
+  private var cancelConfirmation: some View {
+    ZStack {
+      theme.modalScrim
+        .contentShape(Rectangle())
+        .onTapGesture { keepWaiting() }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+
+      ViewThatFits(in: .vertical) {
+        cancelConfirmationCard
+        ScrollView {
+          cancelConfirmationCard
+            .padding(.vertical, 12)
+        }
+      }
+      .padding(.horizontal, 24)
+      .padding(.vertical, 12)
+      .padding(safeArea)
+    }
+    .onAppear { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+  }
+
+  private var cancelConfirmationCard: some View {
+    OpenNOWConfirmCard(
+      eyebrow: "END SESSION",
+      title: "End this cloud session?",
+      message: "Your session request will be cancelled and you will leave the queue."
+    ) {
+      Button { keepWaiting() } label: { OpenNOWConfirmButtonLabel("Keep waiting") }
+        .buttonStyle(.openNowPrimary)
+    } confirm: {
+      Button(role: .destructive) { confirmCancel() } label: { OpenNOWConfirmButtonLabel("End session") }
+        .buttonStyle(.openNowDanger)
+    }
+    .accessibilityAction(.escape) { keepWaiting() }
+  }
 }
 
+/// Minimize and Cancel: a capsule as tall as a touch target needs and no wider than its title.
+/// Cancel (`.destructive`) takes the danger colours.
 struct QueueActionButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    QueueActionButtonBody(configuration: configuration)
+  }
+}
+
+private struct QueueActionButtonBody: View {
+  let configuration: ButtonStyleConfiguration
   @Environment(\.openNowTheme) private var theme
 
-  func makeBody(configuration: Configuration) -> some View {
-    let tint = configuration.role == .destructive ? Color.red : theme.focus
+  private var isDestructive: Bool { configuration.role == .destructive }
+
+  var body: some View {
+    let pressed = configuration.isPressed
     configuration.label
-      .font(.subheadline.weight(.medium))
-      .foregroundStyle(tint)
-      .padding(.horizontal, 14)
-      .padding(.vertical, 7)
-      .background(tint.opacity(configuration.isPressed ? 0.24 : 0.12),
-                  in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+      .font(Font.openNow.button)
+      .foregroundStyle(isDestructive ? theme.dangerText : theme.label)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 18)
+      .padding(.vertical, 8)
       .frame(minWidth: OpenNOWSpacing.hitTarget, minHeight: OpenNOWSpacing.hitTarget)
-      .contentShape(Rectangle())
+      .background(
+        isDestructive ? theme.coral.opacity(pressed ? 0.16 : 0.08) : pressed ? theme.raisedStrong : theme.raised,
+        in: Capsule()
+      )
+      .overlay(Capsule().strokeBorder(isDestructive ? theme.coral.opacity(0.32) : theme.raisedStrong, lineWidth: 1))
+      .contentShape(Capsule())
+      .openNowInteractive(Capsule(), isPressed: pressed)
+  }
+}
+
+/// "#12 in queue", in the tone of desktop's launch status chip.
+private struct QueuePositionChip: View {
+  let position: Int
+  @Environment(\.openNowTheme) private var theme
+
+  var body: some View {
+    HStack(spacing: 7) {
+      Circle()
+        .fill(theme.focus)
+        .frame(width: 7, height: 7)
+      Text("#\(position) in queue")
+        .font(Font.openNow.monoSubtitle)
+        .textCase(.uppercase)
+        .tracking(OpenNOWTracking.monoSubtitle)
+        .lineLimit(1)
+        .monospacedDigit()
+    }
+    .foregroundStyle(theme.focus)
+    .padding(.horizontal, 12)
+    .frame(minHeight: 28)
+    .background(theme.focus.opacity(0.12), in: Capsule())
+    .overlay(Capsule().strokeBorder(theme.focus.opacity(0.5), lineWidth: 1))
+    .fixedSize()
+    .openNowChromeText()
+    // The status line beside it already reads "Queue position N".
+    .accessibilityHidden(true)
   }
 }
 
@@ -235,11 +426,11 @@ private struct QueueTrendStrip: View {
       let supportLine = trend.supportLine(now: context.date)
       if let supportLine {
         Text(supportLine)
-          .font(.footnote.weight(.medium))
+          .font(Font.openNow.caption)
           .foregroundStyle(tint(now: context.date))
           .monospacedDigit()
-          .multilineTextAlignment(.center)
-          .frame(maxWidth: .infinity)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
           .accessibilityElement(children: .ignore)
           .accessibilityLabel("Queue trend")
           .accessibilityValue(supportLine)
@@ -253,9 +444,9 @@ private struct QueueTrendStrip: View {
   private func tint(now: Date) -> Color {
     switch trend.trend(now: now) {
     case .moving: return theme.focus
-    case .holding: return OpenNOWPalette.statusFair
-    case .slipped: return OpenNOWPalette.statusPoor
-    case .unknown: return .secondary
+    case .holding: return theme.warningText
+    case .slipped: return theme.dangerText
+    case .unknown: return theme.textMuted
     }
   }
 }
@@ -281,6 +472,7 @@ private struct AdVideoView: UIViewControllerRepresentable {
 private struct QueueAdPlayerCard: View {
   @EnvironmentObject private var store: OpenNOWStore
   @Environment(\.openURL) private var openURL
+  @Environment(\.openNowTheme) private var theme
   let ad: SessionAdInfo
   var compact = false
 
@@ -301,10 +493,11 @@ private struct QueueAdPlayerCard: View {
       VStack(alignment: .leading, spacing: compact ? 7 : 10) {
         HStack(spacing: 8) {
           Image(systemName: "play.rectangle.fill")
-            .foregroundStyle(.orange)
+            .foregroundStyle(theme.warningText)
+            .accessibilityHidden(true)
           Text("Advertisement")
-            .font(OpenNOWFont.overline)
-            .foregroundStyle(.secondary)
+            .openNowOverline()
+            .foregroundStyle(theme.textMuted)
 
           Spacer(minLength: 8)
 
@@ -312,12 +505,12 @@ private struct QueueAdPlayerCard: View {
             isShowingReportConfirmation = true
           } label: {
             Label("Report Ad", systemImage: "exclamationmark.bubble")
-              .font((compact ? Font.caption2 : Font.caption).weight(.semibold))
+              .font(Font.openNow.small)
               .lineLimit(1)
               .minimumHitTarget()
           }
           .buttonStyle(.plain)
-          .foregroundStyle(.secondary)
+          .foregroundStyle(theme.textMuted)
           .accessibilityHint("Opens NVIDIA Support after confirmation")
         }
 
@@ -326,7 +519,7 @@ private struct QueueAdPlayerCard: View {
             ZStack(alignment: .bottom) {
               AdVideoView(player: player)
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous))
 
               HStack {
                 Button {
@@ -337,10 +530,11 @@ private struct QueueAdPlayerCard: View {
                   }
                 } label: {
                   Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(theme.mediaForeground)
                     .frame(width: OpenNOWSpacing.hitTarget, height: OpenNOWSpacing.hitTarget)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(theme.shell.opacity(0.72), in: Circle())
+                    .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
                 }
                 .accessibilityLabel(isPlaying ? "Pause ad" : "Play ad")
 
@@ -350,10 +544,11 @@ private struct QueueAdPlayerCard: View {
                   toggleMute()
                 } label: {
                   Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.white)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(theme.mediaForeground)
                     .frame(width: OpenNOWSpacing.hitTarget, height: OpenNOWSpacing.hitTarget)
-                    .background(.ultraThinMaterial, in: Circle())
+                    .background(theme.shell.opacity(0.72), in: Circle())
+                    .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
                 }
                 .accessibilityLabel(isMuted ? "Unmute ad" : "Mute ad")
               }
@@ -373,17 +568,18 @@ private struct QueueAdPlayerCard: View {
               teardownPlayer()
             }
           } else {
-            RoundedRectangle(cornerRadius: 12)
-              .fill(Color.secondary.opacity(0.15))
+            RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
+              .fill(theme.raised)
               .frame(height: 150)
               .overlay(
                 VStack(spacing: 6) {
                   Image(systemName: "video.slash.fill")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(theme.textMuted)
+                    .accessibilityHidden(true)
                   Text("Ad media unavailable")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Font.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
                 }
               )
           }
@@ -391,19 +587,19 @@ private struct QueueAdPlayerCard: View {
 
         if let message = store.effectiveAdState?.message, !message.isEmpty {
           Text(message)
-            .font(compact ? .caption2 : .caption)
-            .foregroundStyle(.secondary)
+            .font(compact ? Font.openNow.small : Font.openNow.caption)
+            .foregroundStyle(theme.textMuted)
             .lineLimit(compact ? 2 : nil)
             .minimumScaleFactor(0.82)
         }
       }
       .padding(compact ? 9 : 12)
       .background(
-        RoundedRectangle(cornerRadius: 14)
-          .fill(.regularMaterial)
+        RoundedRectangle(cornerRadius: OpenNOWRadius.panel, style: .continuous)
+          .fill(theme.raised)
           .overlay(
-            RoundedRectangle(cornerRadius: 14)
-              .stroke(.orange.opacity(0.28), lineWidth: 1)
+            RoundedRectangle(cornerRadius: OpenNOWRadius.panel, style: .continuous)
+              .strokeBorder(theme.warningText.opacity(0.28), lineWidth: 1)
           )
       )
       .frame(maxWidth: .infinity)
@@ -511,29 +707,4 @@ private struct QueueAdPlayerCard: View {
     player.isMuted = isMuted
   }
 
-}
-
-private struct StreamActionButtonStyleModifier: ViewModifier {
-  let tint: Color
-
-  func body(content: Content) -> some View {
-    content
-      .font(.subheadline.bold())
-      .foregroundStyle(tint)
-      .padding(.horizontal, 18)
-      .padding(.vertical, 11)
-      .frame(maxWidth: .infinity)
-      .background(
-        Capsule()
-          .fill(.regularMaterial)
-          .overlay(Capsule().fill(tint.opacity(0.10)))
-          .overlay(Capsule().stroke(tint.opacity(0.32), lineWidth: 1))
-      )
-  }
-}
-
-extension View {
-  fileprivate func streamActionButtonStyle(tint: Color = .primary) -> some View {
-    modifier(StreamActionButtonStyleModifier(tint: tint))
-  }
 }

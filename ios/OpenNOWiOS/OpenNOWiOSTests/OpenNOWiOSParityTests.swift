@@ -8991,3 +8991,131 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(coordinator.showStatsOverlay, !before)
     }
 }
+
+// MARK: - Queue and loading
+
+extension OpenNOWiOSParityTests {
+    private static func makeQueueSession(status: Int, position: Int?, seatSetupStep: Int?,
+                                         gpuType: String? = nil, zone: String = "NP-DAL-01") -> ActiveSession {
+        ActiveSession(
+            id: "queue", game: makeGame(title: "Queue", controls: []), startedAt: Date(timeIntervalSince1970: 1_000_000),
+            status: status,
+            queuePosition: position, seatSetupStep: seatSetupStep, serverIp: nil, mediaIp: nil, mediaPort: 0,
+            signalingServer: nil, signalingUrl: nil, iceServers: [], zone: zone,
+            streamingBaseUrl: "https://example.invalid", clientId: "client", deviceId: "device", adState: nil,
+            gpuType: gpuType)
+    }
+
+    func testQueueStepsFromSessionState() {
+        XCTAssertEqual(QueueLaunchStep.current(for: nil), .requested, "no session yet: the request is in flight")
+        // Status 1 is the queue, including seat setup step 1 and a position.
+        XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 1, position: 12, seatSetupStep: 1)),
+                       .waitingForRig)
+        XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 1, position: nil, seatSetupStep: nil)),
+                       .waitingForRig)
+        XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 1, position: 1, seatSetupStep: 1)),
+                       .waitingForRig)
+        // Past the queue, the seat setup step says the rig is being set up.
+        for step in 3...5 {
+            XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 1, position: 0, seatSetupStep: step)),
+                           .settingUpRig, "seat setup step \(step)")
+        }
+        XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 2, position: nil, seatSetupStep: 4)),
+                       .settingUpRig)
+        XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 2, position: nil, seatSetupStep: nil)),
+                       .settingUpRig)
+        XCTAssertEqual(QueueLaunchStep.current(for: Self.makeQueueSession(status: 3, position: nil, seatSetupStep: nil)),
+                       .connecting)
+
+        // Desktop's wording, which turns into the outcome once a step is done.
+        XCTAssertEqual(QueueLaunchStep.allCases.map { $0.label(isDone: false) },
+                       ["Session requested", "Waiting for a rig", "Setting up the rig", "Connecting the stream"])
+        XCTAssertEqual(QueueLaunchStep.waitingForRig.label(isDone: true), "Got a rig")
+        XCTAssertEqual(QueueLaunchStep.settingUpRig.label(isDone: true), "Rig is set up")
+    }
+
+    func testQueueRigRowsShowOnlyReportedValues() {
+        let settings = AppSettings.default
+        XCTAssertEqual(QueueRigRow.rows(for: nil, settings: settings, membershipTier: nil), [])
+
+        let withoutGPU = QueueRigRow.rows(
+            for: Self.makeQueueSession(status: 1, position: 3, seatSetupStep: 1), settings: settings, membershipTier: nil)
+        XCTAssertEqual(withoutGPU.map(\.label), ["Zone", "Requested"], "no GPU row without a reported GPU")
+        XCTAssertEqual(withoutGPU.first?.value, "NP-DAL-01")
+        let requested = GameDetailsLaunchRequests(settings: settings, membershipTier: nil, regions: []).picture
+        XCTAssertEqual(withoutGPU.last?.value, requested)
+
+        let withGPU = QueueRigRow.rows(
+            for: Self.makeQueueSession(status: 2, position: nil, seatSetupStep: 4, gpuType: "RTX 4080", zone: " "),
+            settings: settings, membershipTier: nil)
+        XCTAssertEqual(withGPU.map(\.label), ["GPU", "Requested"], "an empty zone is hidden, never invented")
+        XCTAssertEqual(withGPU.first?.value, "RTX 4080")
+    }
+
+    func testQueueWaitedClockMatchesDesktop() {
+        XCTAssertEqual(QueueWaitedText.clock(0), "00:00")
+        XCTAssertEqual(QueueWaitedText.clock(65), "01:05")
+        XCTAssertEqual(QueueWaitedText.clock(3_599), "59:59")
+        XCTAssertEqual(QueueWaitedText.clock(3_725), "1:02:05")
+        XCTAssertEqual(QueueWaitedText.clock(-4), "00:00")
+        let start = Date(timeIntervalSinceReferenceDate: 1_000)
+        XCTAssertEqual(QueueWaitedText.seconds(since: start, now: start.addingTimeInterval(90.9)), 90)
+        XCTAssertEqual(QueueWaitedText.seconds(since: start, now: start.addingTimeInterval(-5)), 0)
+    }
+
+    @MainActor
+    func testQueueCancelAlwaysConfirms() async throws {
+        let store = OpenNOWStore()
+        store.installDebugQueuePreview(position: 12)
+        let view = StreamLoadingView(coversBottomBar: true).environmentObject(store).openNowTheme(store.settings)
+        let (window, host) = try hostInWindow(view)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 400_000_000)
+
+        func element(_ label: String) -> NSObject? {
+            accessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
+        }
+        var labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        for label in ["Session requested", "Waiting for a rig", "Queue position 12"] {
+            XCTAssertTrue(labels.contains(label), "\(label) missing: \(labels)")
+        }
+
+        // Cancel only asks, with desktop's queue copy, and ends nothing.
+        XCTAssertTrue(try XCTUnwrap(element("Cancel")).accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        XCTAssertTrue(labels.contains("End this cloud session?"), "\(labels)")
+        XCTAssertTrue(labels.contains("Your session request will be cancelled and you will leave the queue."))
+        XCTAssertFalse(labels.contains("Minimize"), "the queue is hidden from VoiceOver behind the card: \(labels)")
+        XCTAssertEqual(store.activeSession?.id, "debug-queue-preview")
+
+        let keepWaiting = try XCTUnwrap(element("Keep waiting"))
+        let end = try XCTUnwrap(element("End session"))
+        XCTAssertEqual(keepWaiting.accessibilityFrame.height, end.accessibilityFrame.height, accuracy: 0.5,
+                       "desktop's two buttons are one height")
+        XCTAssertGreaterThanOrEqual(end.accessibilityFrame.height, 44)
+
+        // Keep waiting closes the card and leaves the session alone.
+        XCTAssertTrue(keepWaiting.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        XCTAssertFalse(labels.contains("End this cloud session?"), "\(labels)")
+        XCTAssertTrue(labels.contains("Minimize"))
+        XCTAssertEqual(store.activeSession?.id, "debug-queue-preview")
+    }
+
+    @MainActor
+    func testEndSessionConfirmationButtonsShareOneHeight() async throws {
+        for size in [DynamicTypeSize.large, .accessibility3] {
+            let coordinator = makeDrawerCoordinator()
+            let (window, host) = try await hostDrawer(coordinator, size: size)
+            defer { window.isHidden = true; window.rootViewController = nil }
+            XCTAssertTrue(try XCTUnwrap(drawerElement("End session…", in: host)).accessibilityActivate())
+            try await Task.sleep(nanoseconds: 400_000_000)
+            let keep = try XCTUnwrap(drawerElement("Keep playing", in: host)).accessibilityFrame
+            let end = try XCTUnwrap(drawerElement("End session", in: host)).accessibilityFrame
+            XCTAssertEqual(keep.height, end.height, accuracy: 0.5, "at \(size): \(keep) vs \(end)")
+            XCTAssertGreaterThanOrEqual(end.height, 48 - 0.5, "at \(size)")
+        }
+    }
+}
