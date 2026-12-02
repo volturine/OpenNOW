@@ -8637,3 +8637,189 @@ extension OpenNOWiOSParityTests {
         XCTAssertNil(GameDetailsOwnership.of(unknown, launcherCount: 1, gameInLibrary: false))
     }
 }
+
+// MARK: - In-stream drawer
+
+extension OpenNOWiOSParityTests {
+    @MainActor
+    private func makeDrawerCoordinator(onClose: @escaping () -> Void = {},
+                                       onEndSession: @escaping () -> Void = {}) -> NativeStreamCoordinator {
+        NativeStreamCoordinator(
+            session: Self.makeActiveSession(game: Self.makeGame(title: "Drawer", controls: []), status: 3),
+            settings: .default, membershipTier: "ULTIMATE", sessionHistory: nil,
+            onTouchLayoutChange: { _, _ in }, onStreamerPreferencesChange: { _ in },
+            onStreamSharpeningChange: { _, _ in }, onFingerMouseEnabledChange: { _ in },
+            onPhoneRumbleFallbackChange: { _ in }, onStreamTutorialCompleted: {},
+            onControllerTouchPromptDismissed: {}, onStatsOverlayChange: { _ in },
+            onTransportStable: {}, onSelectedVideoProfileRetry: { _ in }, onRuntimeSample: { _ in },
+            onSettingsChange: { _ in }, onBuildBugReportDeck: { BugReportPreflightDeck() },
+            onSubmitBugReport: { _, _ in .failure(BugReportError.invalid("Test")) },
+            onClose: onClose, onRetry: nil, onEndSession: onEndSession)
+    }
+
+    @MainActor
+    private func hostDrawer(_ coordinator: NativeStreamCoordinator, size: DynamicTypeSize,
+                            page: NativeStreamControlsPanel.Tab = .quick) async throws
+        -> (UIWindow, UIHostingController<AnyView>) {
+        let drawer = AnyView(NativeStreamControlsPanel(coordinator: coordinator, initialPage: page)
+            .dynamicTypeSize(size)
+            .openNowTheme(AppSettings.default))
+        // iPhone 17 Pro in landscape, where streaming always runs.
+        let (window, host) = try hostInWindow(drawer, size: CGSize(width: 874, height: 402))
+        try await Task.sleep(nanoseconds: 400_000_000)
+        return (window, host)
+    }
+
+    @MainActor
+    private func drawerElement(_ label: String, in host: UIViewController) -> NSObject? {
+        accessibilityElements(in: host.view).first { $0.accessibilityLabel == label }
+    }
+
+    func testDrawerWidthIsMinOfFourHundredAndFortySixPercent() {
+        XCTAssertEqual(NativeStreamControlsPanel.drawerWidth(forScreenWidth: 874), 400)
+        XCTAssertEqual(NativeStreamControlsPanel.drawerWidth(forScreenWidth: 1366), 400)
+        XCTAssertEqual(NativeStreamControlsPanel.drawerWidth(forScreenWidth: 800), 368, accuracy: 0.001)
+        // A narrow window keeps a usable drawer instead of 46 % of almost nothing.
+        XCTAssertEqual(NativeStreamControlsPanel.drawerWidth(forScreenWidth: 320), 300)
+    }
+
+    @MainActor
+    func testDrawerFooterAlwaysReachable() async throws {
+        for size in [DynamicTypeSize.large, .accessibility3, .accessibility5] {
+            for page in [NativeStreamControlsPanel.Tab.quick, .touch] {
+                let coordinator = makeDrawerCoordinator()
+                let (window, host) = try await hostDrawer(coordinator, size: size, page: page)
+                defer { window.isHidden = true; window.rootViewController = nil }
+                for label in ["Leave stream", "End session…"] {
+                    let button = try XCTUnwrap(drawerElement(label, in: host), "\(label) missing at \(size), \(page)")
+                    let frame = button.accessibilityFrame
+                    XCTAssertTrue(window.bounds.contains(frame),
+                                  "\(label) must be on screen without scrolling at \(size), \(page): \(frame)")
+                    XCTAssertGreaterThanOrEqual(frame.height, 48 - 0.5, "\(label) at \(size)")
+                    XCTAssertGreaterThanOrEqual(frame.width, 48 - 0.5, "\(label) at \(size)")
+                }
+                if page == .quick {
+                    let back = try XCTUnwrap(drawerElement("Back to game", in: host))
+                    XCTAssertGreaterThanOrEqual(back.accessibilityFrame.height, 48 - 0.5)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testDrawerRootTargetsAreAtLeastFortyEightPoints() async throws {
+        let coordinator = makeDrawerCoordinator()
+        let (window, host) = try await hostDrawer(coordinator, size: .large)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let labels = ["Back to game", "Audio", "Stats", "Touch pad", "Immersive", "Stay awake",
+                      "Keyboard", "Escape", "Enter", "Delete", "Stream", "Picture", "Controller", "Touch",
+                      "Mouse", "Report a problem", "Leave stream", "End session…"]
+        let elements = accessibilityElements(in: host.view)
+        for label in labels {
+            let element = try XCTUnwrap(elements.first { ($0.accessibilityLabel ?? "").hasPrefix(label) },
+                                        "\(label) missing: \(elements.compactMap(\.accessibilityLabel))")
+            XCTAssertGreaterThanOrEqual(element.accessibilityFrame.height, 48 - 0.5, label)
+            XCTAssertGreaterThanOrEqual(element.accessibilityFrame.width, 48 - 0.5, label)
+        }
+        // The old 34 pt header pills are gone.
+        for removed in ["Exit", "Done", "Expand controls", "Collapse controls"] {
+            XCTAssertNil(drawerElement(removed, in: host), "\(removed) should be removed")
+        }
+    }
+
+    @MainActor
+    func testEndSessionRequiresConfirmation() async throws {
+        var ended = 0
+        var closed = 0
+        let coordinator = makeDrawerCoordinator(onClose: { closed += 1 }, onEndSession: { ended += 1 })
+        let (window, host) = try await hostDrawer(coordinator, size: .large)
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        // End session… only asks, with desktop's copy.
+        XCTAssertTrue(try XCTUnwrap(drawerElement("End session…", in: host)).accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(ended, 0)
+        var labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        XCTAssertTrue(labels.contains("End this cloud session?"), "\(labels)")
+        XCTAssertTrue(labels.contains("Your game will close on the remote rig. This session cannot be resumed after it ends."))
+        XCTAssertTrue(labels.contains("Keep playing"))
+        XCTAssertFalse(labels.contains("Back to game"), "the drawer is hidden from VoiceOver behind the card: \(labels)")
+
+        // Keep playing cancels without ending anything.
+        XCTAssertTrue(try XCTUnwrap(drawerElement("Keep playing", in: host)).accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        XCTAssertFalse(labels.contains("End this cloud session?"), "\(labels)")
+        XCTAssertEqual(ended, 0)
+
+        // Confirming ends the session once, and is not the same as leaving.
+        XCTAssertTrue(try XCTUnwrap(drawerElement("End session…", in: host)).accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        let confirm = try XCTUnwrap(drawerElement("End session", in: host))
+        XCTAssertGreaterThanOrEqual(confirm.accessibilityFrame.height, 48 - 0.5)
+        XCTAssertTrue(confirm.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(ended, 1)
+        XCTAssertEqual(closed, 0)
+    }
+
+    @MainActor
+    func testLeaveStreamClosesWithoutEndingTheSession() async throws {
+        var ended = 0
+        var closed = 0
+        let coordinator = makeDrawerCoordinator(onClose: { closed += 1 }, onEndSession: { ended += 1 })
+        let (window, host) = try await hostDrawer(coordinator, size: .large)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        let leave = try XCTUnwrap(drawerElement("Leave stream", in: host))
+        XCTAssertEqual(leave.accessibilityHint, "The session keeps running. Rejoin from Home.")
+        XCTAssertTrue(leave.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(closed, 1)
+        XCTAssertEqual(ended, 0)
+    }
+
+    @MainActor
+    func testDrawerOpensSubPagesAndComesBack() async throws {
+        let coordinator = makeDrawerCoordinator()
+        let (window, host) = try await hostDrawer(coordinator, size: .large)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        XCTAssertTrue(try XCTUnwrap(drawerElement("Stats", in: host)).accessibilityTraits.contains(.button))
+        let statsRow = try XCTUnwrap(accessibilityElements(in: host.view).last { $0.accessibilityLabel == "Stats" })
+        XCTAssertTrue(statsRow.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNil(drawerElement("Back to game", in: host), "a sub-page replaces the root")
+        XCTAssertNotNil(drawerElement("Leave stream", in: host), "the footer stays on sub-pages")
+        let back = try XCTUnwrap(drawerElement("Back", in: host))
+        XCTAssertGreaterThanOrEqual(back.accessibilityFrame.width, 48 - 0.5)
+        XCTAssertGreaterThanOrEqual(back.accessibilityFrame.height, 48 - 0.5)
+        XCTAssertTrue(back.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNotNil(drawerElement("Back to game", in: host))
+    }
+
+    @MainActor
+    func testControllerBackLeavesSubPageThenClosesDrawer() async throws {
+        let coordinator = makeDrawerCoordinator()
+        coordinator.controlsPanelVisible = true
+        let (window, host) = try await hostDrawer(coordinator, size: .large, page: .mouse)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        XCTAssertNil(drawerElement("Back to game", in: host))
+        coordinator.controllerHUDInput = NativeStreamControllerHUDInput(command: .back)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNotNil(drawerElement("Back to game", in: host), "B returns to the drawer root first")
+        XCTAssertTrue(coordinator.controlsPanelVisible)
+
+        // With the confirmation open, B cancels it rather than closing the drawer.
+        XCTAssertTrue(try XCTUnwrap(drawerElement("End session…", in: host)).accessibilityActivate())
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNotNil(drawerElement("Keep playing", in: host))
+        coordinator.controllerHUDInput = NativeStreamControllerHUDInput(command: .back)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertNil(drawerElement("Keep playing", in: host))
+        XCTAssertTrue(coordinator.controlsPanelVisible)
+
+        coordinator.controllerHUDInput = NativeStreamControllerHUDInput(command: .back)
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertFalse(coordinator.controlsPanelVisible, "B on the root closes the drawer")
+    }
+}

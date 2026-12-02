@@ -894,6 +894,13 @@ struct MainTabView: View {
                 store.rollBackUnconfirmedInStreamQualityChange()
                 store.dismissStreamer()
             },
+            onEndSession: {
+                // The drawer's End session…, after its confirmation: the cloud session ends too.
+                presentedStreamerSession = nil
+                streamerAutoRetryCount = 0
+                store.rollBackUnconfirmedInStreamQualityChange()
+                Task { await store.endSession() }
+            },
             onRetry: streamerAutoRetryCount < Self.maxStreamerAutoRetries ? {
                 presentedStreamerSession = nil
                 streamerAutoRetryCount += 1

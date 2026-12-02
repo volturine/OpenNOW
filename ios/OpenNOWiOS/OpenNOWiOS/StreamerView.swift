@@ -653,8 +653,8 @@ fileprivate enum NativeStreamInputModePrompt: String, Identifiable, Equatable {
 struct StreamerView: View {
     #if os(iOS) && canImport(WebRTC)
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var coordinator: NativeStreamCoordinator
-    @State private var controlsPanelExpanded = false
     @State private var streamControlsRevealed = false
 
     private var streamChromeHidden: Bool {
@@ -686,6 +686,7 @@ struct StreamerView: View {
             .failure(BugReportError.invalid("Bug reporting isn't available in this build."))
         },
         onClose: @escaping () -> Void,
+        onEndSession: (() -> Void)? = nil,
         onRetry: (() -> Void)? = nil,
         onReopen: (() -> Void)? = nil,
         onVideoRequest: ((String, Int) -> Void)? = nil
@@ -715,7 +716,8 @@ struct StreamerView: View {
                 onClose: onClose,
                 onRetry: onRetry,
                 onReopen: onReopen,
-                onVideoRequest: onVideoRequest
+                onVideoRequest: onVideoRequest,
+                onEndSession: onEndSession
             )
         )
         _ = onNativeFallbackRequiresFreshEndpoint
@@ -831,18 +833,9 @@ struct StreamerView: View {
                 }
 
                 if coordinator.controlsPanelVisible {
-                    Color.black.opacity(0.24)
-                        .ignoresSafeArea()
-                        .onTapGesture { coordinator.dismissControlsPanelFromBackdrop() }
-
-                    VStack {
-                        if !controlsPanelExpanded { Spacer() }
-                        NativeStreamControlsPanel(coordinator: coordinator, expanded: $controlsPanelExpanded)
-                            .frame(width: controlsPanelExpanded ? proxy.size.width : min(proxy.size.width * 0.94, 860),
-                                   height: controlsPanelExpanded ? proxy.size.height : min(proxy.size.height * 0.82, 720))
-                            .padding(.bottom, controlsPanelExpanded ? 0 : max(14, proxy.safeAreaInsets.bottom + 10))
-                    }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    // The drawer lays itself out against the safe area, with its own scrim.
+                    NativeStreamControlsPanel(coordinator: coordinator)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
                 }
 
                 if let sessionWarningText = coordinator.sessionWarningText {
@@ -880,9 +873,6 @@ struct StreamerView: View {
             }
             .onChangeCompat(of: proxy.size) { newSize in
                 coordinator.updateViewportSize(newSize)
-            }
-            .onChangeCompat(of: coordinator.controlsPanelVisible) { visible in
-                if !visible { controlsPanelExpanded = false }
             }
             .onChangeCompat(of: coordinator.liveSettings.hideStreamButtons) { _ in
                 streamControlsRevealed = false
@@ -971,10 +961,12 @@ struct StreamerView: View {
             .failure(BugReportError.invalid("Bug reporting isn't available in this build."))
         },
         onClose: @escaping () -> Void,
+        onEndSession: (() -> Void)? = nil,
         onRetry: (() -> Void)? = nil
     ) {
         self.session = session
         self.onClose = onClose
+        _ = onEndSession
         _ = settings
         _ = membershipTier
         _ = onTouchLayoutChange
@@ -1536,7 +1528,7 @@ private struct NativeStreamTutorialSheet: View {
 
                     Label("Use the sliders button at the top of the stream.", systemImage: "1.circle.fill")
                     Label("The stream keeps running while controls are open.", systemImage: "2.circle.fill")
-                    Label("Choose Done to return to gameplay.", systemImage: "3.circle.fill")
+                    Label("Choose Back to game to return to gameplay.", systemImage: "3.circle.fill")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(20)
@@ -1629,7 +1621,7 @@ private struct NativeStreamTutorialDoneCallout: View {
                 Text("Step 2 of 2")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(.tint)
-                Text("Choose Done above to return to your game.")
+                Text("Choose Back to game to return to your game.")
                     .font(.subheadline.weight(.semibold))
             }
             Spacer(minLength: 8)
@@ -1648,16 +1640,17 @@ private struct NativeStreamTutorialDoneCallout: View {
     }
 }
 
-/// S7 — the in-stream control centre.
+/// S7 — the in-stream drawer (redesign §6.6).
 ///
-/// Five pages rather than one long scroll. The single-column version the iOS build shipped with
-/// meant reaching the touch-layout sliders took a dozen swipes over a live game; grouping by task
-/// keeps every page to roughly one screen. The Main page carries only what you actually reach for
-/// mid-session — audio, stats, the session clock, the way out.
-private struct NativeStreamControlsPanel: View {
+/// A left drawer over the game, so the picture stays in view on the right. The root page holds
+/// what a player reaches for mid-session: back to the game, the five toggles and the keys to send.
+/// It lists the settings pages, which open inside the drawer and come back with B or the back
+/// button. The footer holds the two ways out and is pinned at every text size, so it can always be
+/// reached without scrolling. Below accessibility sizes the header and Back to game are pinned too.
+struct NativeStreamControlsPanel: View {
     @ObservedObject var coordinator: NativeStreamCoordinator
-    @Binding var expanded: Bool
-    @State private var tab: Tab
+    @State private var page: Tab
+    @State private var endConfirmationVisible = false
     @State private var keyboardText = ""
     @State private var keyboardPresented = false
     @State private var bugReportDeck: BugReportPreflightDeck?
@@ -1668,16 +1661,21 @@ private struct NativeStreamControlsPanel: View {
     @State private var draftResolution: String?
     @State private var draftFPS: Int?
     @StateObject private var controllerNavigator = NativeStreamControllerHUDNavigator()
+    /// The end-session confirmation has its own navigator, so the D-pad moves only between its
+    /// two buttons while it is open.
+    @StateObject private var confirmationNavigator = NativeStreamControllerHUDNavigator()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openNowTheme) private var theme
 
-    init(coordinator: NativeStreamCoordinator, expanded: Binding<Bool>, initialTab: Tab = .quick) {
+    init(coordinator: NativeStreamCoordinator, initialPage: Tab = .quick) {
         self.coordinator = coordinator
-        _expanded = expanded
-        _tab = State(initialValue: initialTab)
+        _page = State(initialValue: initialPage)
     }
 
-    /// One tab per thing a player comes here to do. Everything is one tap from the tab bar;
-    /// nothing is nested behind a second page.
+    /// The drawer's root (`quick`) and the settings pages it opens. The raw values are what
+    /// `--opennow-stream-controls-tab` accepts.
     enum Tab: String, CaseIterable, Identifiable {
         case quick
         case stream
@@ -1688,6 +1686,9 @@ private struct NativeStreamControlsPanel: View {
         case stats
 
         var id: String { rawValue }
+
+        /// The pages listed on the root, in order.
+        static let subPages: [Tab] = allCases.filter { $0 != .quick }
 
         var title: String {
             switch self {
@@ -1714,46 +1715,52 @@ private struct NativeStreamControlsPanel: View {
         }
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-            tabBar
+    /// `min(400, 46 %)` of the screen, but never so narrow that the rows stop fitting: a small
+    /// window (Slide Over, a narrow Stage Manager window) gets up to 300 pt instead.
+    static func drawerWidth(forScreenWidth width: CGFloat) -> CGFloat {
+        min(400, max(width * 0.46, min(300, width - 20)))
+    }
 
-            ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    switch tab {
-                    case .quick: quickTab
-                    case .stream: streamTab
-                    case .picture: pictureTab
-                    case .controller: controllerTab
-                    case .touch: touchTab
-                    case .mouse: mouseTab
-                    case .stats: statsTab
-                    }
+    private var pinsTop: Bool { !dynamicTypeSize.isAccessibilitySize }
+
+    var body: some View {
+        // Laid out inside the safe area, so the drawer starts at the leading inset (clear of the
+        // Dynamic Island) and runs the full safe height; only the scrims reach the screen edges.
+        GeometryReader { proxy in
+            let insets = proxy.safeAreaInsets
+            let screenWidth = proxy.size.width + insets.leading + insets.trailing
+            ZStack(alignment: .topLeading) {
+                scrim
+
+                drawer
+                    .frame(width: Self.drawerWidth(forScreenWidth: screenWidth))
+                    .frame(maxHeight: .infinity)
+                    // At least 10 pt from a screen edge that has no inset of its own.
+                    .padding(.leading, max(0, 10 - insets.leading))
+                    .padding(.top, max(0, 10 - insets.top))
+                    .padding(.bottom, max(0, 10 - insets.bottom))
+
+                if endConfirmationVisible {
+                    endConfirmation
+                        .transition(.opacity)
+                        .zIndex(1)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 14)
-                .transition(.opacity)
-                .id(tab)
             }
-            .scrollIndicators(.visible)
-            .clipped()
-            .onChange(of: controllerNavigator.selected) { selected in
-                if let selected { withAnimation { proxy.scrollTo(selected, anchor: .center) } }
-            }
-            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
-        .environment(\.controllerHUDNavigator, controllerNavigator)
-        .onPreferenceChange(NativeStreamHUDPositions.self) { controllerNavigator.updatePositions($0) }
-        .onChange(of: coordinator.controllerHUDInput) { input in
+        .onChangeCompat(of: coordinator.controllerHUDInput) { input in
             guard let input else { return }
+            if endConfirmationVisible {
+                if input.command == .back { cancelEndSession() }
+                else { confirmationNavigator.handle(input.command) }
+                return
+            }
             if input.command == .back {
                 if keyboardPresented { keyboardPresented = false }
                 else if controllerMappingsPresented { controllerMappingsPresented = false }
                 else if steamControllerPresented { steamControllerPresented = false }
                 else if bugReportDeck != nil { bugReportDeck = nil }
-                else if tab != .quick { tab = .quick }
+                else if page != .quick { open(.quick) }
                 else { coordinator.finishControlsPanel() }
             } else if !keyboardPresented && !controllerMappingsPresented && !steamControllerPresented && bugReportDeck == nil {
                 controllerNavigator.handle(input.command)
@@ -1780,21 +1787,10 @@ private struct NativeStreamControlsPanel: View {
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { steamControllerPresented = false } } }
             }
         }
-        // Fixed dark: this sits on live video, where the system's light grouped colour would put
-        // a near-white slab over the game for anyone not in dark mode.
-        .foregroundStyle(OpenNOWPalette.textOnDark)
+        // Fixed dark: this sits on live video, where a light surface would put a near-white slab
+        // over the game for anyone not in dark mode. The keyboard and report sheets below keep
+        // the system appearance, as they always have.
         .environment(\.colorScheme, .dark)
-        .background(
-            OpenNOWPalette.panelOverVideo,
-            in: RoundedRectangle(cornerRadius: expanded ? 0 : 16, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: expanded ? 0 : 16, style: .continuous)
-                .strokeBorder(OpenNOWPalette.hairlineOverVideo, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: expanded ? 0 : 16, style: .continuous))
-        .shadow(color: .black.opacity(0.24), radius: 16, y: 8)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: tab)
         .sheet(isPresented: $keyboardPresented) {
             NativeStreamKeyboardSheet(coordinator: coordinator, text: $keyboardText)
                 .presentationDetents([.medium, .large])
@@ -1807,96 +1803,204 @@ private struct NativeStreamControlsPanel: View {
         }
     }
 
+    // MARK: Frame
+
+    /// `#04060A` from 70 % at the leading edge to 35 % at 62 %, then clear, so the game stays
+    /// visible on the right. A tap on it returns to the game.
+    private var scrim: some View {
+        let ink = Color(hex: 0x04060A)
+        return LinearGradient(
+            stops: [
+                .init(color: ink.opacity(0.70), location: 0),
+                .init(color: ink.opacity(0.35), location: 0.62),
+                .init(color: ink.opacity(0), location: 1),
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { coordinator.dismissControlsPanelFromBackdrop() }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    private var drawer: some View {
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.drawer, style: .continuous)
+        return VStack(spacing: 0) {
+            if pinsTop {
+                topSection
+                    .padding(.horizontal, 12)
+                    .padding(.top, 12)
+                    .padding(.bottom, 10)
+            }
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        if !pinsTop { topSection }
+                        pageContent
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, pinsTop ? 2 : 12)
+                    .padding(.bottom, 14)
+                    .transition(.opacity)
+                    .id(page)
+                }
+                .scrollIndicators(.visible)
+                .onChangeCompat(of: controllerNavigator.selected) { selected in
+                    guard let selected else { return }
+                    withAnimation(OpenNOWMotionToken.focus.animation(reduceMotion: reduceMotion)) {
+                        proxy.scrollTo(selected, anchor: .center)
+                    }
+                }
+            }
+
+            footer
+        }
+        .foregroundStyle(theme.label)
+        .background(reduceTransparency ? theme.shell : theme.shell.opacity(0.96), in: shape)
+        .overlay(shape.strokeBorder(theme.seam, lineWidth: 1))
+        .clipShape(shape)
+        .environment(\.controllerHUDNavigator, controllerNavigator)
+        .onPreferenceChange(NativeStreamHUDPositions.self) { controllerNavigator.updatePositions($0) }
+        .animation(OpenNOWMotionToken.pageEnter.animation(reduceMotion: reduceMotion), value: page)
+        .accessibilityAction(.escape) { coordinator.finishControlsPanel() }
+        .accessibilityHidden(endConfirmationVisible)
+    }
+
+    @ViewBuilder
+    private var topSection: some View {
+        if page == .quick {
+            VStack(alignment: .leading, spacing: 12) {
+                if coordinator.tutorialDoneCalloutVisible {
+                    NativeStreamTutorialDoneCallout(coordinator: coordinator)
+                }
+                header
+                backToGameButton
+            }
+        } else {
+            subPageHeader
+        }
+    }
+
+    @ViewBuilder
+    private var pageContent: some View {
+        switch page {
+        case .quick: rootSections
+        case .stream: streamTab
+        case .picture: pictureTab
+        case .controller: controllerTab
+        case .touch: touchTab
+        case .mouse: mouseTab
+        case .stats: statsTab
+        }
+    }
+
+    private func open(_ next: Tab) {
+        page = next
+    }
+
     // MARK: Header
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if coordinator.tutorialDoneCalloutVisible, tab == .quick {
-                NativeStreamTutorialDoneCallout(coordinator: coordinator)
+            if dynamicTypeSize.isAccessibilitySize {
+                // Art and LIVE above, so the title and subtitle get the drawer's whole width.
+                HStack(spacing: 10) {
+                    headerArt
+                    Spacer(minLength: 0)
+                    OpenNOWLiveChip()
+                }
+                headerTitles
+            } else {
+                HStack(spacing: 10) {
+                    headerArt
+                    headerTitles
+                    OpenNOWLiveChip()
+                }
             }
 
-            HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(coordinator.gameTitle)
-                        .font(.subheadline.weight(.bold))
-                        .lineLimit(1)
-                    Text(headerSubtitle)
-                        .font(StreamPanelStyle.supporting.monospacedDigit())
-                        .foregroundStyle(StreamPanelStyle.supportingColor)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .combine)
-
-                NativeStreamPanelPillButton(action: { coordinator.close() }) {
-                    Text("Exit")
-                }
-
-                NativeStreamPanelPillButton(action: { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { expanded.toggle() } }) {
-                    Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                }
-                .accessibilityLabel(expanded ? "Collapse controls" : "Expand controls")
-
-                NativeStreamPanelPillButton(prominent: true, action: { coordinator.finishControlsPanel() }) {
-                    Text("Done")
-                }
+            if let sessionDurationText = coordinator.sessionDurationText {
+                NativeStreamSessionTimeRow(
+                    value: sessionDurationText,
+                    progress: coordinator.sessionTimerProgress,
+                    isWarning: coordinator.sessionTimerWarningActive
+                )
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 14)
     }
 
+    private var headerArt: some View {
+        GameArtworkView(game: coordinator.game, iconSize: 16)
+            .frame(width: 40, height: 40)
+            .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous))
+            .accessibilityHidden(true)
+    }
+
+    private var headerTitles: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(coordinator.gameTitle)
+                .font(OpenNOWFont.nunito(17, .black, relativeTo: .headline))
+                .foregroundStyle(theme.label)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+            Text(headerSubtitle)
+                .font(OpenNOWFont.mono(11, relativeTo: .caption2))
+                .foregroundStyle(theme.textMuted)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    /// The codec and the stream profile, as the panel header always showed them.
     private var headerSubtitle: String {
-        let quality = "\(coordinator.selectedCodecLabel) · \(coordinator.profileLabel)"
-        guard let time = coordinator.sessionDurationText else { return quality }
-        return "\(time) · \(quality)"
+        "\(coordinator.selectedCodecLabel) · \(coordinator.profileLabel)"
     }
 
-    private var tabBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(Tab.allCases) { item in
-                    NativeStreamPanelTabButton(
-                        title: item.title,
-                        systemImage: item.symbolName,
-                        selected: tab == item
-                    ) {
-                        tab = item
-                    }
-                }
+    private var backToGameButton: some View {
+        Button {
+            coordinator.finishControlsPanel()
+        } label: {
+            Label {
+                Text("Back to game")
+            } icon: {
+                OpenNOWIcon(.play, size: 16, relativeTo: .headline)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity)
         }
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(OpenNOWPalette.hairlineOverVideo)
-                .frame(height: 1)
+        .buttonStyle(.openNowPrimary)
+        .controllerHUDControl(activate: { coordinator.finishControlsPanel() })
+    }
+
+    /// A settings page's header: a 48 pt back button and the page title.
+    private var subPageHeader: some View {
+        HStack(spacing: 8) {
+            Button {
+                open(.quick)
+            } label: {
+                Label("Back", systemImage: "chevron.left")
+            }
+            .buttonStyle(.openNowIconCircle)
+            .frame(minWidth: OpenNOWSpacing.hitTargetInStream, minHeight: OpenNOWSpacing.hitTargetInStream)
+            .contentShape(Rectangle())
+            .controllerHUDControl(activate: { open(.quick) })
+
+            Text(page.title)
+                .font(Font.openNow.shelfHeading)
+                .foregroundStyle(theme.label)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
         }
     }
 
-    // MARK: Quick
+    // MARK: Root
 
-    private var quickTab: some View {
+    private var rootSections: some View {
         Group {
-            NativeStreamPanelSection(
-                title: "Send to game",
-                minimumColumnWidth: 104,
-                maximumColumns: coordinator.liveSettings.clipboardPasteEnabled ? 5 : 4
-            ) {
-                NativeStreamTile(title: "Keyboard", systemImage: "keyboard") { keyboardPresented = true }
-                NativeStreamTile(title: "Escape", keycap: "esc") { coordinator.sendVirtualKey(.escape) }
-                NativeStreamTile(title: "Enter", systemImage: "return") { coordinator.sendVirtualKey(.enter) }
-                NativeStreamTile(title: "Delete", systemImage: "delete.left") { coordinator.sendVirtualKey(.backspace) }
-                if coordinator.liveSettings.clipboardPasteEnabled {
-                    NativeStreamTile(title: "Paste", systemImage: "doc.on.clipboard") { coordinator.pasteClipboardIntoStream() }
-                }
-            }
-
-            NativeStreamPanelSection(
-                title: "Toggles",
-                minimumColumnWidth: 104,
-                maximumColumns: 5
+            NativeStreamPanelGrid(
+                minimumColumnWidth: 96,
+                maximumColumns: dynamicTypeSize.isAccessibilitySize ? 1 : 3
             ) {
                 NativeStreamTile(
                     title: "Audio",
@@ -1931,28 +2035,196 @@ private struct NativeStreamControlsPanel: View {
                 }
             }
 
-            NativeStreamPanelSection(title: "Session") {
-                if let sessionDurationText = coordinator.sessionDurationText {
-                    NativeStreamSessionTimeRow(
-                        value: sessionDurationText,
-                        progress: coordinator.sessionTimerProgress,
-                        isWarning: coordinator.sessionTimerWarningActive
-                    )
-                    .panelFullWidth()
+            VStack(alignment: .leading, spacing: 8) {
+                OpenNOWSectionHeader("Send to game")
+                OpenNOWWrapLayout(spacing: 8, rowPitch: OpenNOWSpacing.hitTargetInStream + 8) {
+                    NativeStreamKeyChip(title: "Keyboard", systemImage: "keyboard") { keyboardPresented = true }
+                    NativeStreamKeyChip(title: "Escape", keycap: "esc") { coordinator.sendVirtualKey(.escape) }
+                    NativeStreamKeyChip(title: "Enter", systemImage: "return") { coordinator.sendVirtualKey(.enter) }
+                    NativeStreamKeyChip(title: "Delete", systemImage: "delete.left") { coordinator.sendVirtualKey(.backspace) }
+                    if coordinator.liveSettings.clipboardPasteEnabled {
+                        NativeStreamKeyChip(title: "Paste", systemImage: "doc.on.clipboard") {
+                            coordinator.pasteClipboardIntoStream()
+                        }
+                    }
                 }
-                NativeStreamActionRow(
-                    title: "Stream quality",
-                    value: coordinator.streamQualitySummary,
-                    actionLabel: "Open"
+            }
+
+            NativeStreamDrawerRowGroup {
+                ForEach(Tab.subPages) { item in
+                    OpenNOWListRow(
+                        title: item.title,
+                        summary: item == .stream ? coordinator.streamQualitySummary : nil,
+                        systemImage: item.symbolName
+                    ) {
+                        open(item)
+                    }
+                    .controllerHUDControl(activate: { open(item) })
+                }
+            }
+
+            NativeStreamDrawerRowGroup {
+                OpenNOWListRow(
+                    title: "Report a problem",
+                    summary: "Attaches this session",
+                    systemImage: "exclamationmark.bubble"
                 ) {
-                    tab = .stream
-                }
-                NativeStreamActionRow(title: "Report a problem", value: "Attaches this session", actionLabel: "Open") {
                     bugReportDeck = coordinator.bugReportPreflightDeck()
                 }
-                NativeStreamPanelNote("Immersive hides the stream buttons and stats; double tap near the top to show them. Stay awake nudges the cursor after two idle minutes.")
+                .controllerHUDControl(activate: { bugReportDeck = coordinator.bugReportPreflightDeck() })
+            }
+
+            NativeStreamPanelNote("Immersive hides the stream buttons and stats; double tap near the top to show them. Stay awake nudges the cursor after two idle minutes.")
+        }
+    }
+
+    // MARK: Footer
+
+    /// Leave stream and End session…, side by side when they fit and stacked when they do not.
+    private var footer: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                leaveButton
+                endButton
+            }
+            VStack(spacing: 8) {
+                leaveButton
+                endButton
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.top, 10)
+        .padding(.bottom, 12)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(theme.seamSoft)
+                .frame(height: 1)
+        }
+    }
+
+    private var leaveButton: some View {
+        Button {
+            coordinator.close()
+        } label: {
+            Label("Leave stream", systemImage: "rectangle.portrait.and.arrow.right")
+                .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.hitTargetInStream - 16)
+        }
+        .buttonStyle(.openNowSecondary)
+        .accessibilityHint("The session keeps running. Rejoin from Home.")
+        .controllerHUDControl(activate: { coordinator.close() })
+    }
+
+    private var endButton: some View {
+        Button {
+            presentEndConfirmation()
+        } label: {
+            Label("End session…", systemImage: "power")
+                .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.hitTargetInStream - 16)
+        }
+        .buttonStyle(.openNowDanger)
+        .controllerHUDControl(activate: presentEndConfirmation)
+    }
+
+    // MARK: End confirmation
+
+    private func presentEndConfirmation() {
+        withAnimation(OpenNOWMotionToken.sheetIn.animation(reduceMotion: reduceMotion)) {
+            endConfirmationVisible = true
+        }
+    }
+
+    private func cancelEndSession() {
+        withAnimation(OpenNOWMotionToken.sheetOut.animation(reduceMotion: reduceMotion)) {
+            endConfirmationVisible = false
+        }
+    }
+
+    private func confirmEndSession() {
+        endConfirmationVisible = false
+        coordinator.endSession()
+    }
+
+    /// Desktop's `DesktopStreamExitConfirm`, word for word: a dark scrim and a centred card.
+    private var endConfirmation: some View {
+        ZStack {
+            Color.black.opacity(0.85)
+                .contentShape(Rectangle())
+                .onTapGesture { cancelEndSession() }
+                .ignoresSafeArea()
+                .accessibilityHidden(true)
+
+            ViewThatFits(in: .vertical) {
+                endConfirmationCard
+                ScrollView {
+                    endConfirmationCard
+                        .padding(.vertical, 12)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+        }
+        .environment(\.controllerHUDNavigator, confirmationNavigator)
+        .onPreferenceChange(NativeStreamHUDPositions.self) { confirmationNavigator.updatePositions($0) }
+        .onAppear { UIAccessibility.post(notification: .screenChanged, argument: nil) }
+    }
+
+    private var endConfirmationCard: some View {
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.glass, style: .continuous)
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("END SESSION")
+                .openNowOverline()
+                .foregroundStyle(theme.dangerText)
+                .accessibilityHidden(true)
+            Text("End this cloud session?")
+                .font(Font.openNow.pageTitle)
+                .tracking(OpenNOWTracking.pageTitle)
+                .foregroundStyle(theme.label)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+                .accessibilityAddTraits(.isHeader)
+            Text("Your game will close on the remote rig. This session cannot be resumed after it ends.")
+                .font(Font.openNow.body)
+                .foregroundStyle(theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Spacer(minLength: 0)
+                    keepPlayingButton
+                    confirmEndButton
+                }
+                VStack(spacing: 10) {
+                    keepPlayingButton
+                    confirmEndButton
+                }
+            }
+            .padding(.top, 22)
+        }
+        .padding(28)
+        .frame(maxWidth: 520, alignment: .leading)
+        .background(theme.shell, in: shape)
+        .overlay(shape.strokeBorder(theme.seam, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { cancelEndSession() }
+    }
+
+    private var keepPlayingButton: some View {
+        Button("Keep playing") { cancelEndSession() }
+            .buttonStyle(.openNowPrimary)
+            .controllerHUDControl(activate: cancelEndSession)
+    }
+
+    private var confirmEndButton: some View {
+        Button {
+            confirmEndSession()
+        } label: {
+            Text("End session")
+                .frame(minHeight: OpenNOWSpacing.hitTargetInStream - 16)
+        }
+        .buttonStyle(.openNowDanger)
+        .controllerHUDControl(activate: confirmEndSession)
     }
 
     // MARK: Stream
@@ -2450,7 +2722,7 @@ private struct NativeStreamControlsPanel: View {
             NativeStreamPanelSection(title: "Clipboard") {
                 NativeStreamToggleRow(
                     title: "Paste into games",
-                    value: coordinator.liveSettings.clipboardPasteEnabled ? "Shows Paste on the Quick tab" : "Off",
+                    value: coordinator.liveSettings.clipboardPasteEnabled ? "Shows Paste under Send to game" : "Off",
                     isOn: Binding(
                         get: { coordinator.liveSettings.clipboardPasteEnabled },
                         set: { value in coordinator.updateLiveSettings { $0.clipboardPasteEnabled = value } }
@@ -2554,7 +2826,6 @@ private struct NativeStreamControlsPanel: View {
 /// `--opennow-stream-controls-preview`, optionally with `--opennow-stream-controls-tab=<tab>`.
 struct NativeStreamControlsPreview: View {
     @StateObject private var coordinator: NativeStreamCoordinator
-    @State private var expanded = false
 
     init() {
         var settings = AppSettings.default
@@ -2566,7 +2837,7 @@ struct NativeStreamControlsPreview: View {
             signalingServer: nil, signalingUrl: nil, iceServers: [], zone: "EU Central",
             streamingBaseUrl: "https://example.invalid", clientId: "preview", deviceId: "preview", adState: nil
         )
-        _coordinator = StateObject(wrappedValue: NativeStreamCoordinator(
+        let coordinator = NativeStreamCoordinator(
             session: session, settings: settings, membershipTier: "ULTIMATE", sessionHistory: nil,
             onTouchLayoutChange: { _, _ in }, onStreamerPreferencesChange: { _ in },
             onStreamSharpeningChange: { _, _ in }, onFingerMouseEnabledChange: { _ in },
@@ -2575,33 +2846,33 @@ struct NativeStreamControlsPreview: View {
             onTransportStable: {}, onSelectedVideoProfileRetry: { _ in }, onRuntimeSample: { _ in },
             onSettingsChange: { _ in }, onBuildBugReportDeck: { BugReportPreflightDeck() },
             onSubmitBugReport: { _, _ in .failure(BugReportError.invalid("Preview")) }, onClose: {}, onRetry: nil,
-            onReopen: {}
-        ))
+            onReopen: {}, onEndSession: {}
+        )
+        coordinator.controlsPanelVisible = true
+        _coordinator = StateObject(wrappedValue: coordinator)
     }
 
-    private var initialTab: NativeStreamControlsPanel.Tab {
+    private var initialPage: NativeStreamControlsPanel.Tab {
         let prefix = "--opennow-stream-controls-tab="
         let name = ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }?.dropFirst(prefix.count)
         return name.flatMap { NativeStreamControlsPanel.Tab(rawValue: String($0)) } ?? .quick
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            ZStack {
-                LinearGradient(colors: [Color(hex: 0x27402B), Color(hex: 0x6B4A22), Color(hex: 0x1C2633)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .ignoresSafeArea()
-                Color.black.opacity(0.24).ignoresSafeArea()
-                VStack {
-                    if !expanded { Spacer() }
-                    NativeStreamControlsPanel(coordinator: coordinator, expanded: $expanded, initialTab: initialTab)
-                        .frame(width: expanded ? proxy.size.width : min(proxy.size.width * 0.94, 860),
-                               height: expanded ? proxy.size.height : min(proxy.size.height * 0.82, 720))
-                        .padding(.bottom, expanded ? 0 : max(14, proxy.safeAreaInsets.bottom + 10))
-                }
-                .frame(maxWidth: .infinity)
+        ZStack {
+            LinearGradient(colors: [Color(hex: 0x27402B), Color(hex: 0x6B4A22), Color(hex: 0x1C2633)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            if coordinator.controlsPanelVisible {
+                NativeStreamControlsPanel(coordinator: coordinator, initialPage: initialPage)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
+            } else {
+                // Back to game closed the drawer; there is no game here, so offer it again.
+                Button("Show stream controls") { coordinator.setControlsPanelVisible(true) }
+                    .buttonStyle(.openNowSecondary)
             }
         }
+        .environment(\.colorScheme, .dark)
     }
 }
 #endif
@@ -2857,7 +3128,7 @@ private struct NativeStreamPanelNote: View {
 
     var body: some View {
         Text(text)
-            .font(.footnote)
+            .font(Font.openNow.caption)
             .foregroundStyle(StreamPanelStyle.supportingColor)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2866,85 +3137,148 @@ private struct NativeStreamPanelNote: View {
     }
 }
 
-private struct NativeStreamPanelTabButton: View {
+/// One of the drawer's five toggles (§6.6): 64 pt, radius 14, `raised` at rest; on is `focus` at
+/// 16 % with a 1 pt `focus` border and a `focus` glyph, and the state is spelled out under the
+/// title so it never rests on colour alone.
+private struct NativeStreamTile: View {
     let title: String
     let systemImage: String
-    let selected: Bool
+    let isOn: Bool
     let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .footnote) private var glyphSize: CGFloat = 18
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                Text(title)
-                    .font(.footnote.weight(.semibold))
-                    .lineLimit(1)
+                    .font(.system(size: glyphSize, weight: .semibold))
+                    .foregroundStyle(isOn ? theme.focus : theme.label)
+                    .frame(width: glyphSize + 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    // One line in the three-column grid, shrinking a little rather than breaking
+                    // "Immersive" mid-word; at accessibility sizes the grid is one column and wraps.
+                    Text(title)
+                        .font(OpenNOWFont.nunito(13, .black, relativeTo: .footnote))
+                        .foregroundStyle(theme.label)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                        .minimumScaleFactor(dynamicTypeSize.isAccessibilitySize ? 1 : 0.8)
+                    Text(isOn ? "On" : "Off")
+                        .font(OpenNOWFont.nunito(11, .bold, relativeTo: .caption2))
+                        .foregroundStyle(theme.textMuted)
+                }
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: 36)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 64, maxHeight: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(selected ? OpenNOWPalette.panelOverVideo : OpenNOWPalette.textMutedOnDark)
-        .background(selected ? OpenNOWPalette.textOnDark : OpenNOWPalette.rowOverVideoRest, in: Capsule())
-        .overlay(Capsule().strokeBorder(OpenNOWPalette.hairlineOverVideo, lineWidth: selected ? 0 : 1))
-        .contentShape(Capsule())
+        .buttonStyle(NativeStreamTileStyle(isOn: isOn))
         .controllerHUDControl(activate: action)
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
-        .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityValue(isOn ? "On" : "Off")
+        .accessibilityAddTraits(isOn ? [.isSelected, .isButton] : .isButton)
     }
 }
 
-/// A large target for the things done most often mid-game. `isOn` turns it into a toggle whose
-/// state reads at a glance.
-private struct NativeStreamTile: View {
+private struct NativeStreamTileStyle: ButtonStyle {
+    let isOn: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        TileBody(configuration: configuration, isOn: isOn)
+    }
+
+    private struct TileBody: View {
+        let configuration: ButtonStyleConfiguration
+        let isOn: Bool
+        @Environment(\.openNowTheme) private var theme
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.panel, style: .continuous)
+            configuration.label
+                .background(isOn ? theme.focus.opacity(0.16) : configuration.isPressed ? theme.raisedStrong : theme.raised,
+                            in: shape)
+                .overlay(shape.strokeBorder(isOn ? theme.focus : theme.seamSoft, lineWidth: 1))
+                .contentShape(shape)
+                .openNowInteractive(shape, isPressed: configuration.isPressed)
+        }
+    }
+}
+
+/// A key the drawer sends to the game, or the keyboard: a 48 pt chip with a glyph or keycap.
+private struct NativeStreamKeyChip: View {
     let title: String
-    var systemImage = ""
+    var systemImage: String?
     /// Shown as a keycap instead of a symbol, for keys whose symbol reads as something else.
     var keycap: String?
-    var isOn: Bool?
     let action: () -> Void
 
     var body: some View {
-        let active = isOn == true
         Button(action: action) {
-            VStack(spacing: 7) {
-                Group {
-                    if let keycap {
-                        Text(keycap)
-                            .font(.system(size: 11, weight: .bold, design: .rounded))
-                            .padding(.horizontal, 6)
-                            .frame(minWidth: 30, minHeight: 20)
-                            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(lineWidth: 1.5))
-                    } else {
-                        Image(systemName: systemImage)
-                            .font(.system(size: 19, weight: .semibold))
-                    }
+            HStack(spacing: 8) {
+                if let keycap {
+                    Text(keycap)
+                        .font(OpenNOWFont.mono(11, relativeTo: .caption2))
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 28, minHeight: 18)
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(lineWidth: 1.5))
+                        .accessibilityHidden(true)
+                } else if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 16, weight: .semibold))
+                        .accessibilityHidden(true)
                 }
-                    .frame(height: 22)
                 Text(title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             }
-            .padding(.horizontal, 6)
-            .frame(maxWidth: .infinity, minHeight: 66, maxHeight: .infinity)
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(active ? OpenNOWPalette.panelOverVideo : OpenNOWPalette.textOnDark)
-        .background(
-            active ? OpenNOWPalette.textOnDark : StreamPanelStyle.rowFill,
-            in: RoundedRectangle(cornerRadius: StreamPanelStyle.rowRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: StreamPanelStyle.rowRadius, style: .continuous)
-                .strokeBorder(StreamPanelStyle.rowStroke, lineWidth: active ? 0 : 1)
-        )
-        .contentShape(RoundedRectangle(cornerRadius: StreamPanelStyle.rowRadius, style: .continuous))
+        .buttonStyle(NativeStreamKeyChipStyle())
         .controllerHUDControl(activate: action)
         .accessibilityLabel(title)
-        .accessibilityValue(isOn.map { $0 ? "On" : "Off" } ?? "")
-        .accessibilityAddTraits(active ? [.isSelected, .isButton] : .isButton)
+    }
+}
+
+private struct NativeStreamKeyChipStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ChipBody(configuration: configuration)
+    }
+
+    private struct ChipBody: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.openNowTheme) private var theme
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.chip, style: .continuous)
+            configuration.label
+                .font(OpenNOWFont.nunito(14, .bold, relativeTo: .subheadline))
+                .foregroundStyle(theme.label)
+                .lineLimit(1)
+                .padding(.horizontal, 14)
+                .frame(minWidth: OpenNOWSpacing.hitTargetInStream, minHeight: OpenNOWSpacing.hitTargetInStream)
+                .background(configuration.isPressed ? theme.raisedStrong : theme.raised, in: shape)
+                .overlay(shape.strokeBorder(theme.seamSoft, lineWidth: 1))
+                .contentShape(shape)
+                .openNowInteractive(shape, isPressed: configuration.isPressed)
+        }
+    }
+}
+
+/// `OpenNOWListRow`s grouped on one `raised` card, as the drawer lists its pages.
+private struct NativeStreamDrawerRowGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.card, style: .continuous)
+        VStack(spacing: 0) {
+            content()
+        }
+        .padding(4)
+        .background(theme.raised, in: shape)
+        .overlay(shape.strokeBorder(theme.seamSoft, lineWidth: 1))
     }
 }
 
@@ -3191,28 +3525,47 @@ private struct NativeStreamInfoRow: View {
     }
 }
 
+/// The session clock under the drawer header: a 4 pt progress bar and the time in Plex, both in
+/// the warning colour once the session limit is near.
 private struct NativeStreamSessionTimeRow: View {
     let value: String
     let progress: Double
     let isWarning: Bool
 
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        VStack(spacing: 7) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Session time")
-                    .font(.subheadline.weight(.semibold))
-                Spacer(minLength: 12)
-                Text(value)
-                    .font(.caption.weight(isWarning ? .semibold : .regular))
-                    .foregroundStyle(isWarning ? Color.orange : Color.primary.opacity(0.72))
-                    .multilineTextAlignment(.trailing)
+        let clamped = min(max(progress, 0), 1)
+        let bar = GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(theme.raisedStrong)
+                Capsule()
+                    .fill(isWarning ? theme.warningText : theme.focus)
+                    .frame(width: proxy.size.width * clamped)
             }
-            ProgressView(value: min(max(progress, 0), 1))
-                .tint(isWarning ? .orange : .accentColor)
-                .accessibilityLabel("Session progress")
-                .accessibilityValue("\(Int((min(max(progress, 0), 1) * 100).rounded())) percent")
         }
-        .streamPanelRow()
+        .frame(height: 4)
+        let time = Text(value)
+            .font(OpenNOWFont.mono(12, relativeTo: .caption))
+            .openNowNumeric()
+            .foregroundStyle(isWarning ? theme.warningText : theme.label)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 6) {
+                    time
+                    bar
+                }
+            } else {
+                HStack(spacing: 12) {
+                    bar
+                    time.lineLimit(1).fixedSize()
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Session time")
+        .accessibilityValue("\(value), \(Int((clamped * 100).rounded())) percent")
     }
 }
 
@@ -3331,6 +3684,8 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
     private let onBuildBugReportDeck: () -> BugReportPreflightDeck
     private let onSubmitBugReport: (BugReportDraft, BugReportPreflightDeck) async -> Result<String, Error>
     private let onClose: () -> Void
+    /// Ends the cloud session after the drawer's confirmation. Nil falls back to `onClose`.
+    private let onEndSession: (() -> Void)?
     private let onRetry: (() -> Void)?
     private let logger = Logger(subsystem: "OpenNOWiOS", category: "NativeStreamer")
     /// Follows the app leaving and returning during a stream. The SwiftUI scene phase stops
@@ -3491,7 +3846,8 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
         onClose: @escaping () -> Void,
         onRetry: (() -> Void)?,
         onReopen: (() -> Void)? = nil,
-        onVideoRequest: ((String, Int) -> Void)? = nil
+        onVideoRequest: ((String, Int) -> Void)? = nil,
+        onEndSession: (() -> Void)? = nil
     ) {
         let resolvedSessionLimit = streamSessionLimit(for: membershipTier)
         let resolvedTouchLayoutProfile = streamTouchLayoutProfile(
@@ -3545,6 +3901,7 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
         self.onSubmitBugReport = onSubmitBugReport
         self.liveSettings = settings
         self.onClose = onClose
+        self.onEndSession = onEndSession
         self.onRetry = onRetry
         self.membershipTier = membershipTier
         self.onReopen = onReopen
@@ -3861,6 +4218,10 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
 
     var gameTitle: String {
         session.game.title
+    }
+
+    var game: CloudGame {
+        session.game
     }
 
     var selectedCodecLabel: String {
@@ -4612,9 +4973,16 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
         attachCurrentVideoSinkIfNeeded()
     }
 
+    /// Leave stream: stops the local stream; the cloud session keeps running.
     func close() {
         stop()
         onClose()
+    }
+
+    /// End session, after its confirmation: stops the local stream, then ends the cloud session.
+    func endSession() {
+        stop()
+        if let onEndSession { onEndSession() } else { onClose() }
     }
 
     func retry() {
