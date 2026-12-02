@@ -211,5 +211,16 @@ final class ControllerFocusGraphTests: XCTestCase {
         XCTAssertNil(graph.claimFocus())
         XCTAssertNil(graph.focused)
         XCTAssertTrue(graph.reachableFrames.isEmpty)
+
+        // The focused item becomes unreachable and nothing else is: still `.empty`, not a move
+        // onto the stale item.
+        var stale = Self.graph(.spatial, ["a": Self.tile(column: 0, row: 0)])
+        XCTAssertTrue(stale.focus("a"))
+        stale.register("a", enabled: false)
+        XCTAssertEqual(stale.move(.down), .empty)
+        XCTAssertEqual(stale.focused, "a", "focus is left as it is")
+        XCTAssertNil(stale.claimFocus())
+        stale.register("a", enabled: true)
+        XCTAssertEqual(stale.move(.down), .edge(.down), "focus resumes on the item once it is reachable again")
     }
 }

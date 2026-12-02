@@ -129,7 +129,11 @@ struct ControllerFocusGraph<ID: Hashable> {
 
     /// Moves focus one step, or adjusts the focused item on left and right.
     mutating func move(_ direction: Direction) -> Outcome {
-        guard let current = claimFocus() else { return focused.map { .moved($0) } ?? .empty }
+        guard let current = claimFocus() else {
+            // claimFocus() leaves a stale `focused` alone when nothing is reachable; that is
+            // still `.empty`, never a move onto an item the D-pad cannot reach.
+            return focused.flatMap { isReachable($0) ? .moved($0) : nil } ?? .empty
+        }
         if direction == .left || direction == .right, isAdjustable(current) {
             return .adjust(current, direction == .left ? -1 : 1)
         }
