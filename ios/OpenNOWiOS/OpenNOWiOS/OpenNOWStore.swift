@@ -1162,6 +1162,18 @@ struct AppSettings: Codable, Equatable {
     /// 0…1. Desktop stores 0…100 and defaults to 30.
     var backgroundImageOpacity: Double = 0.30
 
+    /// What the Theme pickers show and set. Choosing a pack also applies its appearance and its
+    /// own accent, as desktop `SettingsState.settingValues`: `appTheme` becomes the pack's
+    /// (Light for bone and cobalt, Dark for the rest) and `themeAccentOverride` goes off.
+    var themePackChoice: String {
+        get { themePack }
+        set {
+            themePack = newValue
+            appTheme = ThemePack.pack(id: newValue).appearance
+            themeAccentOverride = false
+        }
+    }
+
     /// What the accent pickers show and set.
     var accentChoice: ThemeAccentChoice {
         get { themeAccentOverride ? .accent(themeAccent) : .theme }

@@ -170,6 +170,10 @@ struct ThemePack: Equatable, Identifiable {
     var lightAccent: OpenNOWThemeColor? = nil
     var darkAccent: OpenNOWThemeColor? = nil
 
+    /// The appearance choosing the pack applies (desktop `settingValues`: light for bone and
+    /// cobalt, the "Light" packs, dark for the rest).
+    var appearance: AppThemeMode { category == "Light" ? .light : .dark }
+
     /// `Theme.qml` `shell`.
     func shell(light: Bool) -> OpenNOWThemeColor {
         light ? (lightBg ?? bg) : (darkBg ?? bg)

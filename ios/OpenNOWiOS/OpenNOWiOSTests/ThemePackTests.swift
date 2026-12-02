@@ -132,6 +132,33 @@ final class ThemePackTests: XCTestCase {
         XCTAssertEqual(OpenNOWTheme(settings: settings).pack, .nocturne)
     }
 
+    /// Choosing a pack applies its appearance and accent, as desktop `settingValues`: bone and
+    /// cobalt switch Appearance to Light, the rest to Dark, and an accent override goes off.
+    func testChoosingPackAppliesAppearanceAndClearsAccentOverride() {
+        var settings = AppSettings.default
+        settings.appTheme = .auto
+        settings.accentChoice = .accent(.green)
+        settings.themePackChoice = ThemePack.bone.id
+        XCTAssertEqual(settings.themePack, "bone")
+        XCTAssertEqual(settings.appTheme, .light)
+        XCTAssertFalse(settings.themeAccentOverride)
+        XCTAssertEqual(settings.accentChoice, .theme)
+        assertColor(OpenNOWTheme(settings: settings).light.shell, 0xEEE7DB, "bone light shell")
+
+        settings.accentChoice = .accent(.violet)
+        settings.themePackChoice = ThemePack.kraft.id
+        XCTAssertEqual(settings.themePack, "kraft")
+        XCTAssertEqual(settings.appTheme, .dark)
+        XCTAssertFalse(settings.themeAccentOverride)
+        XCTAssertEqual(settings.themeAccent, .violet, "the stored accent stays for the next override")
+
+        for pack in ThemePack.all {
+            let desktop: AppThemeMode = pack.id == "bone" || pack.id == "cobalt" ? .light : .dark
+            settings.themePackChoice = pack.id
+            XCTAssertEqual(settings.appTheme, desktop, pack.id)
+        }
+    }
+
     func testPackAndTranslucencyRoundTrip() throws {
         var settings = AppSettings.default
         settings.themePack = "cobalt"
@@ -168,10 +195,12 @@ final class ThemePackTests: XCTestCase {
     }
 
     /// In console Settings the pack tiles open Interface › Appearance as D-pad stops, and A on
-    /// one writes the same `themePack` as a tap.
+    /// one makes the same choice as a tap: the pack, its appearance and its own accent.
     func testConsoleSettingsReachPackTiles() async throws {
         let store = OpenNOWStore()
         store.settings.themePack = ThemePack.nocturne.id
+        store.settings.appTheme = .light
+        store.settings.accentChoice = .accent(.green)
         let navigator = ConsoleFocusNavigator()
         let model = ConsoleSettingsModel()
         model.category = .interface
@@ -196,5 +225,7 @@ final class ThemePackTests: XCTestCase {
         XCTAssertEqual(navigator.focusedID, kraft)
         navigator.activate()
         XCTAssertEqual(store.settings.themePack, ThemePack.kraft.id)
+        XCTAssertEqual(store.settings.appTheme, .dark)
+        XCTAssertFalse(store.settings.themeAccentOverride)
     }
 }

@@ -1730,7 +1730,7 @@ struct SettingsView: View {
         return Section {
             VStack(alignment: .leading, spacing: 10) {
                 OpenNOWSettingLabel("Theme", description: "Applies the pack's appearance, accent and surfaces")
-                OpenNOWThemePackPicker(selection: $store.settings.themePack)
+                OpenNOWThemePackPicker(selection: $store.settings.themePackChoice)
             }
             .padding(.vertical, 6)
 

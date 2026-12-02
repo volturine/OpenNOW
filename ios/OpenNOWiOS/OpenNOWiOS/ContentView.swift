@@ -344,7 +344,7 @@ private struct IntroSetupView: View {
         case .appearance:
             introCard {
                 Text("Theme").font(.openNow.rowTitle)
-                OpenNOWThemePackPicker(selection: $store.settings.themePack)
+                OpenNOWThemePackPicker(selection: $store.settings.themePackChoice)
                 Text("Accent").font(.openNow.rowTitle)
                 Picker("Accent", selection: $store.settings.accentChoice) {
                     ForEach(ThemeAccentChoice.allCases) { choice in
