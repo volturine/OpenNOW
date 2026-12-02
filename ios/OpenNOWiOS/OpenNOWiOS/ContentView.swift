@@ -674,8 +674,8 @@ struct MainTabView: View {
                                onSelect: select, onSearch: requestSearch)
                     .frame(maxWidth: .infinity)
                     .padding(.horizontal, 12)
-                    .padding(.top, 4)
-                    .padding(.bottom, 8)
+                    .padding(.top, OpenNOWNavPill.outerTopPadding)
+                    .padding(.bottom, OpenNOWNavPill.outerBottomPadding)
                     .transition(.opacity)
             }
         }

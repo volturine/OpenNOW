@@ -450,8 +450,13 @@ struct OpenNOWHeroCarousel: View {
     let onPlay: (CloudGame) -> Void
     let onOpenDetails: (CloudGame) -> Void
 
+    /// Vertical padding of the compact (landscape iPhone) row.
+    static let compactVerticalPadding: CGFloat = 12
+
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @ScaledMetric(relativeTo: .headline) private var primaryButtonHeight: CGFloat = 52
     @State private var selectedPage = 0
     @State private var pageProgress: CGFloat = 0
     @State private var focusedGameID: String?
@@ -462,6 +467,15 @@ struct OpenNOWHeroCarousel: View {
     private var shouldAutoAdvance: Bool {
         games.count > 1 && !isPaused && focusedGameID == nil && scenePhase == .active
             && !reduceMotion && !voiceOverRunning
+    }
+
+    /// The requested height, except that a compact-height hero never gets shorter than its row
+    /// of Play / Details plus padding and the 44 pt page dots above it, so large Dynamic Type
+    /// sizes are not clipped. At default sizes that is 108 pt, under the landscape cap.
+    private var resolvedHeight: CGFloat {
+        guard verticalSizeClass == .compact else { return height }
+        let dots: CGFloat = games.count > 1 ? OpenNOWSpacing.hitTarget : Self.compactVerticalPadding
+        return max(height, max(52, primaryButtonHeight) + Self.compactVerticalPadding + dots)
     }
 
     private var autoAdvanceID: String {
@@ -489,7 +503,7 @@ struct OpenNOWHeroCarousel: View {
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .frame(height: height)
+        .frame(height: resolvedHeight)
         .overlay(alignment: .topTrailing) {
             if games.count > 1 {
                 pageIndicator.padding(.trailing, 8)
@@ -632,26 +646,24 @@ private struct OpenNOWHeroTile: View {
                 startPoint: .top, endPoint: .bottom)
                 .allowsHitTesting(false)
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text(overline)
-                    .openNowOverline()
-                    .foregroundStyle(theme.mediaMuted)
-                    .truncationMode(.tail)
-                Text(game.title)
-                    .font(.openNow.heroTitle)
-                    .tracking(OpenNOWTracking.heroTitle)
-                    .foregroundStyle(theme.mediaForeground)
-                    .lineLimit(verticalSizeClass == .compact ? 1 : 2)
-                    .minimumScaleFactor(0.6)
-                    .accessibilityAddTraits(.isHeader)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { buttons }
-                    VStack(alignment: .leading, spacing: 8) { buttons }
+            if verticalSizeClass == .compact {
+                compactContent
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(overline)
+                        .openNowOverline()
+                        .foregroundStyle(theme.mediaMuted)
+                        .truncationMode(.tail)
+                    title(lineLimit: 2)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) { buttons }
+                        VStack(alignment: .leading, spacing: 8) { buttons }
+                    }
+                    .padding(.top, 4)
                 }
-                .padding(.top, 4)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .clipShape(shape)
         .overlay(shape.strokeBorder(theme.seam, lineWidth: 1).allowsHitTesting(false))
@@ -662,6 +674,31 @@ private struct OpenNOWHeroTile: View {
         #if DEBUG
         .gameDetailsVisualQA(game: game, source: "hero", activate: openDetails)
         #endif
+    }
+
+    private func title(lineLimit: Int) -> some View {
+        Text(game.title)
+            .font(.openNow.heroTitle)
+            .tracking(OpenNOWTracking.heroTitle)
+            .foregroundStyle(theme.mediaForeground)
+            .lineLimit(lineLimit)
+            .minimumScaleFactor(0.6)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Landscape iPhone (compact height, §4.4): the hero is capped at 55 % of the page above the
+    /// pill, 132 pt on an iPhone 17 Pro, so the title sits beside Play / Details on one row and the overline is
+    /// dropped. The carousel's own label still names the section for VoiceOver.
+    private var compactContent: some View {
+        HStack(alignment: .center, spacing: 12) {
+            title(lineLimit: 1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 10) { buttons }
+                .fixedSize()
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, OpenNOWHeroCarousel.compactVerticalPadding)
     }
 
     @ViewBuilder

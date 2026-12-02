@@ -68,6 +68,16 @@ struct OpenNOWNavPill: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     static let itemSide: CGFloat = 44
+    /// Space the shell leaves above and below the bar (`ContentView.pillSurface`).
+    static let outerTopPadding: CGFloat = 4
+    static let outerBottomPadding: CGFloat = 8
+
+    static func barHeight(landscape: Bool) -> CGFloat { landscape ? 52 : 56 }
+
+    /// Height the floating pill covers at the bottom of a page, above the home indicator.
+    static func reservedHeight(landscape: Bool) -> CGFloat {
+        barHeight(landscape: landscape) + outerTopPadding + outerBottomPadding
+    }
 
     /// Labels show only up to `.xLarge` (§4.2).
     static func allowsLabels(at size: DynamicTypeSize) -> Bool { size <= .xLarge }
@@ -111,7 +121,7 @@ struct OpenNOWNavPill: View {
                                sessionTone: nil, accessibilityValue: nil, action: onSearch)
         }
         .padding(isLandscape ? 4 : 6)
-        .frame(height: isLandscape ? 52 : 56)
+        .frame(height: Self.barHeight(landscape: isLandscape))
         .openNowGlass(radius: isLandscape ? 26 : 28, strong: true)
         .fixedSize()
     }

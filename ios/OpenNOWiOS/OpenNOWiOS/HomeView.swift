@@ -890,13 +890,18 @@ struct HomeView: View {
     }
 
     /// 236 pt on iPhone (desktop's 5:16 band, 260–344 pt, once the page is wide enough), grown
-    /// with Dynamic Type, and never more than 55 % of the page in landscape (§4.4).
+    /// with Dynamic Type, and in landscape never more than 55 % of the page above the pill (§4.4).
+    /// There the carousel switches to its one-row layout, which fits the cap; only at
+    /// accessibility text sizes does its own minimum win, so nothing is clipped.
     private func heroHeight(viewport: CGSize) -> CGFloat {
         let contentWidth = max(0, viewport.width - gutter * 2)
         let base: CGFloat = contentWidth >= 600 ? min(344, max(260, contentWidth * 5 / 16)) : 236
         let height = base * max(1, heroBaseHeight / 236)
         guard verticalSizeClass == .compact else { return height }
-        return min(height, max(180, viewport.height * 0.55))
+        // The pill floats over the bottom of this page without shrinking `viewport`, so the
+        // height the reader actually sees is what is left above it.
+        let available = max(0, viewport.height - OpenNOWNavPill.reservedHeight(landscape: true))
+        return min(height, available * 0.55)
     }
 
     // MARK: Console Home (until step 3h)
