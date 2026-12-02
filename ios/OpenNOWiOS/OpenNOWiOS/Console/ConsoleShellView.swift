@@ -797,17 +797,22 @@ struct ConsoleShellPreview: View {
                              library: library, storePage: storePage, details: details) {
                 showsTouch = true
             }
-            .onAppear(perform: showDetailsGame)
             .task { await showHomeState() }
-            .task { await showDetailsState() }
+            .task {
+                await showDetailsGame()
+                await showDetailsState()
+            }
         }
     }
 
     @EnvironmentObject private var store: OpenNOWStore
 
-    /// `--opennow-console-page=details` shows the first preview game, opened from Home.
-    private func showDetailsGame() {
+    /// `--opennow-console-page=details` shows the first preview game, opened from Home. After the
+    /// app has finished launching: Details scrolls Play into view, and a scroll made while the
+    /// app launches is dropped.
+    private func showDetailsGame() async {
         guard page == .details, details.game == nil else { return }
+        try? await Task.sleep(nanoseconds: 600_000_000)
         details.show(OpenNOWStore.debugStorePreviewGames[0], from: .home, store: store)
     }
 

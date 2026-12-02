@@ -367,13 +367,21 @@ struct ConsoleDetailsView: View {
                 .onAppear {
                     // Desktop's details open on Play. After the shell has switched the navigator
                     // to this page, so the request is not dropped with the page it was made on.
-                    DispatchQueue.main.async { focusFirstAction() }
+                    // Revealed here too: when Play already had focus the focus change never fires.
+                    DispatchQueue.main.async {
+                        focusFirstAction()
+                        revealFocus(scroller)
+                    }
                 }
-                // A new size (an iPad rotating) brings the focused row back into view.
+                // A new size (an iPad rotating) brings the focused chip or button back into view.
                 .onChangeCompat(of: proxy.size) { _ in
                     DispatchQueue.main.async { revealFocus(scroller) }
                 }
-                .onChangeCompat(of: details.game?.id) { _ in focusFirstAction() }
+                .onChangeCompat(of: details.game?.id) { _ in
+                    focusFirstAction()
+                    // Once the new game's chips and buttons are laid out.
+                    DispatchQueue.main.async { revealFocus(scroller) }
+                }
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -384,20 +392,20 @@ struct ConsoleDetailsView: View {
                                : ConsoleDetailsModel.pinFocusID)
     }
 
-    private static let chipsRowID = "details.row.chips"
-    private static let actionsRowID = "details.row.actions"
-
-    /// Brings the row of the focused chip or button to the middle of the page, so a short page (an
-    /// iPhone in landscape) shows the whole row and its focus ring.
+    /// Scrolls the least amount that shows the focused chip or button and its focus ring, and not
+    /// at all when it is already in view, so a short page (an iPhone in landscape, large text)
+    /// keeps as much of the title above it as fits. Desktop always shows the title above Play.
     private func revealFocus(_ scroller: ScrollViewProxy) {
-        guard navigator.region == .page, let id = navigator.focusedID else { return }
-        let actions = [ConsoleDetailsModel.playFocusID, ConsoleDetailsModel.pinFocusID, ConsoleDetailsModel.optionsFocusID]
-        if actions.contains(id) {
-            scroller.scrollTo(Self.actionsRowID, anchor: .center)
-        } else if id.hasPrefix("details.chip.") || id == ConsoleDetailsModel.moreStoresFocusID {
-            scroller.scrollTo(Self.chipsRowID, anchor: .center)
-        }
+        guard navigator.region == .page, let id = navigator.focusedID,
+              Self.revealedIDs.contains(id) || id.hasPrefix("details.chip.") else { return }
+        scroller.scrollTo(Self.revealID(id))
     }
+
+    private static let revealedIDs = [ConsoleDetailsModel.playFocusID, ConsoleDetailsModel.pinFocusID,
+                                       ConsoleDetailsModel.optionsFocusID, ConsoleDetailsModel.moreStoresFocusID]
+
+    /// The scroll target around a focusable chip or button: its frame plus the focus ring's reach.
+    fileprivate static func revealID(_ focusID: String) -> String { "details.reveal.\(focusID)" }
 
     // MARK: Layout
 
@@ -458,7 +466,6 @@ struct ConsoleDetailsView: View {
             playOn(game)
             notices(game)
             actions(game)
-                .id(Self.actionsRowID)
                 .padding(.top, metrics.isPad ? 16 : 8)
             if let status = details.status {
                 Text(status)
@@ -492,12 +499,12 @@ struct ConsoleDetailsView: View {
                         details.select(option)
                     }
                     .consoleFocusable(id: id, onActivate: { details.select(option) })
+                    .detailsRevealTarget(id)
                 }
                 if chips.showsMore {
                     moreStoresChip(count: details.options(store: store).count)
                 }
             }
-            .id(Self.chipsRowID)
         }
     }
 
@@ -523,6 +530,7 @@ struct ConsoleDetailsView: View {
         .buttonStyle(OpenNOWPressScaleStyle())
         .consoleFocusable(id: id, onActivate: open)
         .accessibilityLabel("All \(count) stores")
+        .detailsRevealTarget(id)
     }
 
     // MARK: Notices and actions
@@ -560,6 +568,7 @@ struct ConsoleDetailsView: View {
             }
             .disabled(!canPlay)
             .consoleFocusable(id: ConsoleDetailsModel.playFocusID, enabled: canPlay, onActivate: play)
+            .detailsRevealTarget(ConsoleDetailsModel.playFocusID)
 
             ConsoleDetailsActionButton(title: pinned ? "Remove from Home" : "Pin to Home", button: .y,
                                        icon: .lucide(.star), iconTint: pinned ? theme.yellow : nil,
@@ -569,6 +578,7 @@ struct ConsoleDetailsView: View {
                 pin()
             }
             .consoleFocusable(id: ConsoleDetailsModel.pinFocusID, onActivate: pin)
+            .detailsRevealTarget(ConsoleDetailsModel.pinFocusID)
 
             ConsoleDetailsActionButton(title: "Library options", button: .menu, icon: .symbol("ellipsis"),
                                        showsControllerGlyph: controllerConnected,
@@ -576,6 +586,7 @@ struct ConsoleDetailsView: View {
                                            ? .parked : navigator.focus(of: ConsoleDetailsModel.optionsFocusID),
                                        action: options)
             .consoleFocusable(id: ConsoleDetailsModel.optionsFocusID, onActivate: options)
+            .detailsRevealTarget(ConsoleDetailsModel.optionsFocusID)
         }
     }
 
@@ -976,3 +987,17 @@ enum ConsoleShareSheet {
     }
 }
 #endif
+
+private extension View {
+    /// Adds `ConsoleDetailsView.revealFocus`'s target for `focusID` behind the view, 8 pt taller on
+    /// each side so the 5 pt focus ring is scrolled into view with it. Layout is unchanged; a
+    /// separate view because the item already carries its focus id.
+    func detailsRevealTarget(_ focusID: String) -> some View {
+        background {
+            Color.clear
+                .id(ConsoleDetailsView.revealID(focusID))
+                .padding(.vertical, -8)
+                .accessibilityHidden(true)
+        }
+    }
+}
