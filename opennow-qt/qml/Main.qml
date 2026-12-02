@@ -421,6 +421,23 @@ ApplicationWindow {
         property: "swapControllerAB"
         value: ShellStore.settings.swapControllerAB === true
     }
+    Binding {
+        target: ControllerInput
+        property: "steamInputTuning"
+        value: ({
+            trackpadMouse: Number(ShellStore.settings.steamInputTrackpadMouse ?? 100),
+            stickMouse: Number(ShellStore.settings.steamInputStickMouse ?? 100),
+            gyro: Number(ShellStore.settings.steamInputGyro ?? 100),
+            scroll: Number(ShellStore.settings.steamInputScroll ?? 100),
+            flickTurn: Number(ShellStore.settings.steamInputFlickTurn ?? 4000)
+        })
+    }
+    // A pad's layout can be chosen per game, so input follows the game being streamed.
+    Binding {
+        target: ControllerInput
+        property: "gameTitle"
+        value: ShellStore.streamedGameTitle(ShellStore.activeSession)
+    }
 
     Shortcut {
         objectName: "configuredStreamStatsShortcut"

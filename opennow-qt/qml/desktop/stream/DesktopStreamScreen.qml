@@ -172,6 +172,14 @@ FocusScope {
         z: 6
     }
 
+    // A Steam layout input re-bound to a stream shortcut, such as Toggle stats.
+    Connections {
+        target: ControllerInput
+        enabled: root.visible
+        ignoreUnknownSignals: true
+        function onStreamShortcutRequested(action) { ShellStore.applyStreamShortcutAction(action) }
+    }
+
     Timer {
         id: clipboardPasteNotice
         objectName: "streamClipboardPasteNoticeTimer"

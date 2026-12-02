@@ -25,6 +25,9 @@ QtObject {
         property int vibrationIntensity: 100
         property var controllerProfiles: ({})
         property bool swapControllerAB: false
+        property var steamInputTuning: ({})
+        property string gameTitle: ""
+        readonly property string gameLayoutKey: gameTitle.trim().toLowerCase()
         property bool leftStickNavigationEnabled: true
         function stickSample(instanceId) { return ({}) }
         function testRumble(instanceId) { return false }
@@ -70,6 +73,23 @@ QtObject {
                 check(ShellStore.settings[setting[0]] === value, "controller tuning saved")
                 check(input[setting[1]] === value, "controller tuning reaches input owner")
                 check(slider.value === value, "controller tuning reflects saved value")
+            }
+        }
+        for (const setting of [
+            ["steamInputTrackpadMouse", "trackpadMouse", 10, 500, 100],
+            ["steamInputStickMouse", "stickMouse", 10, 500, 100],
+            ["steamInputGyro", "gyro", 10, 500, 100],
+            ["steamInputScroll", "scroll", 10, 500, 100],
+            ["steamInputFlickTurn", "flickTurn", 500, 20000, 4000]
+        ]) {
+            const slider = find(page, setting[0] + "Slider")
+            check(slider && slider.from === setting[2] && slider.to === setting[3], "calibration range " + setting[0])
+            check(slider.value === setting[4], "calibration default " + setting[0])
+            for (const value of [setting[3], setting[2], setting[4]]) {
+                slider.committed(value)
+                check(ShellStore.settings[setting[0]] === value, "calibration saved " + setting[0])
+                check(input.steamInputTuning[setting[1]] === value, "calibration reaches the input owner " + setting[0])
+                check(slider.value === value, "calibration reflects saved value " + setting[0])
             }
         }
         for (const controller of input.availableControllers) {

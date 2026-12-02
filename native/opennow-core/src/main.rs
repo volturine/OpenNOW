@@ -28,6 +28,7 @@ mod requests;
 mod server_vpc_cache;
 mod settings;
 mod settings_rpc;
+mod steam_web_api_key;
 mod store_cache;
 mod store_catalog_page;
 mod store_index;
@@ -71,6 +72,7 @@ struct AppCore {
     analytics: Arc<analytics::AnalyticsService>,
     pending_reports_retried: AtomicBool,
     bug_reports: bug_reports::BugReporter,
+    steam_web_api_key: steam_web_api_key::SteamWebApiKey,
 }
 
 fn main() {
@@ -157,6 +159,7 @@ fn run() -> Result<(), String> {
         ),
         pending_reports_retried: AtomicBool::new(false),
         bug_reports: bug_reports::BugReporter::default(),
+        steam_web_api_key: steam_web_api_key::SteamWebApiKey::new(),
     });
     if !reporting_enabled(&core) {
         core.analytics.wipe();
@@ -554,6 +557,9 @@ fn dispatch(
                     publish_response(output, request_id, result);
                 }
             })
+        }
+        method if steam_web_api_key::handles(method) => {
+            core.steam_web_api_key.dispatch(method, params)
         }
         "auth.providers.list" => core
             .gfn

@@ -9,6 +9,7 @@ DesktopSettingsPanel {
     objectName: "desktopControllerBehaviorSettings"
     required property real availableWidth
     required property var settingsScreen
+    property bool findingLayouts: false
 
     function controllerGlyph(controller) {
         return controller && (controller.family === "playstation" || controller.family === "xbox")
@@ -162,20 +163,89 @@ DesktopSettingsPanel {
             wrapMode: Text.WordWrap
         }
     }
+    DesktopSettingsRow {
+        objectName: "steamLayoutSearchRow"
+        width: parent.width; paperStyle: true; glyph: "globe"; title: qsTr("Find layouts for a game")
+        description: qsTr("Search Steam's community layouts for a game and import one")
+        expanded: controlsRoot.findingLayouts
+        DesktopSettingsButton {
+            objectName: "steamLayoutSearchToggle"
+            text: controlsRoot.findingLayouts ? qsTr("Done") : qsTr("Find layouts")
+            onClicked: controlsRoot.findingLayouts = !controlsRoot.findingLayouts
+        }
+    }
+    DesktopSettingsDisclosure {
+        objectName: "steamLayoutSearchDisclosure"
+        width: parent.width
+        expanded: controlsRoot.findingLayouts
+        sourceComponent: DesktopSteamLayoutSearch {
+            width: controlsRoot.width
+            // The game being streamed, when there is one.
+            initialGame: String(ControllerInput.gameTitle || "")
+        }
+    }
     Repeater {
         model: SteamLayouts.layouts
-        delegate: DesktopSettingsRow {
+        delegate: Column {
             id: layoutRow
             required property var modelData
             required property int index
-            objectName: "steamLayoutRow-" + index
+            property bool editing: false
+            width: parent.width
+            DesktopSettingsRow {
+                objectName: "steamLayoutRow-" + layoutRow.index
+                width: parent.width; paperStyle: true; glyph: "controller"
+                title: String(layoutRow.modelData.title || "")
+                description: String(layoutRow.modelData.controllerType || "").replace("controller_", "")
+                expanded: layoutRow.editing
+                DesktopSettingsButton {
+                    objectName: "steamLayoutEdit-" + layoutRow.index
+                    text: layoutRow.editing ? qsTr("Done") : qsTr("Edit controls")
+                    onClicked: layoutRow.editing = !layoutRow.editing
+                }
+                DesktopSettingsButton {
+                    objectName: "steamLayoutRemove-" + layoutRow.index
+                    text: qsTr("Remove")
+                    onClicked: SteamLayouts.remove(layoutRow.modelData.id)
+                }
+            }
+            DesktopSettingsDisclosure {
+                objectName: "steamLayoutControlsDisclosure-" + layoutRow.index
+                width: parent.width
+                expanded: layoutRow.editing
+                sourceComponent: DesktopSteamLayoutControls {
+                    width: layoutRow.width
+                    layoutId: String(layoutRow.modelData.id)
+                }
+            }
+        }
+    }
+    DesktopSettingsSection {
+        objectName: "steamLayoutCalibration"
+        text: qsTr("STEAM LAYOUT CALIBRATION")
+        description: qsTr("These scale whichever Steam layout a controller runs, on top of its own settings. A layout does not know how fast a game moves its pointer, so set these to taste, or to match how the same layout feels in Steam. For flick stick, raise or lower the full turn until pushing the stick straight back turns the view exactly halfway round. Each controller's stick dead zones apply to layouts too.")
+    }
+    Repeater {
+        model: [
+            {key: "steamInputTrackpadMouse", title: qsTr("Trackpad pointer speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputStickMouse", title: qsTr("Stick pointer speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputGyro", title: qsTr("Gyro speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputScroll", title: qsTr("Scroll speed"), from: 10, to: 500, step: 10, fallback: 100, suffix: "%"},
+            {key: "steamInputFlickTurn", title: qsTr("Flick stick full turn"), from: 500, to: 20000, step: 100, fallback: 4000, suffix: ""}
+        ]
+        delegate: DesktopSettingsRow {
+            id: calibrationRow
+            required property var modelData
             width: parent.width; paperStyle: true; glyph: "controller"
-            title: String(modelData.title || "")
-            description: String(modelData.controllerType || "").replace("controller_", "")
-            DesktopSettingsButton {
-                objectName: "steamLayoutRemove-" + layoutRow.index
-                text: qsTr("Remove")
-                onClicked: SteamLayouts.remove(layoutRow.modelData.id)
+            title: modelData.title
+            DesktopSettingsSlider {
+                objectName: calibrationRow.modelData.key + "Slider"
+                accessibleName: calibrationRow.modelData.title
+                from: calibrationRow.modelData.from; to: calibrationRow.modelData.to
+                stepSize: calibrationRow.modelData.step
+                suffix: calibrationRow.modelData.suffix
+                value: Number(controlsRoot.settingsScreen.valueSetting(calibrationRow.modelData.key, calibrationRow.modelData.fallback))
+                onCommitted: value => controlsRoot.settingsScreen.setSetting(calibrationRow.modelData.key, Math.round(value))
             }
         }
     }

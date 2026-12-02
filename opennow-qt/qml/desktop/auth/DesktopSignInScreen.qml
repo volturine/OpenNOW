@@ -241,16 +241,13 @@ FocusScope {
             width: Math.max(0, Math.min(DesktopTokens.px(440), viewport.width - DesktopTokens.px(48)))
             height: card.height
 
+            // The shadow layer holds only the card's fill. Layering the card itself would
+            // draw its text through an offscreen texture, which blurs it at 125% and 150%
+            // display scaling.
             Rectangle {
-                id: card
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.min(DesktopTokens.px(440), parent.width)
-                height: cardColumn.implicitHeight + 2
-                radius: DesktopTokens.px(22)
+                anchors.fill: card
+                radius: card.radius
                 color: Theme.lightMode ? Qt.rgba(Theme.shell.r, Theme.shell.g, Theme.shell.b, 0.92) : "#D10B0F1A"
-                border.width: 1
-                border.color: root.cardSeam
                 layer.enabled: true
                 layer.effect: MultiEffect {
                     shadowEnabled: true
@@ -259,6 +256,18 @@ FocusScope {
                     shadowVerticalOffset: DesktopTokens.px(24)
                     shadowHorizontalOffset: 0
                 }
+            }
+
+            Rectangle {
+                id: card
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(DesktopTokens.px(440), parent.width)
+                height: cardColumn.implicitHeight + 2
+                radius: DesktopTokens.px(22)
+                color: "transparent"
+                border.width: 1
+                border.color: root.cardSeam
 
                 Column {
                     id: cardColumn

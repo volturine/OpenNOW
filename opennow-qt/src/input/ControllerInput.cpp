@@ -364,6 +364,7 @@ void ControllerInput::refreshControllerMetadata()
             {QStringLiteral("layout"), slot.layout ? slot.layoutId : QString()},
             {QStringLiteral("acceptsLayouts"), slot.vendor != 0x054c},
         };
+        if (slot.gameLayout) metadata.insert(QStringLiteral("gameLayout"), *slot.gameLayout);
         available.push_back(metadata);
         if (acceptsController(slot.instanceId)) {
             if (m_inputControllerId) metadata[QStringLiteral("slot")] = 1;
@@ -430,6 +431,51 @@ void ControllerInput::setControllerProfiles(const QVariantMap &profiles)
     emit controllerProfilesChanged();
 }
 
+QVariantMap ControllerInput::steamInputTuning() const
+{
+    return {
+        {QStringLiteral("trackpadMouse"), m_steamInputTuning.trackpadMouse},
+        {QStringLiteral("stickMouse"), m_steamInputTuning.stickMouse},
+        {QStringLiteral("gyro"), m_steamInputTuning.gyro},
+        {QStringLiteral("scroll"), m_steamInputTuning.scroll},
+        {QStringLiteral("flickTurn"), m_steamInputTuning.flickTurn},
+    };
+}
+
+void ControllerInput::setSteamInputTuning(const QVariantMap &values)
+{
+    const auto field = [&values](QLatin1StringView name, int fallback, int minimum, int maximum) {
+        bool ok = false;
+        const auto number = values.value(name).toDouble(&ok);
+        return ok && std::isfinite(number)
+            ? static_cast<int>(std::clamp(number, static_cast<double>(minimum), static_cast<double>(maximum)))
+            : fallback;
+    };
+    const SteamInput::Tuning defaults;
+    SteamInput::Tuning tuning;
+    tuning.trackpadMouse = field(QLatin1StringView("trackpadMouse"), defaults.trackpadMouse, 10, 500);
+    tuning.stickMouse = field(QLatin1StringView("stickMouse"), defaults.stickMouse, 10, 500);
+    tuning.gyro = field(QLatin1StringView("gyro"), defaults.gyro, 10, 500);
+    tuning.scroll = field(QLatin1StringView("scroll"), defaults.scroll, 10, 500);
+    tuning.flickTurn = field(QLatin1StringView("flickTurn"), defaults.flickTurn, 500, 20'000);
+    if (tuning.trackpadMouse == m_steamInputTuning.trackpadMouse && tuning.stickMouse == m_steamInputTuning.stickMouse
+        && tuning.gyro == m_steamInputTuning.gyro && tuning.scroll == m_steamInputTuning.scroll
+        && tuning.flickTurn == m_steamInputTuning.flickTurn)
+        return;
+    m_steamInputTuning = tuning;
+    applySlotTuning();
+    emit steamInputTuningChanged();
+}
+
+void ControllerInput::setGameTitle(const QString &title)
+{
+    if (m_gameTitle == title) return;
+    const auto keyChanged = gameKey(title) != gameKey(m_gameTitle);
+    m_gameTitle = title;
+    if (keyChanged) applySlotTuning();
+    emit gameTitleChanged();
+}
+
 void ControllerInput::setSwapControllerAB(bool enabled)
 {
     if (m_swapControllerAB == enabled) return;
@@ -451,6 +497,7 @@ void ControllerInput::applySlotTuning()
 {
     bool sticksChanged = false;
     bool vibrationChanged = false;
+    bool gameLayoutChanged = false;
     for (int index = 0; index < static_cast<int>(m_slots.size()); ++index) {
         auto &slot = m_slots[static_cast<std::size_t>(index)];
         if (!slot.gamepad) continue;
@@ -459,6 +506,7 @@ void ControllerInput::applySlotTuning()
         const auto vibration = slot.vibration;
         const auto mapping = slot.mapping;
         const auto layoutId = slot.layoutId;
+        const auto gameLayout = slot.gameLayout;
         const auto hadLayout = slot.layout.has_value();
         // What the old layout holds must be let go before it is replaced.
         auto previousLayout = std::exchange(slot.layout, std::nullopt);
@@ -468,7 +516,10 @@ void ControllerInput::applySlotTuning()
             || (slot.layout && previousLayout && !(slot.layout->config() == previousLayout->config()));
         if (!layoutChanged) slot.layout = std::move(previousLayout);
         else if (previousLayout) sendLayoutOutput(index, previousLayout->releaseAll());
+        if (layoutChanged) slot.layoutActionSet.reset();
+        tuneLayout(slot);
         sticksChanged |= left != slot.leftDeadzone || right != slot.rightDeadzone;
+        gameLayoutChanged |= gameLayout != slot.gameLayout;
         vibrationChanged |= vibration != slot.vibration;
         if (mapping == slot.mapping && !layoutChanged) continue;
         slot.layoutPad = {};
@@ -479,7 +530,7 @@ void ControllerInput::applySlotTuning()
     }
     if (vibrationChanged) stopRumble();
     if (sticksChanged && !m_shellCaptureEnabled) publishConnectedInputs();
-    if (sticksChanged || vibrationChanged) refreshControllerMetadata();
+    if (sticksChanged || vibrationChanged || gameLayoutChanged) refreshControllerMetadata();
 }
 
 void ControllerInput::tuneSlot(GamepadSlot &slot) const
@@ -492,8 +543,27 @@ void ControllerInput::tuneSlot(GamepadSlot &slot) const
     // PlayStation pads reach the game as the real device, touchpad included, so no layout is put
     // in front of them.
     const auto sony = slot.vendor == 0x054c;
-    const auto layoutId = sony ? QString() : profile.value(QStringLiteral("layout")).toString();
-    auto config = m_layoutProvider && !layoutId.isEmpty() ? m_layoutProvider(layoutId) : std::nullopt;
+    // A layout chosen for the game being streamed wins over the pad's general choice; an empty
+    // one means no layout for that game.
+    const auto key = gameLayoutKey();
+    const auto forGame = key.isEmpty() ? QVariant() : profile.value(QStringLiteral("gameLayouts")).toMap().value(key);
+    slot.gameLayout = forGame.typeId() == QMetaType::QString ? std::optional<QString>(forGame.toString()) : std::nullopt;
+    const auto resolve = [this](const QString &id) {
+        return m_layoutProvider && !id.isEmpty() ? m_layoutProvider(id) : std::nullopt;
+    };
+    QString layoutId;
+    std::optional<SteamInput::Config> config;
+    if (!sony && slot.gameLayout && !slot.gameLayout->isEmpty()) {
+        config = resolve(*slot.gameLayout);
+        // A game's choice naming a layout that is no longer in the library counts as no choice,
+        // so the pad runs, and the page shows, its general layout.
+        if (config) layoutId = *slot.gameLayout;
+        else slot.gameLayout.reset();
+    }
+    if (!sony && !slot.gameLayout) {
+        layoutId = profile.value(QStringLiteral("layout")).toString();
+        config = resolve(layoutId);
+    }
     if (layoutId != slot.layoutId || slot.layout.has_value() != config.has_value()) {
         slot.layoutId = layoutId;
         slot.layout.reset();
@@ -501,6 +571,18 @@ void ControllerInput::tuneSlot(GamepadSlot &slot) const
     }
     // An imported layout takes the pad over; the bindings made here apply only without one.
     if (slot.layout) slot.mapping = {};
+    tuneLayout(slot);
+}
+
+// The player's scaling, with this pad's own stick dead zones, so one dead-zone setting per stick
+// applies whether or not a layout runs.
+void ControllerInput::tuneLayout(GamepadSlot &slot) const
+{
+    if (!slot.layout) return;
+    auto tuning = m_steamInputTuning;
+    tuning.leftStickDeadZone = slot.leftDeadzone;
+    tuning.rightStickDeadZone = slot.rightDeadzone;
+    slot.layout->tuning = tuning;
 }
 
 void ControllerInput::setLayoutProvider(LayoutProvider provider)
@@ -1391,6 +1473,12 @@ bool ControllerInput::runLayout(int slotIndex, bool fresh)
         output = slot.layout->advance(now);
     }
     slot.layoutGyroInterval = 0.0;
+    // The first set a layout reports is where it starts, not a change.
+    if (const auto title = slot.layout->actionSetTitle(); title != slot.layoutActionSet) {
+        const auto first = !slot.layoutActionSet.has_value();
+        slot.layoutActionSet = title;
+        if (!first && title) emit steamActionSetChanged(*title);
+    }
     const auto changed = sendLayoutOutput(slotIndex, output);
     refreshSteamMenus();
     return changed && owned;
@@ -1414,6 +1502,7 @@ bool ControllerInput::sendLayoutOutput(int slotIndex, const SteamInput::Engine::
     }
     for (const auto shortcut : output.shortcuts) {
         if (shortcut == SteamInput::Shortcut::Controls) emit localActionRequested(guideLocalAction);
+        else if (shortcut == SteamInput::Shortcut::Stats) emit streamShortcutRequested(QStringLiteral("toggle-stats"));
     }
     if (output.pad == slot.layoutPad) return false;
     slot.layoutPad = output.pad;

@@ -785,6 +785,16 @@ QtObject {
             root.flushSessionAdReports()
         }
     }
+    // The Steam Web API key that searches for community controller layouts carry. The core keeps
+    // it in the OS credential store (or in memory for this run when that store is unavailable).
+    property string steamWebApiKey: ""
+    // "secure-store", "memory", "none" or "unavailable", as the core last reported it.
+    property string steamWebApiKeyStorage: ""
+    property string steamWebApiKeyMessage: ""
+    property bool steamWebApiKeyLoaded: false
+    property string steamWebApiKeyRequestId: ""
+    property string steamWebApiKeySaveRequestId: ""
+    property bool steamWebApiKeySavePending: false
     property string mediaRequestId: ""
     property string mediaDeleteRequestId: ""
     property string mediaRecordingTargetRequestId: ""
@@ -1079,6 +1089,21 @@ QtObject {
             }
         }
         return ""
+    }
+
+    // The streamed game's title for per-game controller layouts. Games started from the Store or
+    // favourites, or before a large library has loaded, are not in catalogGames, so the selected
+    // game is used when it is the one the session runs. The placeholder for an unknown running
+    // game has no variants and never matches.
+    function streamedGameTitle(session) {
+        const title = sessionGameTitle(session)
+        if (title !== "" || !session || !selectedGame || !selectedGame.title)
+            return title
+        const appId = String(session.appId || "")
+        if (appId === "")
+            return ""
+        const variants = selectedGame.variants || []
+        return variants.some(variant => String(variant && variant.id || "") === appId) ? String(selectedGame.title) : ""
     }
 
     function selectGameForSession(session) {
@@ -1585,6 +1610,44 @@ QtObject {
 
     function resetPersistentStorage(regionCode, scope) {
         return accountServicesOwner.resetPersistentStorage(regionCode, scope)
+    }
+
+    function loadSteamWebApiKey() {
+        if (!ready || steamWebApiKeyLoaded || steamWebApiKeyRequestId !== "")
+            return
+        steamWebApiKeyRequestId = CoreClient.request("steam.webApiKey.get", {})
+    }
+
+    // An empty key removes the saved one. A key typed while the saved one loads wins over it.
+    function setSteamWebApiKey(key) {
+        const trimmed = String(key || "").trim()
+        if (steamWebApiKeyRequestId !== "") {
+            const loading = steamWebApiKeyRequestId
+            steamWebApiKeyRequestId = ""
+            CoreClient.cancel(loading)
+        }
+        if (steamWebApiKeyLoaded && trimmed === steamWebApiKey && !steamWebApiKeySavePending)
+            return
+        steamWebApiKey = trimmed
+        steamWebApiKeyLoaded = true
+        steamWebApiKeyMessage = ""
+        // One save at a time, so the last key typed is the one kept.
+        if (steamWebApiKeySaveRequestId !== "") {
+            steamWebApiKeySavePending = true
+            return
+        }
+        steamWebApiKeySavePending = false
+        if (ready)
+            steamWebApiKeySaveRequestId = CoreClient.request("steam.webApiKey.set", {key: trimmed})
+    }
+
+    function finishSteamWebApiKeySave() {
+        steamWebApiKeySaveRequestId = ""
+        if (!steamWebApiKeySavePending)
+            return
+        steamWebApiKeySavePending = false
+        if (ready)
+            steamWebApiKeySaveRequestId = CoreClient.request("steam.webApiKey.set", {key: steamWebApiKey})
     }
 
     function refreshMedia() {
@@ -4430,6 +4493,14 @@ QtObject {
                 accountServicesOwner.acceptStorageLocations(result)
             } else if (requestId === root.storageResetRequestId) {
                 accountServicesOwner.acceptStorageReset(result)
+            } else if (requestId === root.steamWebApiKeyRequestId) {
+                root.steamWebApiKeyRequestId = ""
+                root.steamWebApiKey = String(result.key || "")
+                root.steamWebApiKeyStorage = String(result.storage || "")
+                root.steamWebApiKeyLoaded = true
+            } else if (requestId === root.steamWebApiKeySaveRequestId) {
+                root.steamWebApiKeyStorage = String(result.storage || "")
+                root.finishSteamWebApiKeySave()
             } else if (requestId === root.mediaRequestId) {
                 root.mediaRequestId = ""
                 root.mediaItems = result.items || []
@@ -4730,6 +4801,12 @@ QtObject {
                 accountServicesOwner.failStorageLocations(message)
             } else if (requestId === root.storageResetRequestId) {
                 accountServicesOwner.failStorageReset(message)
+            } else if (requestId === root.steamWebApiKeyRequestId) {
+                root.steamWebApiKeyRequestId = ""
+                root.steamWebApiKeyMessage = message
+            } else if (requestId === root.steamWebApiKeySaveRequestId) {
+                root.steamWebApiKeyMessage = message
+                root.finishSteamWebApiKeySave()
             } else if (requestId === root.mediaRequestId) {
                 root.mediaRequestId = ""
                 root.mediaState = "error"

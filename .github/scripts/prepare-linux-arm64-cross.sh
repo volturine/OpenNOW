@@ -31,7 +31,7 @@ sudo apt-get "${apt_options[@]}" install -y --download-only --no-install-recomme
   libc6-dev libstdc++-13-dev libasound2-dev libdbus-1-dev libdrm-dev \
   libpulse-dev libsecret-1-dev libva-dev libvulkan-dev libwayland-dev \
   libx11-dev libxcursor-dev libxext-dev libxfixes-dev libxi-dev \
-  libxrandr-dev libxrender-dev libxss-dev libudev-dev libgl1-mesa-dev \
+  libxrandr-dev libxrender-dev libxss-dev libxtst-dev libudev-dev libgl1-mesa-dev \
   libegl1-mesa-dev libxkbcommon-dev libfontconfig1-dev libfreetype6-dev \
   libxkbcommon-x11-dev libxcb-cursor-dev wayland-protocols
 for package in "$root"/apt/archives/*.deb; do

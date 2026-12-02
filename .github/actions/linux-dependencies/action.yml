@@ -33,6 +33,7 @@ runs:
           libxrandr-dev \
           libxrender-dev \
           libxss-dev \
+          libxtst-dev \
           mesa-vulkan-drivers \
           make \
           nasm \

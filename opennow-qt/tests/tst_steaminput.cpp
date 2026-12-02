@@ -608,6 +608,86 @@ private slots:
         QCOMPARE(output.pad.rightStickY, qint16(0));
     }
 
+    void testStickDeadZoneIgnoresSmallDeflectionAndStillReachesFullTravel()
+    {
+        Engine engine(singleSetConfig({
+            {Source::Joystick, sourceGroup(0, Mode::JoystickMove)},
+            {Source::RightJoystick, sourceGroup(1, Mode::JoystickCamera)},
+        }));
+        const auto left = [&engine](float x, double time) {
+            return engine.apply(makeReport({}, [x](Report &r) { r.leftStick = Vector{x, 0}; }), time).pad.leftStickX;
+        };
+        const auto right = [&engine](float x, double time) {
+            return engine.apply(makeReport({}, [x](Report &r) { r.rightStick = Vector{x, 0}; }), time).pad.rightStickX;
+        };
+        // The 12% default swallows a resting drift of 10%.
+        QCOMPARE(left(0.1f, 0), qint16(0));
+        QCOMPARE(right(0.1f, 0.01), qint16(0));
+        // Past the dead zone the stick moves from zero, and full travel is still full travel.
+        CHECK(nearly(left(0.56f, 0.02), 32767 * 0.5, 40));
+        QCOMPARE(left(1, 0.03), qint16(32767));
+        QCOMPARE(right(-1, 0.04), qint16(-32767));
+
+        // A larger setting needs more travel; each stick has its own; zero passes the stick through.
+        engine.tuning.leftStickDeadZone = 30;
+        engine.tuning.rightStickDeadZone = 40;
+        QCOMPARE(left(0.25f, 0.05), qint16(0));
+        QCOMPARE(right(0.39f, 0.06), qint16(0));
+        CHECK(nearly(right(0.7f, 0.07), 32767 * 0.5, 40));
+        QCOMPARE(right(1, 0.08), qint16(32767));
+        QCOMPARE(left(-1, 0.09), qint16(-32767));
+        engine.tuning.leftStickDeadZone = 0;
+        CHECK(nearly(left(0.1f, 0.10), 32767 * 0.1, 40));
+        QCOMPARE(left(1, 0.11), qint16(32767));
+
+        // The same dead zone gates a stick that moves the pointer.
+        Engine pointer(singleSetConfig({{Source::RightJoystick, sourceGroup(0, Mode::JoystickMouse)}}));
+        pointer.tuning.rightStickDeadZone = 40;
+        pointer.apply(makeReport({}), 0);
+        CHECK(pointer.apply(makeReport({}, [](Report &r) { r.rightStick = Vector{0.39f, 0}; }), 0.01).mouse == QPointF(0, 0));
+        CHECK(pointer.apply(makeReport({}, [](Report &r) { r.rightStick = Vector{0.5f, 0}; }), 0.02).mouse.x() > 0);
+    }
+
+    void testCalibrationScalesStickPointerGyroAndFlickTurn()
+    {
+        // Stick as mouse: travel over the same time grows with the stick pointer speed.
+        const auto stickTravel = [](int percent) {
+            Engine engine(singleSetConfig({{Source::RightJoystick, sourceGroup(0, Mode::JoystickMouse)}}));
+            engine.tuning.stickMouse = percent;
+            engine.apply(makeReport({}), 0);
+            return engine.apply(makeReport({}, [](Report &r) { r.rightStick = Vector{1, 0}; }), 0.01).mouse.x();
+        };
+        const double stickAtFull = stickTravel(100);
+        CHECK(stickAtFull > 0);
+        CHECK(nearly(stickTravel(200), stickAtFull * 2, 0.001));
+        CHECK(nearly(stickTravel(50), stickAtFull / 2, 0.001));
+
+        // Gyro as mouse: the same turn moves the pointer in proportion to the gyro speed.
+        const auto gyroTravel = [](int percent) {
+            Engine engine(parseFixture(gyroLayout(QString())));
+            engine.tuning.gyro = percent;
+            return engine.apply(makeReport({}, [](Report &r) {
+                r.gyroYaw = 1;
+                r.gyroInterval = 0.01;
+            }), 0).mouse.x();
+        };
+        const double gyroAtFull = gyroTravel(100);
+        CHECK(gyroAtFull != 0);
+        CHECK(nearly(gyroTravel(300), gyroAtFull * 3, 0.001));
+
+        // Flick stick: pushing straight right is a quarter of whatever a full turn is set to.
+        const auto flickTravel = [](int fullTurn) {
+            Engine engine(singleSetConfig({{Source::RightJoystick, sourceGroup(0, Mode::FlickStick)}}));
+            engine.tuning.flickTurn = fullTurn;
+            engine.apply(makeReport({}), 0);
+            double travel = engine.apply(makeReport({}, [](Report &r) { r.rightStick = Vector{1, 0}; }), 0.01).mouse.x();
+            for (int tick = 2; tick <= 15; ++tick) travel += engine.advance(tick * 0.01).mouse.x();
+            return travel;
+        };
+        CHECK(nearly(flickTravel(8'000), 2'000, 0.5));
+        CHECK(nearly(flickTravel(1'200), 300, 0.5));
+    }
+
     void testGyroButtonSetCanToggleOrPauseTheGyro()
     {
         const auto turning = [](Report &r) {
@@ -669,6 +749,22 @@ private slots:
               == QList<Binding>{Binding::key(0x20)});
         // A second config parsed from the fixture is unchanged by the overrides.
         CHECK(parseFixture(layoutFixture()) == published);
+    }
+
+    void testAStatsOverrideSendsTheStatsShortcutOncePerPress()
+    {
+        Config changed = parseFixture(layoutFixture());
+        changed.applyOverrides({
+            {Config::overrideKey(0, Source::ButtonDiamond, QStringLiteral("button_b")), QStringLiteral("app:stats")},
+        });
+        Engine engine(changed);
+        const Output pressed = engine.apply(makeReport({Button::B}), 0);
+        CHECK(pressed.shortcuts == QList<Shortcut>{Shortcut::Stats});
+        // The published key is gone from that input.
+        CHECK(pressedKeys(pressed).isEmpty());
+        CHECK(engine.apply(makeReport({Button::B}), 0.05).shortcuts.isEmpty());
+        CHECK(engine.apply(makeReport(), 0.1).shortcuts.isEmpty());
+        CHECK(engine.apply(makeReport({Button::B}), 0.2).shortcuts == QList<Shortcut>{Shortcut::Stats});
     }
 };
 

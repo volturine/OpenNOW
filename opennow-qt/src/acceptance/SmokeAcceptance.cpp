@@ -833,6 +833,8 @@ int AcceptanceSession::startSmokeWorkload()
                      || m_arguments.contains(u"--smoke-microphone"_s)
                      || m_arguments.contains(u"--smoke-desktop-anti-afk"_s)
                      || m_arguments.contains(u"--smoke-stream-controllers"_s)
+                     || m_arguments.contains(u"--smoke-steam-layout-controls"_s)
+                     || m_arguments.contains(u"--smoke-steam-layout-search"_s)
                      || m_arguments.contains(u"--smoke-flight-controls"_s)
                      || m_arguments.contains(u"--smoke-audio-output"_s)
                      || m_arguments.contains(u"--smoke-background-stream"_s)
@@ -895,6 +897,10 @@ int AcceptanceSession::startSmokeWorkload()
             ? u"qrc:/acceptance/DesktopAntiAfkAcceptance.qml"_s
             : m_arguments.contains(u"--smoke-stream-controllers"_s)
             ? u"qrc:/acceptance/DesktopStreamControllersAcceptance.qml"_s
+            : m_arguments.contains(u"--smoke-steam-layout-controls"_s)
+            ? u"qrc:/acceptance/SteamLayoutControlsAcceptance.qml"_s
+            : m_arguments.contains(u"--smoke-steam-layout-search"_s)
+            ? u"qrc:/acceptance/SteamLayoutSearchAcceptance.qml"_s
             : m_arguments.contains(u"--smoke-flight-controls"_s)
             ? u"qrc:/acceptance/FlightControlsAcceptance.qml"_s
             : m_arguments.contains(u"--smoke-audio-output"_s)
@@ -968,6 +974,7 @@ int AcceptanceSession::startSmokeWorkload()
         if (m_arguments.contains(u"--smoke-console-spacing"_s))
             fixture->setProperty("recordingSection", m_arguments.contains(u"--smoke-spacing-recording"_s));
         if (m_arguments.contains(u"--smoke-stream-controllers"_s)
+                || m_arguments.contains(u"--smoke-steam-layout-search"_s)
                 || m_arguments.contains(u"--smoke-flight-controls"_s)) {
             auto *input = fixture->property("input").value<QObject *>();
             if (!input) return EXIT_FAILURE;
@@ -1005,7 +1012,8 @@ int AcceptanceSession::startSmokeWorkload()
             || m_arguments.contains(u"--smoke-persistent-in-game-settings"_s)
             || m_arguments.contains(u"--smoke-save-bandwidth"_s)
             || m_arguments.contains(u"--smoke-store-launch"_s)
-            || m_arguments.contains(u"--smoke-network-test"_s)) {
+            || m_arguments.contains(u"--smoke-network-test"_s)
+            || m_arguments.contains(u"--smoke-steam-layout-search"_s)) {
             auto *client = fixture->property("client").value<QObject *>();
             if (!client) return EXIT_FAILURE;
             m_engine.rootContext()->setContextProperty(u"CoreClient"_s, client);
@@ -1058,6 +1066,8 @@ int AcceptanceSession::startSmokeWorkload()
             if (ok && (m_arguments.contains(u"--smoke-command-search"_s)
                        || m_arguments.contains(u"--smoke-stream-toast-pending"_s)
                        || m_arguments.contains(u"--smoke-stream-controllers"_s)
+                       || m_arguments.contains(u"--smoke-steam-layout-controls"_s)
+                       || m_arguments.contains(u"--smoke-steam-layout-search"_s)
                        || m_arguments.contains(u"--smoke-flight-controls"_s)
                        || m_arguments.contains(u"--smoke-shortcuts"_s)
                        || m_arguments.contains(u"--smoke-console-settings"_s)

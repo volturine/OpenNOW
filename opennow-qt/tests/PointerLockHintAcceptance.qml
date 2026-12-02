@@ -21,6 +21,13 @@ QtObject {
     }
 
     function run(parent) {
+        // Desktop and console stream screens both draw an imported layout's menus, never taking input.
+        // The desktop shell stays loaded behind console mode, so the console screen is searched alone.
+        const consoleCover = find(parent, "consoleStreamLaunchCover")
+        const streamScreen = consoleCover ? consoleCover.parent : parent
+        const layoutMenus = find(streamScreen, "streamLayoutMenus")
+        check(layoutMenus !== null && !layoutMenus.enabled && layoutMenus.width === streamScreen.width,
+            "the stream screen covers the game with the layout menus overlay")
         const hint = pointerLockHintComponent.createObject(parent, {
             active:true, streaming:true, sessionId:"pointer-lock-fixture"
         })

@@ -3,12 +3,20 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import OpenNOW
 
-// On-screen menus that an imported Steam Input layout has open. The overlay never takes input.
+// On-screen menus that an imported Steam Input layout has open, and the name of the action set
+// it just switched to. The overlay never takes input.
 Item {
     id: root
     objectName: "streamLayoutMenus"
     enabled: false
     property var menus: []
+    // The action set just switched to, shown for a moment at the top.
+    property string actionSet: ""
+    readonly property bool actionSetShown: actionSetTimer.running && actionSet !== ""
+    function showActionSet(title) {
+        actionSet = String(title || "")
+        actionSetTimer.restart()
+    }
     readonly property var leftMenus: menus.filter(menu => menu.left === true)
     readonly property var rightMenus: menus.filter(menu => menu.left !== true)
 
@@ -80,6 +88,42 @@ Item {
                     font.family: DesktopTokens.bodyFont; font.pixelSize: 12; font.weight: Font.Bold
                 }
             }
+        }
+    }
+
+    Connections {
+        target: typeof ControllerInput !== "undefined" ? ControllerInput : null
+        ignoreUnknownSignals: true
+        function onSteamActionSetChanged(title) { root.showActionSet(title) }
+    }
+    Timer {
+        id: actionSetTimer
+        objectName: "streamLayoutActionSetTimer"
+        interval: 1500
+    }
+    Rectangle {
+        id: actionSetPill
+        objectName: "streamLayoutActionSet"
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 24
+        width: Math.min(actionSetText.implicitWidth + 28, parent.width - 48)
+        height: actionSetText.implicitHeight + 16
+        radius: height / 2
+        color: "#99000000"
+        visible: opacity > 0
+        opacity: root.actionSetShown ? 1 : 0
+        Behavior on opacity { enabled: !AppController.reducedMotion; NumberAnimation { duration: 200; easing.type: Easing.OutCubic } }
+        layer.enabled: HdrOutput.chromeRequired
+        layer.effect: HdrChromeEffect {}
+        Text {
+            id: actionSetText
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.width - 28)
+            elide: Text.ElideRight
+            text: root.actionSet
+            color: "#FFFFFF"
+            font.family: DesktopTokens.bodyFont; font.pixelSize: 12; font.weight: Font.Bold
         }
     }
 

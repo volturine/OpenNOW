@@ -314,6 +314,8 @@ qt_add_qml_module(opennow-qt
         qml/desktop/settings/controls/DesktopSettingsHevcHelp.qml
         qml/desktop/settings/controls/DesktopSettingsChoice.qml
         qml/desktop/settings/controls/DesktopSettingsDisclosure.qml
+        qml/desktop/settings/controls/DesktopSteamLayoutControls.qml
+        qml/desktop/settings/controls/DesktopSteamLayoutSearch.qml
         qml/desktop/settings/controls/DesktopSettingsDlssOverrides.qml
         qml/desktop/settings/controls/DesktopFrameGenerationTestDialog.qml
         qml/desktop/settings/controls/DesktopSettingsDropdown.qml

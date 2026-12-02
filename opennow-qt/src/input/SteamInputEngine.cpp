@@ -31,7 +31,6 @@ constexpr std::array<Source, 11> allSources{
 constexpr float softPull = 0.3f;
 constexpr float softRelease = 0.2f;
 constexpr float fullPull = 0.95f;
-constexpr float stickDeadZone = 0.12f;
 constexpr double stickMousePixelsPerSecond = 1080.0;
 constexpr double stickWheelUnitsPerSecond = 720.0;
 constexpr double padMouseCountsPerUnit = 600.0;
@@ -60,22 +59,22 @@ struct ScreenRate {
 };
 
 // Squares the travel past the dead zone: fine near the centre, full speed at the rim.
-Vector curved(const Vector &value)
+Vector curved(const Vector &value, float deadZone)
 {
     const float length = value.length();
-    if (!std::isfinite(length) || !(length > stickDeadZone)) return {};
-    const float scaled = std::min((length - stickDeadZone) / (1 - stickDeadZone), 1.0f);
+    if (!std::isfinite(length) || !(length > deadZone)) return {};
+    const float scaled = std::min((length - deadZone) / (1 - deadZone), 1.0f);
     const float factor = scaled * scaled / length;
     return Vector{value.x * factor, value.y * factor};
 }
 
 // Drops the travel inside the dead zone and stretches the rest back to the full range, so the stick
 // still starts moving just past the dead zone and still reaches full deflection.
-Vector rescaled(const Vector &value)
+Vector rescaled(const Vector &value, float deadZone)
 {
     const float length = value.length();
-    if (!std::isfinite(length) || !(length > stickDeadZone)) return {};
-    const float factor = std::min((length - stickDeadZone) / (1 - stickDeadZone), 1.0f) / length;
+    if (!std::isfinite(length) || !(length > deadZone)) return {};
+    const float factor = std::min((length - deadZone) / (1 - deadZone), 1.0f) / length;
     return Vector{value.x * factor, value.y * factor};
 }
 
@@ -679,6 +678,10 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
     const std::optional<Vector> previous = surface.anchor;
     if (isPad) surface.anchor = isTouched ? std::optional<Vector>(position) : std::nullopt;
     const double scale = setting(QStringLiteral("sensitivity"), source).value_or(100) / 100;
+    // The player's dead zone for the stick on this side; trackpad travel never goes through it.
+    const bool rightSide = source == Source::RightJoystick || source == Source::RightTrackpad;
+    const int deadZonePercent = rightSide ? tuning.rightStickDeadZone : tuning.leftStickDeadZone;
+    const float deadZone = static_cast<float>(std::clamp(deadZonePercent, 0, 99)) / 100;
     const Ref clickRef{source, QStringLiteral("click")};
     const auto clickedFound = digital.find(clickRef);
     const bool clicked = clickedFound != digital.end() && clickedFound->second.down;
@@ -697,7 +700,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
         output.mouse.ry() -= static_cast<double>(position.y - previous->y) * counts;
     };
     const auto mouseFromDeflection = [&]() {
-        const Vector curvedPosition = curved(position);
+        const Vector curvedPosition = curved(position, deadZone);
         const double speed = stickMousePixelsPerSecond * scale * step * static_cast<double>(tuning.stickMouse) / 100;
         output.mouse.rx() += static_cast<double>(curvedPosition.x) * speed;
         output.mouse.ry() -= static_cast<double>(curvedPosition.y) * speed;
@@ -736,7 +739,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
     }
     case Mode::MouseRegion: {
         // The surface stands for a rectangle on the screen, centred where the layout says.
-        if (fresh && isTouched && (isPad || position.length() >= stickDeadZone)) {
+        if (fresh && isTouched && (isPad || position.length() >= deadZone)) {
             const double half = setting(QStringLiteral("scale"), source).value_or(100) / 100 / 2;
             const double centreX = setting(QStringLiteral("position_x"), source).value_or(50) / 100;
             const double centreY = setting(QStringLiteral("position_y"), source).value_or(50) / 100;
@@ -762,7 +765,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
                 wheel.ry() += static_cast<double>(position.y - previous->y) * padWheelUnitsPerUnit * scale;
             }
         } else {
-            const Vector curvedPosition = curved(position);
+            const Vector curvedPosition = curved(position, deadZone);
             wheel.rx() += static_cast<double>(curvedPosition.x) * stickWheelUnitsPerSecond * scale * step;
             wheel.ry() += static_cast<double>(curvedPosition.y) * stickWheelUnitsPerSecond * scale * step;
         }
@@ -780,7 +783,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
                 mouseFromDeflection();
             }
         } else {
-            Vector value = rescaled(position);
+            Vector value = rescaled(position, deadZone);
             if (isPad) {
                 const float reach = static_cast<float>(scale);
                 value = isTouched ? Vector{position.x * padStickReach * reach, position.y * padStickReach * reach}
@@ -823,7 +826,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
             }
             addStick(deflection, true);
         } else {
-            addStick(rescaled(position), true);
+            addStick(rescaled(position, deadZone), true);
         }
         break;
     case Mode::LinearScroll:
@@ -832,7 +835,7 @@ void Engine::evaluateSurface(Source source, double step, bool fresh, double now,
                 wheel.ry() += static_cast<double>(position.y - previous->y) * padWheelUnitsPerUnit * scale;
             }
         } else {
-            wheel.ry() += static_cast<double>(curved(position).y) * stickWheelUnitsPerSecond * scale * step;
+            wheel.ry() += static_cast<double>(curved(position, deadZone).y) * stickWheelUnitsPerSecond * scale * step;
         }
         break;
     case Mode::ScrollWheel:

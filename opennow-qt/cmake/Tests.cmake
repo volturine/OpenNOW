@@ -617,7 +617,7 @@ if(BUILD_TESTING)
         set_tests_properties(qml-push-invalidation-${width} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     endforeach()
     qt_add_resources(opennow-qt "store-paging-acceptance"
-        PREFIX "/acceptance" BASE tests FILES tests/RegionPingAcceptance.qml tests/RegionChoicesAcceptance.qml tests/RegionDisplayAcceptance.qml tests/StorePagingAcceptance.qml tests/BackendAvailabilityAcceptance.qml tests/StreamRecoveryAcceptance.qml tests/IdleModeAcceptance.qml tests/FrameGenerationAcceptance.qml tests/AudioOutputAcceptance.qml tests/CollectionsAcceptance.qml tests/SteamBigPictureAcceptance.qml tests/PersistentInGameSettingsAcceptance.qml tests/NetworkTestAcceptance.qml tests/SaveBandwidthAcceptance.qml tests/StoreLaunchAcceptance.qml tests/ControllerMetadataAcceptance.qml tests/MicrophoneAcceptance.qml tests/DesktopAntiAfkAcceptance.qml tests/DesktopStreamControllersAcceptance.qml tests/RecordingAcceptance.qml tests/ShortcutsAcceptance.qml tests/ConsoleSettingsAcceptance.qml)
+        PREFIX "/acceptance" BASE tests FILES tests/RegionPingAcceptance.qml tests/RegionChoicesAcceptance.qml tests/RegionDisplayAcceptance.qml tests/StorePagingAcceptance.qml tests/BackendAvailabilityAcceptance.qml tests/StreamRecoveryAcceptance.qml tests/IdleModeAcceptance.qml tests/FrameGenerationAcceptance.qml tests/AudioOutputAcceptance.qml tests/CollectionsAcceptance.qml tests/SteamBigPictureAcceptance.qml tests/PersistentInGameSettingsAcceptance.qml tests/NetworkTestAcceptance.qml tests/SaveBandwidthAcceptance.qml tests/StoreLaunchAcceptance.qml tests/ControllerMetadataAcceptance.qml tests/MicrophoneAcceptance.qml tests/DesktopAntiAfkAcceptance.qml tests/DesktopStreamControllersAcceptance.qml tests/SteamLayoutControlsAcceptance.qml tests/SteamLayoutSearchAcceptance.qml tests/RecordingAcceptance.qml tests/ShortcutsAcceptance.qml tests/ConsoleSettingsAcceptance.qml)
     add_test(NAME qml-account-shortcuts
         COMMAND opennow-qt --smoke-test --allow-multiple-instances --desktop --route home
             --smoke-paper-design --smoke-accounts 4 --smoke-account-shortcuts --reduced-motion)
@@ -712,6 +712,18 @@ if(BUILD_TESTING)
         COMMAND opennow-qt --smoke-test --allow-multiple-instances --desktop
             --route stream --smoke-stream-controllers --reduced-motion)
     set_tests_properties(qml-desktop-stream-controllers PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+    add_test(NAME qml-steam-layout-controls
+        COMMAND opennow-qt --smoke-test --allow-multiple-instances --desktop
+            --route controllers --smoke-steam-layout-controls --reduced-motion)
+    set_tests_properties(qml-steam-layout-controls PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 20)
+    add_test(NAME qml-steam-layout-search
+        COMMAND opennow-qt --smoke-test --allow-multiple-instances --desktop
+            --route controllers --smoke-steam-layout-search --reduced-motion)
+    set_tests_properties(qml-steam-layout-search PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
+    add_test(NAME qml-steam-layout-search-stream
+        COMMAND opennow-qt --smoke-test --allow-multiple-instances --desktop
+            --route stream --smoke-steam-layout-search --reduced-motion)
+    set_tests_properties(qml-steam-layout-search-stream PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
     foreach(window_mode windowed fullscreen)
         set(menu_args --smoke-test --allow-multiple-instances --desktop --route stream
             --smoke-stream-controllers --controller-scene main-generation-pointer --reduced-motion)
@@ -907,10 +919,7 @@ if(BUILD_TESTING)
     qt_add_resources(opennow-qt "pointer-lock-hint-acceptance"
         PREFIX "/acceptance" BASE tests FILES tests/PointerLockHintAcceptance.qml)
     foreach(surface desktop console)
-        set(pointer_lock_surface_args)
-        if(surface STREQUAL "desktop")
-            list(APPEND pointer_lock_surface_args --desktop)
-        endif()
+        set(pointer_lock_surface_args --${surface})
         add_test(NAME qml-pointer-lock-hint-${surface}
             COMMAND opennow-qt --smoke-test --allow-multiple-instances ${pointer_lock_surface_args}
                 --route stream --smoke-pointer-lock --reduced-motion)
@@ -1482,6 +1491,8 @@ if(BUILD_TESTING)
     )
     qt_add_executable(opennow-steamlayoutlibrary-tests
         tests/tst_steamlayoutlibrary.cpp
+        src/acceptance/FixtureNetwork.cpp
+        src/acceptance/FixtureNetwork.h
         src/input/SteamLayoutLibrary.cpp
         src/input/SteamLayoutLibrary.h
     )
@@ -1490,6 +1501,21 @@ if(BUILD_TESTING)
     add_test(NAME opennow-steamlayoutlibrary-tests
              COMMAND opennow-steamlayoutlibrary-tests -o -,txt)
     set_tests_properties(opennow-steamlayoutlibrary-tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 30
+    )
+    qt_add_executable(opennow-steamlayoutsearch-tests
+        tests/tst_steamlayoutsearch.cpp
+        src/acceptance/FixtureNetwork.cpp
+        src/acceptance/FixtureNetwork.h
+        src/input/SteamLayoutSearch.cpp
+        src/input/SteamLayoutSearch.h
+    )
+    target_include_directories(opennow-steamlayoutsearch-tests PRIVATE src)
+    target_link_libraries(opennow-steamlayoutsearch-tests PRIVATE Qt6::Test Qt6::Core Qt6::Network)
+    add_test(NAME opennow-steamlayoutsearch-tests
+             COMMAND opennow-steamlayoutsearch-tests -o -,txt)
+    set_tests_properties(opennow-steamlayoutsearch-tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 30
     )
@@ -1598,6 +1624,7 @@ if(BUILD_TESTING)
         opennow-controllermapping-tests
         opennow-steaminput-tests
         opennow-steamlayoutlibrary-tests
+        opennow-steamlayoutsearch-tests
         opennow-controllersources-tests
         opennow-controllermetadata-tests
     )
