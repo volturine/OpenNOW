@@ -16,6 +16,9 @@ import CoreGraphics
 ///   up and down take the nearest row, then the closest item in it, as the desktop console grid
 ///   does (`HomeScreen.qml` `directionalIndex`).
 ///
+/// Items can belong to a group (console Settings' sections and rows panes): a spatial move stays
+/// within the focused item's group, so a pane is one column however the other one lines up.
+///
 /// Neither wraps: a press past the last item leaves focus where it is and reports the edge, so the
 /// owner can hand focus elsewhere (the console nav pill) and `park()` it here.
 struct ControllerFocusGraph<ID: Hashable> {
@@ -48,6 +51,7 @@ struct ControllerFocusGraph<ID: Hashable> {
     private struct Item {
         var enabled: Bool
         var adjustable: Bool
+        var group: String?
     }
     private var items: [ID: Item] = [:]
     private var frames: [ID: CGRect] = [:]
@@ -59,9 +63,9 @@ struct ControllerFocusGraph<ID: Hashable> {
     // MARK: Items
 
     /// Adds an item or updates its flags. An adjustable item (a slider, a segmented control) takes
-    /// left and right as adjustments instead of moves.
-    mutating func register(_ id: ID, enabled: Bool, adjustable: Bool = false) {
-        items[id] = Item(enabled: enabled, adjustable: adjustable)
+    /// left and right as adjustments instead of moves. Spatial moves stay within `group`.
+    mutating func register(_ id: ID, enabled: Bool, adjustable: Bool = false, group: String? = nil) {
+        items[id] = Item(enabled: enabled, adjustable: adjustable, group: group)
     }
 
     mutating func setFrame(_ frame: CGRect, for id: ID) {
@@ -84,6 +88,10 @@ struct ControllerFocusGraph<ID: Hashable> {
 
     func isAdjustable(_ id: ID) -> Bool {
         items[id]?.adjustable == true
+    }
+
+    func group(of id: ID) -> String? {
+        items[id]?.group
     }
 
     /// Every reachable item, in reading order.
@@ -179,8 +187,9 @@ struct ControllerFocusGraph<ID: Hashable> {
     private func spatialTarget(from current: ID, _ direction: Direction) -> ID? {
         guard let origin = frames[current] else { return nil }
         let slack = Self.tolerance
+        let group = items[current]?.group
         var candidates: [Candidate] = []
-        for (rank, id) in reachable.enumerated() where id != current {
+        for (rank, id) in reachable.enumerated() where id != current && items[id]?.group == group {
             let frame = frames[id]!
             switch direction {
             case .left, .right:

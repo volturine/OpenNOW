@@ -546,6 +546,9 @@ struct MainTabView: View {
     @StateObject private var consoleLibrary = ConsoleLibraryModel()
     @StateObject private var consoleStore = ConsoleStoreModel()
     @StateObject private var consoleDetails = ConsoleDetailsModel()
+    /// Console Settings' state; its section is touch Settings' too, so switching modes from
+    /// Settings keeps the page.
+    @StateObject private var consoleSettings = ConsoleSettingsModel()
     @StateObject private var consoleControllers: ConsoleControllerStatus
     @State private var consolePage: ConsolePage = .home
     /// Bumped per console page when its search should take focus.
@@ -863,7 +866,8 @@ struct MainTabView: View {
     private var consoleSurface: some View {
         ConsoleShellView(page: $consolePage, controllers: consoleControllers, navigator: consoleNavigator,
                          home: consoleHome, searchRequests: consoleSearchRequests,
-                         library: consoleLibrary, storePage: consoleStore, details: consoleDetails) {
+                         library: consoleLibrary, storePage: consoleStore, details: consoleDetails,
+                         settings: consoleSettings) {
             chooseConsole(false)
         }
         .overlay(alignment: .bottom) {
@@ -926,8 +930,10 @@ struct MainTabView: View {
             }
             return
         }
-        // The server picker, a launch conflict or the share sheet Details put up holds it too.
-        if consoleDetails.holdsControllerInput || store.pendingLaunchConflict != nil {
+        // The server picker, a launch conflict or the share sheet Details put up holds it too, as
+        // does a system sheet from Settings (Report a Problem, Add Account).
+        if consoleDetails.holdsControllerInput || store.pendingLaunchConflict != nil
+            || (consolePage == .settings && consoleSettings.holdsControllerInput) {
             return
         }
         // A side sheet holds the controller (`ConsoleChoiceSheet.qml`, `ConsoleFilterSheet.qml`):
@@ -965,6 +971,9 @@ struct MainTabView: View {
             case .store:
                 moved = consoleStore.grid.move(direction, ids: consoleStore.posterIDs(store: store),
                                                navigator: consoleNavigator)
+            case .settings:
+                // The sections and rows panes, and Left / Right on a value (`SettingsScreen.qml`).
+                moved = consoleSettings.move(direction, navigator: consoleNavigator)
             default:
                 moved = false
             }
@@ -992,6 +1001,8 @@ struct MainTabView: View {
             switch consolePage {
             case .home: chooseConsole(false)
             case .details: consolePage = consoleDetails.returnPage
+            // Settings: a subpage goes back, the rows go to the sections, the sections go Home.
+            case .settings where consoleSettings.back(navigator: consoleNavigator): break
             default: consolePage = .home
             }
         case .press(.y):
@@ -1051,7 +1062,7 @@ struct MainTabView: View {
             case .home: HomeView()
             case .library: LibraryView()
             case .store: BrowseView()
-            case .settings: SettingsView()
+            case .settings: SettingsView().environment(\.openNowSettingsCategory, $consoleSettings.category)
             }
         }
         .environment(\.openNowSearchRequest, searchRequests[tab] ?? 0)

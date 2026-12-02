@@ -103,12 +103,15 @@ struct OpenNOWSettingsRowStyle: LabeledContentStyle {
     }
 }
 
-/// Title and optional description for a settings row.
+/// Title and optional description for a settings row. Console mode (`SettingRow.qml`) sets the
+/// title in Nunito Black and the description in SemiBold 12.
 struct OpenNOWSettingLabel: View {
     let title: String
     var description: String?
 
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowShellMode) private var shellMode
+    @Environment(\.openNowConsoleMetrics) private var metrics
 
     init(_ title: String, description: String? = nil) {
         self.title = title
@@ -116,13 +119,14 @@ struct OpenNOWSettingLabel: View {
     }
 
     var body: some View {
+        let console = shellMode == .console
         VStack(alignment: .leading, spacing: 3) {
             Text(title)
-                .font(.openNow.rowTitle)
+                .font(console ? OpenNOWFont.nunito(metrics.isPad ? 15 : 14, .black, relativeTo: .body) : .openNow.rowTitle)
                 .foregroundStyle(theme.label)
             if let description {
                 Text(description)
-                    .font(.openNow.caption)
+                    .font(console ? OpenNOWFont.nunito(12, .semiBold, relativeTo: .footnote) : .openNow.caption)
                     .foregroundStyle(theme.textMuted)
                     .lineLimit(3)
             }
@@ -298,6 +302,8 @@ struct OpenNOWSegmented<Value: Hashable>: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
+        // In a console Settings row: Left and Right step through the options, A lists them.
+        .consoleSettingsOptions(title: accessibilityLabel, selection: $selection, options: options)
     }
 
     private struct SegmentButton: View {
@@ -541,6 +547,8 @@ struct OpenNOWSlider: View {
                 @unknown default: break
                 }
             }
+            // In a console Settings row: Left and Right move it a step (`SettingsScreen.qml` stepRow).
+            .consoleSettingsControl(activate: nil, adjust: { nudge($0) })
 
             if showsValue {
                 ZStack(alignment: .trailing) {
@@ -703,6 +711,8 @@ struct OpenNOWStepper<Value: Hashable>: View {
         .background(theme.controlTrack, in: Capsule())
         .overlay(Capsule().strokeBorder(theme.seam, lineWidth: 1))
         .opacity(isEnabled ? 1 : 0.45)
+        // In a console Settings row: Left and Right step over the locked options, A lists them all.
+        .consoleSettingsOptions(title: accessibilityLabel, selection: $selection, options: options)
     }
 
     private func chevron(_ symbol: String, label: String, enabled: Bool,
@@ -785,7 +795,8 @@ struct OpenNOWValuePill<MenuContent: View>: View {
 // MARK: - Choice tile
 
 /// A large choice (§2), as desktop's DLSS tiles: at least 56 pt, radius 12, title in Nunito
-/// ExtraBold 14 and a `caption` detail. Selected is `focus` with `focusText`.
+/// ExtraBold 14 and a `caption` detail. Selected is `focus` with `focusText`, or `face` with
+/// `faceText` in console mode. In console Settings each tile is a D-pad stop.
 struct OpenNOWChoiceTile: View {
     let title: String
     var detail: String?
@@ -794,6 +805,9 @@ struct OpenNOWChoiceTile: View {
     let action: () -> Void
 
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowShellMode) private var shellMode
+
+    private var selectedInk: Color { shellMode == .console ? theme.faceText : theme.focusText }
 
     var body: some View {
         Button(action: action) {
@@ -811,15 +825,16 @@ struct OpenNOWChoiceTile: View {
                         Text(detail)
                             .font(.openNow.caption)
                             .opacity(isSelected ? 0.86 : 1)
-                            .foregroundStyle(isSelected ? theme.focusText : theme.textMuted)
+                            .foregroundStyle(isSelected ? selectedInk : theme.textMuted)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .foregroundStyle(isSelected ? theme.focusText : theme.label)
+            .foregroundStyle(isSelected ? selectedInk : theme.label)
             .multilineTextAlignment(.leading)
         }
         .buttonStyle(ChoiceTileStyle(isSelected: isSelected))
+        .consoleSettingsItem(radius: OpenNOWRadius.tile, onActivate: action)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -837,6 +852,7 @@ struct OpenNOWChoiceTile: View {
 
         @Environment(\.openNowTheme) private var theme
         @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.openNowShellMode) private var shellMode
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
@@ -844,7 +860,7 @@ struct OpenNOWChoiceTile: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-                .background(isSelected ? theme.focus : theme.raised, in: shape)
+                .background(isSelected ? (shellMode == .console ? theme.face : theme.focus) : theme.raised, in: shape)
                 .overlay {
                     if !isSelected { shape.strokeBorder(theme.seamSoft, lineWidth: 1) }
                 }

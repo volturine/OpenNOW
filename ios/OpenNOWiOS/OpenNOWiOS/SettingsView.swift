@@ -180,8 +180,16 @@ struct SettingsView: View {
     @FocusState private var searchFocused: Bool
     /// The pill's Search asked for the field; cleared once it has focus or something else intervenes.
     @State private var pendingSearchFocus = false
-    /// The category shown in the wide layout's content pane.
-    @State private var selectedCategory: SettingsCategory = .stream
+    /// The category shown in the wide layout's content pane: the one console Settings shows too
+    /// when the shell shares it (`openNowSettingsCategory`), so switching modes keeps the page.
+    @State private var localCategory: SettingsCategory = .stream
+    @Environment(\.openNowSettingsCategory) private var sharedCategory
+    private var selectedCategory: SettingsCategory {
+        get { sharedCategory?.wrappedValue ?? localCategory }
+        nonmutating set {
+            if let sharedCategory { sharedCategory.wrappedValue = newValue } else { localCategory = newValue }
+        }
+    }
     /// The tab last opened in each category, so switching categories does not lose your place.
     @State private var selectedPages: [SettingsCategory: SettingsPage] = [:]
     @State private var bugReportDeck: BugReportPreflightDeck?
@@ -193,6 +201,11 @@ struct SettingsView: View {
     @State private var showingSessionProxyWarning = false
     @State private var showingAddAccountProvider = false
     @State private var connectorPendingDisconnect: AccountConnector?
+    @FocusState private var proxyFieldFocused: Bool
+    /// Console Settings' rows pane shows this category's pages (`ConsoleSettingsView`); nil is
+    /// touch Settings.
+    private let consoleCategory: SettingsCategory?
+    @Environment(\.consoleSettings) private var consoleContext
     #if os(iOS)
     @State private var selectedCatalogWallpaperItem: PhotosPickerItem?
     @State private var catalogWallpaperImportInProgress = false
@@ -203,6 +216,10 @@ struct SettingsView: View {
     @State private var diagnosticsExportError: String?
     @State private var diagnosticsExportStatus: String?
     #endif
+
+    init(consoleCategory: SettingsCategory? = nil) {
+        self.consoleCategory = consoleCategory
+    }
 
     private var codecValues: [String] {
         let report = NativeStreamCodecProbe.report()
@@ -217,14 +234,24 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            // Wide enough for two panes: the categories stay on the left and the open one's
-            // pages fill the right, so nothing sits behind a second tap.
-            if usesWideLayout(width: proxy.size.width) {
-                wideLayout
+        Group {
+            if let consoleCategory {
+                consoleRows(consoleCategory)
             } else {
-                stackLayout
+                GeometryReader { proxy in
+                    // Wide enough for two panes: the categories stay on the left and the open
+                    // one's pages fill the right, so nothing sits behind a second tap.
+                    if usesWideLayout(width: proxy.size.width) {
+                        wideLayout
+                    } else {
+                        stackLayout
+                    }
+                }
             }
+        }
+        // In console Settings the controller waits while a system sheet from here is up.
+        .onChangeCompat(of: systemSheetPresented) { presented in
+            consoleContext?.model.holdsControllerInput = presented
         }
         .onChangeCompat(of: store.pendingSettingsRoute) { route in
             guard let route else { return }
@@ -369,7 +396,10 @@ struct SettingsView: View {
         searchFocused = false
         pendingSearchFocus = false
         selectedCategory = SettingsCategory(route)
-        if route == .sessionHistory {
+        if let consoleContext {
+            // Console Settings shows the route's section; Session History is its subpage.
+            if route == .sessionHistory { openSessionHistoryInConsole(consoleContext) }
+        } else if route == .sessionHistory {
             path = NavigationPath()
             path.append(SettingsCategory.account)
             path.append(SettingsDestination.sessionHistory)
@@ -383,6 +413,97 @@ struct SettingsView: View {
 
     private var sessionHistoryPage: some View {
         StreamSessionsView(history: store.sessionHistory)
+    }
+
+    private func openSessionHistoryInConsole(_ context: ConsoleSettingsContext) {
+        context.model.openSubpage(title: "Session History", navigator: context.navigator) {
+            AnyView(sessionHistoryPage)
+        }
+    }
+
+    /// A system sheet Settings presents: Report a Problem, Add Account, or the log export.
+    private var systemSheetPresented: Bool {
+        #if os(iOS)
+        bugReportDeck != nil || showingAddAccountProvider || showingDiagnosticsExporter
+        #else
+        bugReportDeck != nil || showingAddAccountProvider
+        #endif
+    }
+
+    // MARK: Console rows
+
+    /// Console Settings' rows (§5.6): the category's pages and its own sections, as the wide
+    /// layout lists them, in console row styles; `ConsoleSettingsView` scrolls them.
+    private func consoleRows(_ category: SettingsCategory) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(category.pages) { page in
+                settingsPageContent(for: page)
+            }
+            settingsDetailContent(for: category)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .font(.openNow.body)
+        .foregroundStyle(theme.label)
+        .tint(theme.focus)
+        .consoleSettingsRowStyles()
+        .environment(\.settingsUsesWideLayout, true)
+    }
+
+    /// Settings' confirmations. Touch Settings asks with the system dialog; console Settings asks
+    /// with the same words in a side sheet the controller can answer.
+    private enum SettingsConfirmation {
+        case resetSettings
+        case resetApp
+        case signOutAll
+        case disconnect(AccountConnector)
+        case resetTouchLayout
+        case enableProxy
+    }
+
+    private func ask(_ confirmation: SettingsConfirmation) {
+        guard let model = consoleContext?.model else {
+            switch confirmation {
+            case .resetSettings: showingResetConfirmation = true
+            case .resetApp: showingResetAppConfirmation = true
+            case .signOutAll: showingSignOutAllConfirmation = true
+            case .disconnect(let connector): connectorPendingDisconnect = connector
+            case .resetTouchLayout: showingTouchLayoutResetConfirmation = true
+            case .enableProxy: showingSessionProxyWarning = true
+            }
+            return
+        }
+        let store = store
+        let question: ConsoleSettingsModel.Confirmation
+        switch confirmation {
+        case .resetSettings:
+            question = .init(title: "Reset settings?", actionTitle: "Reset Settings") { store.resetSettings() }
+        case .resetApp:
+            question = .init(title: "Reset app?",
+                             message: "This clears local settings, saved accounts, launch choices, favorites, session state, and cached images on this device.",
+                             actionTitle: "Reset App") {
+                store.resetApp()
+                setupCompletedVersion = 0
+            }
+        case .signOutAll:
+            question = .init(title: "Sign out all accounts?",
+                             message: "This removes every saved GeForce NOW account from this device.",
+                             actionTitle: "Sign Out All Accounts") { store.signOutAll() }
+        case .disconnect(let connector):
+            question = .init(title: "Disconnect account?",
+                             message: "This removes the linked account from GeForce NOW. You can connect it again later.",
+                             actionTitle: "Disconnect") {
+                Task { await store.disconnectAccountConnector(connector) }
+            }
+        case .resetTouchLayout:
+            question = .init(title: "Reset default touch layout?",
+                             message: "This restores default sizes, opacity, positions, and padding. Game-specific layouts and touch input choices are kept.",
+                             actionTitle: "Reset Layout") { store.settings.resetDefaultTouchLayout() }
+        case .enableProxy:
+            question = .init(title: "Enable session proxy?",
+                             message: "Use only a proxy you trust. It handles session requests and may receive sensitive account information. An incorrect address can prevent games from starting.",
+                             actionTitle: "Enable Proxy", isDestructive: false) { store.settings.sessionProxyEnabled = true }
+        }
+        model.presentConfirmation(question)
     }
 
     // MARK: Stack layout (compact)
@@ -788,7 +909,8 @@ struct SettingsView: View {
         Section {
             SettingsSessionHistoryRow(
                 openInStack: { path.append(SettingsDestination.sessionHistory) },
-                openInWideLayout: { widePath.append(SettingsDestination.sessionHistory) }
+                openInWideLayout: { widePath.append(SettingsDestination.sessionHistory) },
+                openInConsole: { if let consoleContext { openSessionHistoryInConsole(consoleContext) } }
             )
             .listRowInsets(EdgeInsets(top: 4, leading: 4, bottom: 4, trailing: 4))
         }
@@ -857,7 +979,7 @@ struct SettingsView: View {
 
             if !store.savedAccounts.isEmpty {
                 Button(role: .destructive) {
-                    showingSignOutAllConfirmation = true
+                    ask(.signOutAll)
                 } label: {
                     Label("Sign Out All Accounts", systemImage: "person.2.slash")
                 }
@@ -970,9 +1092,9 @@ struct SettingsView: View {
                             ProgressView()
                         } else if connector.isLinked {
                             Button("Disconnect", role: .destructive) {
-                                connectorPendingDisconnect = connector
+                                ask(.disconnect(connector))
                             }
-                            .buttonStyle(.bordered)
+                            .settingsInlineButton()
                         } else if connector.supported {
                             Button("Connect") {
                                 Task {
@@ -981,7 +1103,7 @@ struct SettingsView: View {
                                     }
                                 }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .settingsInlineButton(prominent: true)
                         }
                     }
                     .padding(.vertical, 3)
@@ -1012,13 +1134,21 @@ struct SettingsView: View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 OpenNOWSettingLabel("Preset")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top),
-                                         count: horizontalSizeClass == .regular ? 2 : 1),
-                          alignment: .leading, spacing: 8) {
-                    ForEach(StreamPreset.allCases) { preset in
-                        OpenNOWChoiceTile(title: preset.label, detail: preset.detail,
-                                          isSelected: store.settings.streamPreset == preset) {
-                            streamPresetBinding.wrappedValue = preset
+                // Not lazy: console focus needs every tile laid out, scrolled into view or not.
+                let columns = horizontalSizeClass == .regular ? 2 : 1
+                let presets = StreamPreset.allCases
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(stride(from: 0, to: presets.count, by: columns)), id: \.self) { start in
+                        HStack(alignment: .top, spacing: 8) {
+                            ForEach(presets[start..<min(start + columns, presets.count)]) { preset in
+                                OpenNOWChoiceTile(title: preset.label, detail: preset.detail,
+                                                  isSelected: store.settings.streamPreset == preset) {
+                                    streamPresetBinding.wrappedValue = preset
+                                }
+                            }
+                            if start + columns > presets.count {
+                                Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
+                            }
                         }
                     }
                 }
@@ -1035,6 +1165,8 @@ struct SettingsView: View {
                         }
                     }
                 }
+                .consoleSettingsOptions(title: "Aspect Ratio", selection: customStreamBinding(\.preferredAspectRatio),
+                                        options: SettingsStreamQualityOptions.aspectRatios.map { OpenNOWOption(value: $0, label: $0) })
             } label: {
                 OpenNOWSettingLabel("Aspect Ratio")
             }
@@ -1072,7 +1204,7 @@ struct SettingsView: View {
             } label: {
                 OpenNOWSettingLabel("Max Bitrate")
             }
-            .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true, stacksOnCompact: true))
+            .settingsWideControlRow()
 
             Toggle("Stretch to Fill", isOn: $store.settings.streamerPreferences.stretchStreamToFill)
         } header: {
@@ -1109,16 +1241,15 @@ struct SettingsView: View {
 
     private var streamVideoSection: some View {
         Section {
-            Picker("Codec", selection: codecSelectionBinding) {
-                ForEach(codecValues, id: \.self) { Text($0).tag($0) }
-            }
+            OpenNOWSettingsPicker("Codec", selection: codecSelectionBinding,
+                                  options: codecValues.map { OpenNOWOption(value: $0, label: $0) })
 
-            Picker("Color", selection: streamColorBinding) {
-                ForEach([StreamColorQuality.eightBit420, .tenBit420, .tenBit444]) { color in
-                    Text(color.label + (color == .tenBit444 ? " (Experimental)" : "")).tag(color.rawValue)
-                        .disabled(color == .tenBit444 && !store.settings.experimentalNativeNVSTEnabled)
-                }
-            }
+            OpenNOWSettingsPicker("Color", selection: streamColorBinding,
+                                  options: [StreamColorQuality.eightBit420, .tenBit420, .tenBit444].map { color in
+                                      OpenNOWOption(value: color.rawValue,
+                                                    label: color.label + (color == .tenBit444 ? " (Experimental)" : ""),
+                                                    isEnabled: color != .tenBit444 || store.settings.experimentalNativeNVSTEnabled)
+                                  })
 
             Toggle("HDR", isOn: streamHDRBinding)
                 .disabled(!hdrAvailable)
@@ -1148,12 +1279,11 @@ struct SettingsView: View {
 
             Toggle("MetalFX Upscaling", isOn: $store.settings.metalFXUpscalingEnabled)
             if store.settings.metalFXUpscalingEnabled {
-                Picker("MetalFX Quality", selection: metalFXQualityBinding) {
-                    ForEach(MetalFXQualityPreset.allCases) { preset in
-                        Text(metalFXPresetLabel(preset)).tag(preset)
-                            .disabled(preset != .manual && metalFXChoice(preset) == nil)
-                    }
-                }
+                OpenNOWSettingsPicker("MetalFX Quality", selection: metalFXQualityBinding,
+                                      options: MetalFXQualityPreset.allCases.map { preset in
+                                          OpenNOWOption(value: preset, label: metalFXPresetLabel(preset),
+                                                        isEnabled: preset == .manual || metalFXChoice(preset) != nil)
+                                      })
                 Text(metalFXResolutionSummary)
                     .font(.openNow.caption).foregroundStyle(theme.textMuted)
             }
@@ -1183,16 +1313,7 @@ struct SettingsView: View {
 
     private var streamConnectionSection: some View {
         Section {
-            Picker("Region", selection: $store.settings.preferredRegion) {
-                Text("Automatic").tag("")
-                if !store.settings.preferredRegion.isEmpty,
-                   !store.availableRegions.contains(where: { $0.url == store.settings.preferredRegion }) {
-                    Text("Saved Region").tag(store.settings.preferredRegion)
-                }
-                ForEach(store.availableRegions) { region in
-                    Text(region.name).tag(region.url)
-                }
-            }
+            OpenNOWSettingsPicker("Region", selection: $store.settings.preferredRegion, options: regionOptions)
 
             Toggle("Skip Server Selector", isOn: $store.settings.hideServerSelector)
 
@@ -1208,7 +1329,7 @@ struct SettingsView: View {
                 get: { store.settings.sessionProxyEnabled },
                 set: { enabled in
                     if enabled {
-                        showingSessionProxyWarning = true
+                        ask(.enableProxy)
                     } else {
                         store.settings.sessionProxyEnabled = false
                     }
@@ -1221,6 +1342,8 @@ struct SettingsView: View {
                     .keyboardType(.URL)
                     .autocorrectionDisabled()
                     .accessibilityLabel("Session proxy address")
+                    .focused($proxyFieldFocused)
+                    .consoleSettingsField($proxyFieldFocused)
             }
         } header: {
             SettingsPageHeader("Connection")
@@ -1229,6 +1352,16 @@ struct SettingsView: View {
                 Text("A session proxy routes launch requests through a server you control. Leave it off unless you know you need it — a wrong address stops games from starting.")
             }
         }
+    }
+
+    /// "Automatic", a region saved but no longer listed, then every listed region.
+    private var regionOptions: [OpenNOWOption<String>] {
+        var options = [OpenNOWOption(value: "", label: "Automatic")]
+        if !store.settings.preferredRegion.isEmpty,
+           !store.availableRegions.contains(where: { $0.url == store.settings.preferredRegion }) {
+            options.append(OpenNOWOption(value: store.settings.preferredRegion, label: "Saved Region"))
+        }
+        return options + store.availableRegions.map { OpenNOWOption(value: $0.url, label: $0.name) }
     }
 
     /// Bitrate in megabits per second converted to the number people are actually billed on.
@@ -1274,17 +1407,15 @@ struct SettingsView: View {
 
     private var inputAudioKeyboardSection: some View {
         Section {
-            Picker("Keyboard Layout", selection: $store.settings.keyboardLayout) {
-                ForEach(StreamSettingsResolver.keyboardLayoutOptions, id: \.value) { option in
-                    Text(option.label).tag(option.value)
-                }
-            }
+            OpenNOWSettingsPicker("Keyboard Layout", selection: $store.settings.keyboardLayout,
+                                  options: StreamSettingsResolver.keyboardLayoutOptions.map {
+                                      OpenNOWOption(value: $0.value, label: $0.label)
+                                  })
 
-            Picker("Game Language", selection: $store.settings.gameLanguage) {
-                ForEach(StreamSettingsResolver.gameLanguageOptions, id: \.value) { option in
-                    Text(option.label).tag(option.value)
-                }
-            }
+            OpenNOWSettingsPicker("Game Language", selection: $store.settings.gameLanguage,
+                                  options: StreamSettingsResolver.gameLanguageOptions.map {
+                                      OpenNOWOption(value: $0.value, label: $0.label)
+                                  })
 
             Toggle("Paste Into Games", isOn: $store.settings.clipboardPasteEnabled)
             Toggle("Confirm Before Clearing Game Text", isOn: Binding(
@@ -1310,11 +1441,9 @@ struct SettingsView: View {
                 format: { String(format: "%.2f×", $0) }
             )
 
-            Picker("Mouse Acceleration", selection: $store.settings.mouseAcceleration) {
-                Text("Off").tag(0)
-                Text("Standard").tag(1)
-                Text("High").tag(2)
-            }
+            OpenNOWSettingsPicker("Mouse Acceleration", selection: $store.settings.mouseAcceleration,
+                                  options: [OpenNOWOption(value: 0, label: "Off"), OpenNOWOption(value: 1, label: "Standard"),
+                                            OpenNOWOption(value: 2, label: "High")])
 
             settingsSlider(
                 "Scroll Sensitivity",
@@ -1348,11 +1477,8 @@ struct SettingsView: View {
     private var inputTouchSection: some View {
         Section {
             #if !os(tvOS)
-            Picker("Touch Mode", selection: $store.settings.touch.nativeTouchMode) {
-                ForEach(NativeTouchMode.allCases) { mode in
-                    Text(mode.label).tag(mode)
-                }
-            }
+            OpenNOWSettingsPicker("Touch Mode", selection: $store.settings.touch.nativeTouchMode,
+                                  options: NativeTouchMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
 
             if StreamSettingsResolver.requiresDesktopColorProvisioning(for: store.settings) {
                 Toggle("Native Touch with 4:4:4 (Experimental)",
@@ -1394,20 +1520,14 @@ struct SettingsView: View {
             Toggle("Touch Controller", isOn: $store.settings.streamerPreferences.touchControllerVisible)
 
             if store.settings.streamerPreferences.touchControllerVisible {
-                Picker("Preset", selection: $store.settings.touch.controllerPreset) {
-                    ForEach(TouchControllerPreset.allCases) { preset in
-                        Text(preset.label).tag(preset)
-                    }
-                }
+                OpenNOWSettingsPicker("Preset", selection: $store.settings.touch.controllerPreset,
+                                      options: TouchControllerPreset.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
                 if !store.settings.touch.controllerPreset.supportsControlModeSelection {
                     Text("Virtual sticks")
                         .foregroundStyle(theme.textMuted)
                 } else {
-                    Picker("Control layout", selection: $store.settings.touch.controlMode) {
-                        ForEach(TouchControlMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
+                    OpenNOWSettingsPicker("Control layout", selection: $store.settings.touch.controlMode,
+                                          options: TouchControlMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
                 }
                 if store.settings.touch.controllerPreset.supportsControlModeSelection && store.settings.touch.controlMode == .splitTouchpad {
                     Text("Drag the left half to move and the right half to look.")
@@ -1425,22 +1545,13 @@ struct SettingsView: View {
                         .font(.openNow.caption).foregroundStyle(theme.textMuted)
                 }
                 if !store.settings.touch.controllerPreset.usesIndependentControls {
-                    Picker("Style", selection: $store.settings.touch.style) {
-                        ForEach(TouchControllerStyle.allCases) { style in
-                            Text(style.label).tag(style)
-                        }
-                    }
+                    OpenNOWSettingsPicker("Style", selection: $store.settings.touch.style,
+                                          options: TouchControllerStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
                 }
-                Picker("Joystick", selection: $store.settings.touch.joystickMode) {
-                    ForEach(TouchJoystickMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                Picker("Aim Lock", selection: $store.settings.touch.aimMode) {
-                    ForEach(TouchAimMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
+                OpenNOWSettingsPicker("Joystick", selection: $store.settings.touch.joystickMode,
+                                      options: TouchJoystickMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                OpenNOWSettingsPicker("Aim Lock", selection: $store.settings.touch.aimMode,
+                                      options: TouchAimMode.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
                 settingsSlider(
                     "Dead Zone",
                     value: $store.settings.touch.joystickDeadZone,
@@ -1495,7 +1606,7 @@ struct SettingsView: View {
                     format: { "\(Int(-$0)) pt" }
                 )
                 Button("Reset Default Touch Layout", role: .destructive) {
-                    showingTouchLayoutResetConfirmation = true
+                    ask(.resetTouchLayout)
                 }
             }
 
@@ -1514,12 +1625,12 @@ struct SettingsView: View {
         Group {
             Section {
                 Toggle("Send Controller Input to Game", isOn: $store.settings.streamerPreferences.physicalControllerPassthrough)
-                NavigationLink {
+                SettingsSubpageLink(title: "Controller Shortcuts") {
                     NativeStreamControllerShortcutsView(settings: $store.settings)
                 } label: {
                     Label("Controller Shortcuts", systemImage: "gamecontroller")
                 }
-                NavigationLink {
+                SettingsSubpageLink(title: "Steam Controller") {
                     SteamControllerSettingsView(settings: $store.settings)
                 } label: {
                     Label("Steam Controller", systemImage: "dot.radiowaves.left.and.right")
@@ -1605,7 +1716,7 @@ struct SettingsView: View {
         } label: {
             OpenNOWSettingLabel(title)
         }
-        .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true, stacksOnCompact: true))
+        .settingsWideControlRow()
     }
 
     // MARK: Interface
@@ -1699,11 +1810,8 @@ struct SettingsView: View {
 
     private var interfaceCatalogSection: some View {
         Section {
-            Picker("Open App To", selection: $store.settings.launchPage) {
-                ForEach(AppLaunchPage.allCases) { page in
-                    Text(page.label).tag(page)
-                }
-            }
+            OpenNOWSettingsPicker("Open App To", selection: $store.settings.launchPage,
+                                  options: AppLaunchPage.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
             Toggle("Compact Cards", isOn: $store.settings.compactGameCards)
             Toggle("Card Titles", isOn: $store.settings.showCardTitles)
             Toggle("Store Labels", isOn: $store.settings.showGameStoreLabels)
@@ -1763,17 +1871,11 @@ struct SettingsView: View {
             Toggle("Show Stats While Streaming", isOn: $store.settings.showStatsOverlay)
 
             if store.settings.showStatsOverlay {
-                Picker("Style", selection: $store.settings.streamerPreferences.statsStyle) {
-                    ForEach(StreamStatsStyle.allCases) { style in
-                        Text(style.label).tag(style)
-                    }
-                }
-                Picker("Position", selection: $store.settings.streamerPreferences.statsPosition) {
-                    ForEach(StreamStatsPosition.allCases) { position in
-                        Text(position.label).tag(position)
-                    }
-                }
-                NavigationLink {
+                OpenNOWSettingsPicker("Style", selection: $store.settings.streamerPreferences.statsStyle,
+                                      options: StreamStatsStyle.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                OpenNOWSettingsPicker("Position", selection: $store.settings.streamerPreferences.statsPosition,
+                                      options: StreamStatsPosition.allCases.map { OpenNOWOption(value: $0, label: $0.label) })
+                SettingsSubpageLink(title: "Stats Metrics") {
                     StatsMetricsPicker(metrics: $store.settings.streamStatsMetrics,
                                        showClock: $store.settings.streamerPreferences.showStatsClock)
                 } label: {
@@ -1825,7 +1927,7 @@ struct SettingsView: View {
     private var privacySection: some View {
         Section {
             Label("No Usage Analytics", systemImage: "checkmark.shield")
-            NavigationLink {
+            SettingsSubpageLink(title: "Privacy Policy") {
                 OpenNOWPrivacyPolicyView()
             } label: {
                 Label("Privacy Policy", systemImage: "hand.raised")
@@ -1867,12 +1969,12 @@ struct SettingsView: View {
 
     private var advancedSection: some View {
         Section {
-            NavigationLink {
+            SettingsSubpageLink(title: "Decoders") {
                 CodecDiagnosticsView()
             } label: {
                 Label("Decoders", systemImage: "cpu")
             }
-            NavigationLink {
+            SettingsSubpageLink(title: "Network Log") {
                 DebugLogView()
             } label: {
                 Label("Network Log", systemImage: "list.bullet.rectangle")
@@ -1998,13 +2100,13 @@ struct SettingsView: View {
             }
 
             Button(role: .destructive) {
-                showingResetConfirmation = true
+                ask(.resetSettings)
             } label: {
                 Label("Reset Settings", systemImage: "arrow.counterclockwise")
             }
 
             Button(role: .destructive) {
-                showingResetAppConfirmation = true
+                ask(.resetApp)
             } label: {
                 Label("Reset App", systemImage: "arrow.triangle.2.circlepath")
             }
@@ -2078,7 +2180,7 @@ struct SettingsView: View {
                     Button("Switch") {
                         Task { await store.switchAccount(to: account.userId) }
                     }
-                    .buttonStyle(.bordered)
+                    .settingsInlineButton()
                     .disabled(store.switchingAccountUserId != nil || store.isAuthenticating)
                 }
             }
@@ -2615,14 +2717,19 @@ private struct SettingsForm<Content: View>: View {
     }
 }
 
-/// A section's header (§6.5: `SettingsPageHeader` → `OpenNOWSectionHeader`).
+/// A section's header (§6.5: `SettingsPageHeader` → `OpenNOWSectionHeader`). In console
+/// Settings' rows it also spaces the sections apart.
 private struct SettingsPageHeader: View {
     let title: String
+
+    @Environment(\.consoleSettings) private var console
 
     init(_ title: String) { self.title = title }
 
     var body: some View {
         OpenNOWSectionHeader(title)
+            .padding(.top, console == nil ? 0 : 18)
+            .padding(.bottom, console == nil ? 0 : 4)
     }
 }
 
@@ -2630,8 +2737,11 @@ private struct SettingsPageHeader: View {
 private struct SettingsFooter<Content: View>: View {
     @ViewBuilder let content: Content
 
+    @Environment(\.consoleSettings) private var console
+
     var body: some View {
         OpenNOWFormFooter { content }
+            .padding(.vertical, console == nil ? 0 : 8)
     }
 }
 
@@ -2640,13 +2750,22 @@ private struct SettingsFooter<Content: View>: View {
 private struct SettingsSessionHistoryRow: View {
     let openInStack: () -> Void
     let openInWideLayout: () -> Void
+    /// Console Settings shows it as a subpage of the rows pane.
+    let openInConsole: () -> Void
 
     @Environment(\.settingsUsesWideLayout) private var usesWideLayout
+    @Environment(\.consoleSettings) private var console
 
     var body: some View {
-        OpenNOWListRow(title: "Session History", summary: "Play time and battery for streams on this device",
-                       systemImage: "clock.arrow.circlepath") {
-            if usesWideLayout { openInWideLayout() } else { openInStack() }
+        if console != nil {
+            Button(action: openInConsole) {
+                Label("Session History", systemImage: "clock.arrow.circlepath")
+            }
+        } else {
+            OpenNOWListRow(title: "Session History", summary: "Play time and battery for streams on this device",
+                           systemImage: "clock.arrow.circlepath") {
+                if usesWideLayout { openInWideLayout() } else { openInStack() }
+            }
         }
     }
 }
@@ -2769,6 +2888,7 @@ private struct SettingsAccentSwatch: View {
             }
         }
         .buttonStyle(OpenNOWChipStyle(isSelected: isSelected))
+        .consoleSettingsItem(radius: OpenNOWRadius.chip, onActivate: action)
         .accessibilityLabel(choice.label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }

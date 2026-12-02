@@ -38,6 +38,10 @@ struct OpenNOWWrapLayout: Layout {
             }
             let cell = max(0, (maxWidth - spacing * CGFloat(columns - 1)) / CGFloat(columns))
             widths = Array(repeating: cell, count: count)
+        } else if uniformColumns {
+            // An ideal size (no width proposed): one row of equal columns, each the widest child,
+            // which is what placing at that width then lays out.
+            widths = Array(repeating: idealWidths.max() ?? 0, count: count)
         }
 
         // Break into rows, then give each row the pitch (or its tallest child).

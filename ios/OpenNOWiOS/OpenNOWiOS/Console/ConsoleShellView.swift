@@ -215,8 +215,7 @@ final class ConsoleControllerStatus: ObservableObject {
 /// The status bar is hidden and every edge keeps the console margin or the safe area, whichever
 /// is larger. Hints and the pill's LB/RB prompts show only while a controller is connected.
 ///
-/// Home, Library, Store and Details have their console layouts (steps 3d–3f); Settings is a
-/// placeholder until its own arrives (step 3g).
+/// Every page has its console layout: Home, Library, Store, Details and Settings (steps 3d–3g).
 struct ConsoleShellView: View {
     @Binding var page: ConsolePage
     @ObservedObject var controllers: ConsoleControllerStatus
@@ -228,6 +227,7 @@ struct ConsoleShellView: View {
     @ObservedObject var library = ConsoleLibraryModel()
     @ObservedObject var storePage = ConsoleStoreModel()
     @ObservedObject var details = ConsoleDetailsModel()
+    @ObservedObject var settings = ConsoleSettingsModel()
     /// The pill's "Touch mode" item.
     let onTouchMode: () -> Void
 
@@ -270,6 +270,11 @@ struct ConsoleShellView: View {
         } footer: {
             if controllers.isConnected { ConsoleSheetHintFooter() }
         }
+        .openNowSideSheet(isPresented: settingsSheetPresented) {
+            ConsoleSettingsSheet(navigator: navigator, model: settings)
+        } footer: {
+            if controllers.isConnected { ConsoleSheetHintFooter() }
+        }
         // Play's launch: the server picker when it is on, else straight to the queue.
         .printedWasteLaunchSheet(pendingLaunchRequest: $details.launchRequest)
         // Around the sheet too, so its rows are focus stops.
@@ -289,14 +294,15 @@ struct ConsoleShellView: View {
     static func hints(for page: ConsolePage, controllerConnected: Bool,
                       home: ConsoleHomeHintState = .tile,
                       grid: ConsoleGridHintState = .game(pinned: false),
-                      details: (pinned: Bool, canPlay: Bool) = (false, true)) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
+                      details: (pinned: Bool, canPlay: Bool) = (false, true),
+                      settings: (left: [OpenNOWHint], right: [OpenNOWHint])? = nil) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
         guard controllerConnected else { return ([], []) }
         switch page {
         case .home: return ConsolePage.homeHints(home)
         case .library: return ConsolePage.libraryHints(grid)
         case .store: return ConsolePage.storeHints(grid)
         case .details: return ConsolePage.detailsHints(pinned: details.pinned, canPlay: details.canPlay)
-        default: return page.defaultHints
+        case .settings: return settings ?? page.defaultHints
         }
     }
 
@@ -315,8 +321,12 @@ struct ConsoleShellView: View {
             ConsoleDetailsView(navigator: navigator, details: details, controllerConnected: controllers.isConnected,
                                onOpenStreamSettings: openStreamSettings)
                 .accessibilityAction(.escape, closeDetails)
-        default:
-            ConsolePlaceholderPage(page: $page, navigator: navigator, onTouchMode: onTouchMode)
+        case .settings:
+            ConsoleSettingsView(navigator: navigator, model: settings)
+                // B's way for VoiceOver: a subpage or the rows go back a level, then Home.
+                .accessibilityAction(.escape) {
+                    if !settings.back(navigator: navigator) { page = .home }
+                }
         }
     }
 
@@ -327,6 +337,7 @@ struct ConsoleShellView: View {
         library.closeFilters()
         library.cancelSearch()
         details.leave()
+        settings.leave()
     }
 
     /// Details for a game, which B leaves for the page it was opened from.
@@ -352,6 +363,11 @@ struct ConsoleShellView: View {
                 set: { if !$0 { details.closeSheet() } })
     }
 
+    private var settingsSheetPresented: Binding<Bool> {
+        Binding(get: { page == .settings && settings.sheet != nil },
+                set: { if !$0 { settings.closeSheet() } })
+    }
+
     private var editSheetPresented: Binding<Bool> {
         Binding(get: { page == .home && home.isEditing },
                 set: { if !$0 { home.closeEditMenu() } })
@@ -375,7 +391,8 @@ struct ConsoleShellView: View {
             : page == .store ? storePage.hintState(store: store) : .none
         let detailsState = (pinned: details.game.map(store.isFavorite) ?? false, canPlay: details.canPlay(store: store))
         let hints = Self.hints(for: page, controllerConnected: controllers.isConnected, home: homeState,
-                               grid: gridState, details: detailsState)
+                               grid: gridState, details: detailsState,
+                               settings: page == .settings ? settings.hints(navigator: navigator) : nil)
         OpenNOWHintBar(leftHints: hints.left, rightHints: hints.right) {
             if page.showsNavPill {
                 OpenNOWConsoleNavPill(selection: page, showsShoulderGlyphs: controllers.isConnected,
@@ -735,41 +752,6 @@ struct ConsoleBackButton: View {
     }
 }
 
-// MARK: - Placeholder pages
-
-/// What each console page without its console layout yet shows: a notice offering touch mode.
-struct ConsolePlaceholderPage: View {
-    @Binding var page: ConsolePage
-    @ObservedObject var navigator: ConsoleFocusNavigator
-    let onTouchMode: () -> Void
-
-    @Environment(\.openNowConsoleMetrics) private var metrics
-
-    var body: some View {
-        // The symbol goes first, then the page scrolls, when an iPhone in landscape is short.
-        let id = "\(page.rawValue).touchMode"
-        ViewThatFits(in: .vertical) {
-            notice(systemImage: "gamecontroller", focus: navigator.focus(of: id))
-            notice(systemImage: nil, focus: navigator.focus(of: id))
-            ScrollView { notice(systemImage: nil, focus: navigator.focus(of: id)) }
-        }
-        .consoleFocusable(id: id, onActivate: onTouchMode)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func notice(systemImage: String?, focus: OpenNOWConsoleFocus) -> some View {
-        let radius: CGFloat = metrics.isPad ? 21 : 16
-        return OpenNOWEmptyState(page.title,
-                                 systemImage: systemImage,
-                                 message: "This page is not ready for console mode yet. Switch to touch mode to use it.",
-                                 actionTitle: "Touch mode", action: onTouchMode)
-            .fixedSize(horizontal: false, vertical: true)
-            .openNowGlass(radius: radius, strong: true)
-            .openNowFocusFrame(radius: radius, focus: focus, showsIdleBorder: false)
-            .frame(maxWidth: 520)
-    }
-}
-
 #if DEBUG
 /// `--opennow-console-page=<page>`: the console shell on that page over the preview catalog, with
 /// every preview game pinned and the first one wide. `--opennow-controller-preview` reports a connected Xbox controller.
@@ -783,6 +765,7 @@ struct ConsoleShellPreview: View {
     @StateObject private var library = ConsoleLibraryModel()
     @StateObject private var storePage = ConsoleStoreModel()
     @StateObject private var details = ConsoleDetailsModel()
+    @StateObject private var settings = ConsoleSettingsModel()
 
     init(page: ConsolePage, controllerPreview: Bool) {
         _page = State(initialValue: page)
@@ -794,7 +777,7 @@ struct ConsoleShellPreview: View {
             MainTabView(initialPage: .store)
         } else {
             ConsoleShellView(page: $page, controllers: controllers, navigator: navigator, home: home,
-                             library: library, storePage: storePage, details: details) {
+                             library: library, storePage: storePage, details: details, settings: settings) {
                 showsTouch = true
             }
             .task { await showHomeState() }
