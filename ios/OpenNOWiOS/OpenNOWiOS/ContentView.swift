@@ -611,6 +611,8 @@ struct MainTabView: View {
     /// Bumped per tab when its pill item is chosen again; the page pops to root or scrolls up.
     @State private var reselections: [Tab: Int] = [:]
     @State private var keyboardVisible = false
+    /// The padded nav pill's measured height, kept clear at the bottom of every pill-shell page.
+    @State private var pillHeight: CGFloat = 0
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private static let maxStreamerAutoRetries = 3
@@ -860,18 +862,21 @@ struct MainTabView: View {
     }
 
     /// A `TabView` whose bar is hidden, so UIKit still has its tab bar controller, with the
-    /// floating pill in the bottom safe area so every page's scroll view clears it.
+    /// floating pill over its bottom edge. Every page, root or pushed, gets the padded pill's
+    /// measured height as extra bottom safe area (`OpenNOWNavPillClearance`), so its scroll view
+    /// ends above the pill; none while the keyboard hides the pill.
     private var pillSurface: some View {
         TabView(selection: $selectedTab) {
             ForEach(Tab.allCases) { tab in
                 destination(for: tab)
+                    .background(OpenNOWNavPillClearance(bottom: keyboardVisible ? 0 : pillHeight))
                     .toolbar(.hidden, for: .tabBar)
                     .tabItem { Text(tab.title) }
                     .tag(tab)
             }
         }
         .tint(theme.focus)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
             if !keyboardVisible {
                 OpenNOWNavPill(selection: selectedTab, session: sessionSummary,
                                onSelect: select, onSearch: requestSearch,
@@ -880,9 +885,15 @@ struct MainTabView: View {
                     .padding(.horizontal, 12)
                     .padding(.top, OpenNOWNavPill.outerTopPadding)
                     .padding(.bottom, OpenNOWNavPill.outerBottomPadding)
+                    .background {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: OpenNOWNavPillHeightKey.self, value: proxy.size.height)
+                        }
+                    }
                     .transition(.opacity)
             }
         }
+        .onPreferenceChange(OpenNOWNavPillHeightKey.self) { pillHeight = $0 }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardVisible = true
         }

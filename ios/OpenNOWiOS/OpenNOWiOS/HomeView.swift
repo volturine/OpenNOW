@@ -801,10 +801,8 @@ struct HomeView: View {
         let base: CGFloat = contentWidth >= 600 ? min(344, max(260, contentWidth * 5 / 16)) : 236
         let height = base * max(1, heroBaseHeight / 236)
         guard verticalSizeClass == .compact else { return height }
-        // The pill floats over the bottom of this page without shrinking `viewport`, so the
-        // height the reader actually sees is what is left above it.
-        let available = max(0, viewport.height - OpenNOWNavPill.reservedHeight(landscape: true))
-        return min(height, available * 0.55)
+        // `viewport` already ends above the nav pill, which the shell keeps out of the safe area.
+        return min(height, viewport.height * 0.55)
     }
 
     // MARK: Data

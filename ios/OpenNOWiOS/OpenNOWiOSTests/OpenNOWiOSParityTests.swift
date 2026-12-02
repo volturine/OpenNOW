@@ -1372,6 +1372,91 @@ final class OpenNOWiOSParityTests: XCTestCase {
         }
     }
 
+    /// The floating pill must not cover the end of any page: root pages and pushed Settings
+    /// pages alike scroll their last row clear of it (the 4d review found pushed forms ending
+    /// under the pill).
+    @MainActor
+    func testPillShellPagesScrollClearOfTheNavPill() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previousKeyWindow = scene.windows.first(where: \.isKeyWindow)
+        let store = OpenNOWStore()
+        store.settings.analyticsConsentAsked = true
+        store.settings.analyticsOptOut = true
+        let host = UIHostingController(rootView: MainTabView(initialPage: .store)
+            .environmentObject(store)
+            .environment(\.horizontalSizeClass, .compact)
+            .environment(\.verticalSizeClass, .regular))
+        if #available(iOS 17.0, *) {
+            host.traitOverrides.horizontalSizeClass = .compact
+            host.traitOverrides.verticalSizeClass = .regular
+        }
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil; previousKeyWindow?.makeKeyAndVisible() }
+        func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+        func controllers(_ controller: UIViewController) -> [UIViewController] {
+            [controller] + controller.children.flatMap(controllers)
+        }
+        func isShown(_ view: UIView) -> Bool {
+            var current: UIView? = view
+            while let candidate = current {
+                if candidate.isHidden || candidate.alpha < 0.01 { return false }
+                current = candidate.superview
+            }
+            return view.window != nil
+        }
+        func settle() async throws {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            host.view.layoutIfNeeded()
+        }
+        // The pill's top edge: its bar stands 8 pt above the home indicator's inset.
+        let pillTop = window.bounds.height - window.safeAreaInsets.bottom
+            - OpenNOWNavPill.outerBottomPadding - OpenNOWNavPill.barHeight(landscape: false)
+        func assertPageClearsPill(_ page: String) {
+            // The page's vertical scroll views that run down to the bottom edge, behind the pill.
+            let scrollViews = descendants(host.view).compactMap { $0 as? UIScrollView }.filter { scrollView in
+                guard isShown(scrollView) else { return false }
+                let frame = scrollView.convert(scrollView.bounds, to: window)
+                return frame.height > 200 && frame.maxY > pillTop
+            }
+            XCTAssertFalse(scrollViews.isEmpty, "\(page) must have a scroll view reaching the bottom")
+            for scrollView in scrollViews {
+                let frame = scrollView.convert(scrollView.bounds, to: window)
+                let contentEnd = frame.maxY - scrollView.adjustedContentInset.bottom
+                XCTAssertLessThanOrEqual(contentEnd, pillTop,
+                                         "\(page): \(type(of: scrollView)) content ends under the nav pill")
+            }
+        }
+        try await settle()
+        assertPageClearsPill("Home")
+        let tabs = try XCTUnwrap(controllers(host).compactMap { $0 as? UITabBarController }.first)
+        if #available(iOS 18.0, *), tabs.tabs.count > 3 {
+            let previous = tabs.selectedTab
+            tabs.selectedTab = tabs.tabs[3]
+            tabs.delegate?.tabBarController?(tabs, didSelectTab: tabs.tabs[3], previousTab: previous)
+        } else {
+            tabs.selectedIndex = 3
+            tabs.delegate?.tabBarController?(tabs, didSelect: try XCTUnwrap(tabs.viewControllers?[3]))
+        }
+        try await settle()
+        assertPageClearsPill("Settings")
+        for route in [SettingsRouteTarget.input, .stream, .sessionHistory] {
+            store.pendingSettingsRoute = route
+            try await settle()
+            assertPageClearsPill("Settings › \(route)")
+        }
+        // The keyboard hides the pill, and the page gives the space back.
+        XCTAssertGreaterThanOrEqual(tabs.additionalSafeAreaInsets.bottom,
+                                    OpenNOWNavPill.barHeight(landscape: false) + OpenNOWNavPill.outerBottomPadding)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        try await settle()
+        XCTAssertEqual(tabs.additionalSafeAreaInsets.bottom, 0, "A hidden pill must not keep its space")
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: nil)
+        try await settle()
+        assertPageClearsPill("Settings › sessionHistory after the keyboard")
+    }
+
     func testControllerRumbleGainPreservesZeroAndCapsAmplifiedOutput() {
         XCTAssertEqual(NativeStreamControllerRumbleGain.apply(0, multiplier: 8), 0)
         XCTAssertEqual(NativeStreamControllerRumbleGain.apply(0.066, multiplier: 8), 0.528, accuracy: 0.00001)

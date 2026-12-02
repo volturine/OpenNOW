@@ -77,11 +77,6 @@ struct OpenNOWNavPill: View {
 
     static func barHeight(landscape: Bool) -> CGFloat { landscape ? 52 : 56 }
 
-    /// Height the floating pill covers at the bottom of a page, above the home indicator.
-    static func reservedHeight(landscape: Bool) -> CGFloat {
-        barHeight(landscape: landscape) + outerTopPadding + outerBottomPadding
-    }
-
     /// Labels show only up to `.xLarge` (§4.2).
     static func allowsLabels(at size: DynamicTypeSize) -> Bool { size <= .xLarge }
 
@@ -212,6 +207,76 @@ private struct OpenNOWNavPillItem: View {
                 }
             }
             .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Clearance
+
+/// Measures the shell's padded pill, the height every page must keep its content above.
+struct OpenNOWNavPillHeightKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Keeps every page of the pill shell clear of the floating pill (§4.2).
+///
+/// SwiftUI does not pass a `safeAreaInset` on the `TabView` down to the pages UIKit hosts in it,
+/// root or pushed, so their lists and scroll views ran under the pill. The tab bar controller's
+/// `additionalSafeAreaInsets` reaches all of them, Forms included, and backgrounds that ignore
+/// the safe area still run under the pill. Put this in a tab's content; it sets the bottom inset
+/// on the tab bar controller above it, and does nothing where there is none (the iPad split view).
+struct OpenNOWNavPillClearance: UIViewControllerRepresentable {
+    /// The padded pill's measured height; 0 while the pill is hidden.
+    let bottom: CGFloat
+
+    func makeUIViewController(context: Context) -> Controller {
+        Controller(bottom: bottom)
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.bottom = bottom
+    }
+
+    final class Controller: UIViewController {
+        var bottom: CGFloat {
+            didSet { apply() }
+        }
+
+        init(bottom: CGFloat) {
+            self.bottom = bottom
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func loadView() {
+            view = UIView()
+            view.isUserInteractionEnabled = false
+            view.isHidden = true
+        }
+
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            apply()
+        }
+
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            apply()
+        }
+
+        private func apply() {
+            var ancestor = parent
+            while let controller = ancestor, !(controller is UITabBarController) {
+                ancestor = controller.parent
+            }
+            guard let tabs = ancestor, tabs.additionalSafeAreaInsets.bottom != bottom else { return }
+            tabs.additionalSafeAreaInsets.bottom = bottom
+        }
     }
 }
 
