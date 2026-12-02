@@ -590,6 +590,15 @@ struct StreamRegion: Identifiable, Codable, Equatable {
     var id: String { url }
     let name: String
     let url: String
+
+    /// The preferred region's name as the chrome shows it (`AppChrome.qml:53`): "Automatic
+    /// region" when none is chosen, the region's name when it is in the list, and "Saved region"
+    /// for a saved one the list does not (yet) hold. Never a ping; iOS measures none for regions.
+    static func displayName(preferred: String, in regions: [StreamRegion]) -> String {
+        let saved = preferred.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !saved.isEmpty else { return "Automatic region" }
+        return regions.first { $0.url == saved }?.name ?? "Saved region"
+    }
 }
 
 struct GameLaunchOption: Identifiable, Codable, Equatable, Sendable {

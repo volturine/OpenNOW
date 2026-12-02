@@ -201,7 +201,11 @@
 		FB1C00000000000000000003 /* OpenNOWProfileChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000013 /* OpenNOWProfileChip.swift */; };
 		FB1C00000000000000000004 /* OpenNOWSessionChip.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1C00000000000000000014 /* OpenNOWSessionChip.swift */; };
 		FB2C00000000000000000001 /* OpenNOWConfirmCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2C00000000000000000011 /* OpenNOWConfirmCard.swift */; };
+		FC3B00000000000000000001 /* OpenNOWConsoleComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3B00000000000000000011 /* OpenNOWConsoleComponents.swift */; };
+		FC3B00000000000000000002 /* ControllerGlyph.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3B00000000000000000012 /* ControllerGlyph.swift */; };
+		FC3B00000000000000000003 /* ConsoleShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3B00000000000000000013 /* ConsoleShellView.swift */; };
 		FC3A00000000000000000001 /* ControllerFocusGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3A00000000000000000011 /* ControllerFocusGraph.swift */; };
+		FC3B00000000000000000004 /* ConsoleChromeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3B00000000000000000014 /* ConsoleChromeTests.swift */; };
 		FC3A00000000000000000002 /* ControllerFocusGraphTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3A00000000000000000012 /* ControllerFocusGraphTests.swift */; };
 		FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1D00000000000000000011 /* OpenNOWGameCards.swift */; };
 		FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1E00000000000000000011 /* CatalogFilterSheet.swift */; };
@@ -444,7 +448,11 @@
 		FB1C00000000000000000013 /* OpenNOWProfileChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWProfileChip.swift; sourceTree = "<group>"; };
 		FB1C00000000000000000014 /* OpenNOWSessionChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSessionChip.swift; sourceTree = "<group>"; };
 		FB2C00000000000000000011 /* OpenNOWConfirmCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWConfirmCard.swift; sourceTree = "<group>"; };
+		FC3B00000000000000000011 /* OpenNOWConsoleComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWConsoleComponents.swift; sourceTree = "<group>"; };
+		FC3B00000000000000000012 /* ControllerGlyph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerGlyph.swift; sourceTree = "<group>"; };
+		FC3B00000000000000000013 /* ConsoleShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleShellView.swift; sourceTree = "<group>"; };
 		FC3A00000000000000000011 /* ControllerFocusGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerFocusGraph.swift; sourceTree = "<group>"; };
+		FC3B00000000000000000014 /* ConsoleChromeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleChromeTests.swift; sourceTree = "<group>"; };
 		FC3A00000000000000000012 /* ControllerFocusGraphTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ControllerFocusGraphTests.swift; sourceTree = "<group>"; };
 		FB1D00000000000000000011 /* OpenNOWGameCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWGameCards.swift; sourceTree = "<group>"; };
 		FB1E00000000000000000011 /* CatalogFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogFilterSheet.swift; sourceTree = "<group>"; };
@@ -695,6 +703,7 @@
 				EF16B0000000000000000011 /* SteamInputTests.swift */,
 				A184D3000000000000000002 /* SessionLimitTests.swift */,
 				FC3A00000000000000000012 /* ControllerFocusGraphTests.swift */,
+				FC3B00000000000000000014 /* ConsoleChromeTests.swift */,
 			);
 			path = OpenNOWiOSTests;
 			sourceTree = "<group>";
@@ -729,6 +738,8 @@
 				FB1C00000000000000000012 /* OpenNOWSidebar.swift */,
 				FB1C00000000000000000013 /* OpenNOWProfileChip.swift */,
 				FB1C00000000000000000014 /* OpenNOWSessionChip.swift */,
+				FC3B00000000000000000011 /* OpenNOWConsoleComponents.swift */,
+				FC3B00000000000000000012 /* ControllerGlyph.swift */,
 				FB1D00000000000000000011 /* OpenNOWGameCards.swift */,
 				FB1E00000000000000000011 /* CatalogFilterSheet.swift */,
 				FB2C00000000000000000011 /* OpenNOWConfirmCard.swift */,
@@ -740,6 +751,7 @@
 			isa = PBXGroup;
 			children = (
 				FC3A00000000000000000011 /* ControllerFocusGraph.swift */,
+				FC3B00000000000000000013 /* ConsoleShellView.swift */,
 			);
 			path = Console;
 			sourceTree = "<group>";
@@ -1035,6 +1047,9 @@
 				FB1C00000000000000000004 /* OpenNOWSessionChip.swift in Sources */,
 				FB2C00000000000000000001 /* OpenNOWConfirmCard.swift in Sources */,
 				FC3A00000000000000000001 /* ControllerFocusGraph.swift in Sources */,
+				FC3B00000000000000000001 /* OpenNOWConsoleComponents.swift in Sources */,
+				FC3B00000000000000000002 /* ControllerGlyph.swift in Sources */,
+				FC3B00000000000000000003 /* ConsoleShellView.swift in Sources */,
 				FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */,
 				FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */,
 				A26000000000000000000002 /* QueueVisualComponents.swift in Sources */,
@@ -1074,6 +1089,7 @@
 				EF16B0000000000000000001 /* SteamInputTests.swift in Sources */,
 				A184D3000000000000000001 /* SessionLimitTests.swift in Sources */,
 				FC3A00000000000000000002 /* ControllerFocusGraphTests.swift in Sources */,
+				FC3B00000000000000000004 /* ConsoleChromeTests.swift in Sources */,
 				CC0000000000000000000008 /* QueueLiveActivityWidget.swift in Tests */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

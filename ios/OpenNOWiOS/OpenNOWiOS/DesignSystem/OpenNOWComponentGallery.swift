@@ -18,6 +18,9 @@ struct OpenNOWComponentGallery: View {
     @State private var resolution = "1080p"
     @State private var language = "English"
     @State private var dlss = "ingame"
+    @State private var consoleToggle = true
+    @State private var consoleSegment = 60
+    @State private var sideSheetOpen = false
 
     private enum PinnedState: CaseIterable, Identifiable {
         case idle, pressed, focused, hovered, disabled
@@ -46,6 +49,7 @@ struct OpenNOWComponentGallery: View {
                     rows
                     emptyState
                     marks
+                    console
                 }
                 .padding(.horizontal, OpenNOWSpacing.gutter(horizontalSizeClass))
                 .padding(.vertical, 20)
@@ -53,6 +57,18 @@ struct OpenNOWComponentGallery: View {
                 .frame(maxWidth: .infinity)
             }
             .background { OpenNOWScreenBackground(style: .solid) }
+            .openNowSideSheet(isPresented: $sideSheetOpen) {
+                VStack(alignment: .leading, spacing: 16) {
+                    OpenNOWSideSheetHeader(eyebrow: "Home", title: "Edit Home tile", subtitle: "Aimlabs · Home position 1")
+                    OpenNOWListRow(title: "Move tile", summary: "Pick it up, then use the D-pad to place it",
+                                   consoleFocus: .focused) {}
+                    OpenNOWListRow(title: "Square tile", accessory: .value("Current size")) {}
+                    OpenNOWListRow(title: "Remove from Home", summary: "Still available in Library") {
+                        sideSheetOpen = false
+                    }
+                }
+                .environment(\.openNowShellMode, .console)
+            }
             .openNowPageHeader("Components", subtitle: "Design system") {
                 Button {} label: { Label("Search", image: OpenNOWGlyph.search.rawValue) }
                     .buttonStyle(.openNowIconCircle)
@@ -273,6 +289,52 @@ struct OpenNOWComponentGallery: View {
                 }
             }
         }
+    }
+
+    private var console: some View {
+        let games = OpenNOWStore.debugStorePreviewGames
+        return section("Console") {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 18) {
+                    labelled("idle") { OpenNOWGameTile(kind: .game(games[1])) {} }
+                    labelled("focused") { OpenNOWGameTile(kind: .game(games[0]), focus: .focused) {} }
+                    labelled("parked") { OpenNOWGameTile(kind: .game(games[2]), focus: .parked) {} }
+                    labelled("wide") { OpenNOWGameTile(kind: .game(games[3]), size: .wide) {} }
+                    labelled("add") { OpenNOWGameTile(kind: .add) {} }
+                    labelled("add focused") { OpenNOWGameTile(kind: .add, focus: .focused) {} }
+                }
+                .padding(10)
+            }
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, padding: 8) {
+                VStack(spacing: 4) {
+                    OpenNOWListRow(title: "Account", summary: "Sign-in, storage, connected stores",
+                                   systemImage: "person.crop.circle", iconTint: .violet, consoleFocus: .focused) {}
+                    OpenNOWListRow(title: "Stream", summary: "Resolution, codec, HDR, region",
+                                   systemImage: "play.rectangle", iconTint: .focus, consoleFocus: .parked) {}
+                    OpenNOWListRow(title: "Input", summary: "Mouse, keyboard, touch, controller",
+                                   systemImage: "keyboard", accessory: .value("2 connected"), iconTint: .mint) {}
+                    OpenNOWListRow(title: "Advanced", systemImage: "flask", iconTint: .advanced) {}
+                }
+            }
+            HStack(spacing: 16) {
+                Toggle("Console switch", isOn: $consoleToggle).labelsHidden().toggleStyle(.openNowSwitchOnly)
+                Toggle("Console switch off", isOn: .constant(false)).labelsHidden().toggleStyle(.openNowSwitchOnly)
+                OpenNOWSegmented(selection: $consoleSegment, options: [30, 60, 120].map {
+                    OpenNOWOption(value: $0, label: "\($0) FPS")
+                }, accessibilityLabel: "Frame rate")
+            }
+            OpenNOWWrapLayout(spacing: 14) {
+                ForEach(ControllerButton.allCases) { button in
+                    ControllerGlyph(button: button, size: 26)
+                }
+            }
+            OpenNOWHintGroup(hints: [OpenNOWHint(.x, "Edit tile"), OpenNOWHint(.a, "Details")])
+            OpenNOWConsoleNavPill(selection: .home, showsShoulderGlyphs: true, onSelect: { _ in }, onTouchMode: {})
+            ConsoleStatusChip(region: "Automatic region", battery: 12, now: Date(timeIntervalSince1970: 0))
+            Button("Open side sheet") { sideSheetOpen = true }
+                .buttonStyle(.openNowSecondary)
+        }
+        .environment(\.openNowShellMode, .console)
     }
 
     // MARK: Helpers

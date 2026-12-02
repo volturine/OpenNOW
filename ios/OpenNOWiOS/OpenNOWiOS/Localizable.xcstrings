@@ -206,6 +206,9 @@
     "Add a Game" : {
 
     },
+    "Add a game" : {
+
+    },
     "Add layer %@" : {
 
     },
@@ -489,6 +492,12 @@
 
     },
     "Console Home" : {
+
+    },
+    "Console switch" : {
+
+    },
+    "Console switch off" : {
 
     },
     "Continue" : {
@@ -1309,6 +1318,9 @@
           }
         }
       }
+    },
+    "Open side sheet" : {
+
     },
     "Open stream controls" : {
 

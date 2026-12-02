@@ -267,6 +267,8 @@ struct OpenNOWOption<Value: Hashable>: Identifiable {
 /// Segmented control (§2): `controlTrack` track with a seam and 4 pt padding; chips are 36 pt
 /// drawn inside 44 pt hit areas, at least 64 wide, and wrap on a 44 pt pitch with balanced rows.
 /// Touch selection is `focus` / `focusText`; console selection is `face` / `faceText`.
+/// Console mode (`SettingRow.qml` segments) drops the track: separate capsules 6 pt apart, idle
+/// ones outlined in `face` 18 %, labels in Nunito Black.
 /// `hitHeight` raises the hit area and row pitch, for the stream drawer's 48 pt targets.
 struct OpenNOWSegmented<Value: Hashable>: View {
     @Binding var selection: Value
@@ -275,9 +277,11 @@ struct OpenNOWSegmented<Value: Hashable>: View {
     var hitHeight: CGFloat = OpenNOWSpacing.hitTarget
 
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.openNowShellMode) private var shellMode
 
     var body: some View {
-        OpenNOWWrapLayout(spacing: 4, rowPitch: hitHeight, uniformColumns: true) {
+        let console = shellMode == .console
+        OpenNOWWrapLayout(spacing: console ? 6 : 4, rowPitch: hitHeight, uniformColumns: true) {
             ForEach(options) { option in
                 SegmentButton(option: option, isSelected: option.value == selection && option.isEnabled,
                               hitHeight: hitHeight) {
@@ -285,9 +289,13 @@ struct OpenNOWSegmented<Value: Hashable>: View {
                 }
             }
         }
-        .padding(4)
-        .background(theme.controlTrack, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(theme.seam, lineWidth: 1))
+        .padding(console ? 0 : 4)
+        .background(console ? Color.clear : theme.controlTrack, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            if !console {
+                RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(theme.seam, lineWidth: 1)
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(accessibilityLabel)
     }
@@ -329,7 +337,7 @@ struct OpenNOWSegmented<Value: Hashable>: View {
         var body: some View {
             let console = shellMode == .console
             configuration.label
-                .font(OpenNOWFont.nunito(14, isSelected ? .extraBold : .bold, relativeTo: .subheadline))
+                .font(OpenNOWFont.nunito(14, console ? .black : isSelected ? .extraBold : .bold, relativeTo: .subheadline))
                 .foregroundStyle(isSelected ? (console ? theme.faceText : theme.focusText) : theme.label)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
@@ -358,6 +366,9 @@ struct OpenNOWSegmented<Value: Hashable>: View {
 /// read by VoiceOver as a system switch. Settings rows draw their own label, so they use
 /// `showsLabel: false` (`.labelsHidden()` does not reach custom styles); VoiceOver still reads
 /// the toggle's label.
+///
+/// Console mode (`TogglePill.qml`) is 56 × 32: `mint` when on and `raisedStrong` when off, with a
+/// seam and a 24 pt `face` knob.
 struct OpenNOWToggleStyle: ToggleStyle {
     var showsLabel = true
 
@@ -373,6 +384,7 @@ struct OpenNOWToggleStyle: ToggleStyle {
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.colorSchemeContrast) private var contrast
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @Environment(\.openNowShellMode) private var shellMode
 
         var body: some View {
             let isOn = configuration.isOn
@@ -384,24 +396,11 @@ struct OpenNOWToggleStyle: ToggleStyle {
                         .foregroundStyle(theme.label)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Capsule()
-                    .fill(isOn ? theme.focus : theme.raisedStrong)
-                    .overlay {
-                        if contrast == .increased && !isOn {
-                            Capsule().strokeBorder(theme.seamStrong, lineWidth: 1)
-                        }
-                    }
-                    .overlay(alignment: isOn ? .trailing : .leading) {
-                        Circle()
-                            .fill(isOn ? theme.focusText : theme.textMuted)
-                            .frame(width: 24, height: 24)
-                            .padding(3)
-                    }
-                    .frame(width: 52, height: 30)
-                    .openNowInteractive(Capsule(), showsHover: false)
-                    .frame(minWidth: 52, minHeight: OpenNOWSpacing.hitTarget)
-                    .contentShape(Rectangle())
-                    .animation(OpenNOWMotionToken.toggle.animation(reduceMotion: reduceMotion), value: isOn)
+                if shellMode == .console {
+                    consoleTrack(isOn: isOn)
+                } else {
+                    touchTrack(isOn: isOn)
+                }
             }
             .contentShape(Rectangle())
             .onTapGesture { configuration.isOn.toggle() }
@@ -409,6 +408,43 @@ struct OpenNOWToggleStyle: ToggleStyle {
             .accessibilityRepresentation {
                 Toggle(isOn: configuration.$isOn) { configuration.label }
             }
+        }
+
+        private func touchTrack(isOn: Bool) -> some View {
+            Capsule()
+                .fill(isOn ? theme.focus : theme.raisedStrong)
+                .overlay {
+                    if contrast == .increased && !isOn {
+                        Capsule().strokeBorder(theme.seamStrong, lineWidth: 1)
+                    }
+                }
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(isOn ? theme.focusText : theme.textMuted)
+                        .frame(width: 24, height: 24)
+                        .padding(3)
+                }
+                .frame(width: 52, height: 30)
+                .openNowInteractive(Capsule(), showsHover: false)
+                .frame(minWidth: 52, minHeight: OpenNOWSpacing.hitTarget)
+                .contentShape(Rectangle())
+                .animation(OpenNOWMotionToken.toggle.animation(reduceMotion: reduceMotion), value: isOn)
+        }
+
+        private func consoleTrack(isOn: Bool) -> some View {
+            Capsule()
+                .fill(isOn ? theme.mint : theme.raisedStrong)
+                .overlay(Capsule().strokeBorder(contrast == .increased ? theme.seamStrong : theme.seam, lineWidth: 1))
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(theme.face)
+                        .frame(width: 24, height: 24)
+                        .padding(4)
+                }
+                .frame(width: 56, height: 32)
+                .frame(minWidth: 56, minHeight: OpenNOWSpacing.hitTarget)
+                .contentShape(Rectangle())
+                .animation(OpenNOWMotionToken.toggle.animation(reduceMotion: reduceMotion), value: isOn)
         }
     }
 }

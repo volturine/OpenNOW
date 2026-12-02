@@ -17,6 +17,11 @@ struct OpenNOWProfileSummary: Equatable {
         tier.map { "Account, \(name), \($0)" } ?? "Account, \(name)"
     }
 
+    init(name: String, tier: String?) {
+        self.name = name
+        self.tier = tier
+    }
+
     @MainActor
     init(store: OpenNOWStore) {
         let saved = store.savedAccounts.first { $0.userId == store.user?.userId }

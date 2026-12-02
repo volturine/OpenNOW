@@ -16,6 +16,10 @@ import UIKit
 /// adds a running session without the queue overlay, so the chip, the Home dot and the sidebar
 /// card show; `--opennow-settings-route=<SettingsRouteTarget>` opens that Settings page after
 /// launch (with `--opennow-tab` or `--opennow-settings-preview`).
+///
+/// Console previews: `--opennow-console-page=home|library|store|settings|details` shows
+/// `ConsoleShellView` on that page; `--opennow-controller-preview` treats a controller as
+/// connected, so hints and Xbox glyphs show.
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
 
@@ -25,6 +29,10 @@ enum OpenNOWDebugLaunchOptions {
 
     static let settingsRoute: SettingsRouteTarget? = value(for: "--opennow-settings-route")
         .flatMap(SettingsRouteTarget.init(rawValue:))
+
+    static let consolePage: ConsolePage? = value(for: "--opennow-console-page").flatMap(ConsolePage.init(rawValue:))
+
+    static let controllerPreview = ProcessInfo.processInfo.arguments.contains("--opennow-controller-preview")
 
     static let dynamicTypeSize: DynamicTypeSize? = value(for: "--opennow-dynamic-type").flatMap { name in
         DynamicTypeSize.allCases.first { String(describing: $0) == name }
@@ -68,6 +76,13 @@ struct ContentView: View {
                 MainTabView(initialPage: .store)
                     .task {
                         store.installDebugStorePreview()
+                        installDebugShellExtras()
+                    }
+            } else if let page = OpenNOWDebugLaunchOptions.consolePage {
+                ConsoleShellPreview(page: page, controllerPreview: OpenNOWDebugLaunchOptions.controllerPreview)
+                    .task {
+                        store.installDebugLibraryPreview()
+                        store.settings.favoriteGameIds = OpenNOWStore.debugStorePreviewGames.map(\.id)
                         installDebugShellExtras()
                     }
             } else if OpenNOWDebugLaunchOptions.tab != nil {
@@ -118,6 +133,7 @@ struct ContentView: View {
                   !ProcessInfo.processInfo.arguments.contains("--opennow-stream-controls-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-settings-preview"),
                   OpenNOWDebugLaunchOptions.tab == nil,
+                  OpenNOWDebugLaunchOptions.consolePage == nil,
                   !ProcessInfo.processInfo.arguments.contains("--opennow-session-report-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-details-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-server-picker-preview") else { return }

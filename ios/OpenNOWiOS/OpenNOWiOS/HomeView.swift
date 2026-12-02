@@ -1606,8 +1606,7 @@ struct GameDetailsLaunchRequests: Equatable {
         codec = [codecName.isEmpty ? "AUTO" : codecName,
                  quality.bitDepth == 10 ? "10-bit" : "8-bit",
                  quality.chromaFormat == 2 ? "4:4:4" : "4:2:0"].joined(separator: " · ")
-        let saved = settings.preferredRegion.trimmingCharacters(in: .whitespacesAndNewlines)
-        region = saved.isEmpty ? "Automatic region" : regions.first { $0.url == saved }?.name ?? "Saved region"
+        region = StreamRegion.displayName(preferred: settings.preferredRegion, in: regions)
     }
 }
 
