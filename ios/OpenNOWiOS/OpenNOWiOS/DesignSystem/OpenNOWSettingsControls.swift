@@ -289,7 +289,6 @@ struct OpenNOWSlider: View {
     @Environment(\.openNowTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.openNowInteractionPreview) private var preview
-    @State private var dragAxis: Axis?
 
     init(value: Binding<Double>, in range: ClosedRange<Double> = 0...1, step: Double? = nil,
          steps: [Double]? = nil, accessibilityLabel: String, format: @escaping (Double) -> String) {
@@ -330,28 +329,14 @@ struct OpenNOWSlider: View {
                         .offset(x: travel * fraction)
                 }
                 .frame(height: OpenNOWSpacing.hitTarget)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { drag in
-                            guard isEnabled, travel > 0 else { return }
-                            // A vertical swipe that starts on the track is the page scrolling,
-                            // not a new value.
-                            if dragAxis == nil {
-                                let moved = drag.translation
-                                guard hypot(moved.width, moved.height) >= 6 else { return }
-                                dragAxis = abs(moved.width) >= abs(moved.height) ? .horizontal : .vertical
-                            }
-                            guard dragAxis == .horizontal else { return }
-                            update(fraction: Double((drag.location.x - handle / 2) / travel))
-                        }
-                        .onEnded { drag in
-                            defer { dragAxis = nil }
-                            // A tap jumps to where it landed.
-                            guard isEnabled, travel > 0, dragAxis == nil else { return }
-                            update(fraction: Double((drag.location.x - handle / 2) / travel))
-                        }
-                )
+                .overlay {
+                    // UIKit pan that only begins on a horizontal drag, so a vertical swipe on
+                    // the track falls through to the scroll view and scrolls the page.
+                    OpenNOWHorizontalDragArea(isEnabled: isEnabled && travel > 0) { x in
+                        update(fraction: Double((x - handle / 2) / travel))
+                    }
+                    .accessibilityHidden(true)
+                }
             }
             .frame(minWidth: 88, minHeight: OpenNOWSpacing.hitTarget)
             .accessibilityElement()
@@ -414,11 +399,64 @@ struct OpenNOWSlider: View {
     }
 }
 
+/// Touch surface for `OpenNOWSlider`: a tap jumps to where it landed and a horizontal pan
+/// drags the value. The pan declines to begin when the drag is mostly vertical, which lets the
+/// enclosing scroll view's pan win, as `UISlider` does inside a table.
+private struct OpenNOWHorizontalDragArea: UIViewRepresentable {
+    var isEnabled: Bool
+    var onChange: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onChange: onChange) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        let pan = UIPanGestureRecognizer(target: context.coordinator,
+                                         action: #selector(Coordinator.handlePan(_:)))
+        pan.delegate = context.coordinator
+        let tap = UITapGestureRecognizer(target: context.coordinator,
+                                         action: #selector(Coordinator.handleTap(_:)))
+        view.addGestureRecognizer(pan)
+        view.addGestureRecognizer(tap)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onChange = onChange
+        view.isUserInteractionEnabled = isEnabled
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onChange: (CGFloat) -> Void
+
+        init(onChange: @escaping (CGFloat) -> Void) { self.onChange = onChange }
+
+        @objc func handlePan(_ recognizer: UIPanGestureRecognizer) {
+            switch recognizer.state {
+            case .began, .changed: onChange(recognizer.location(in: recognizer.view).x)
+            default: break
+            }
+        }
+
+        @objc func handleTap(_ recognizer: UITapGestureRecognizer) {
+            guard recognizer.state == .ended else { return }
+            onChange(recognizer.location(in: recognizer.view).x)
+        }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let velocity = pan.velocity(in: pan.view)
+            return abs(velocity.x) > abs(velocity.y)
+        }
+    }
+}
+
 // MARK: - Stepper
 
 /// Stepper (`DesktopSettingsStepper.qml`): a 190 × 44 capsule on `controlTrack` with a seam, two
 /// 44 pt chevrons and the value in Nunito ExtraBold 15. Tapping the value opens a menu of every
-/// option.
+/// option, with locked ones shown disabled; the chevrons step over locked options.
 struct OpenNOWStepper<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [OpenNOWOption<Value>]
@@ -427,19 +465,24 @@ struct OpenNOWStepper<Value: Hashable>: View {
     @Environment(\.openNowTheme) private var theme
     @Environment(\.isEnabled) private var isEnabled
 
-    private var enabledOptions: [OpenNOWOption<Value>] { options.filter(\.isEnabled) }
-    private var index: Int? { enabledOptions.firstIndex { $0.value == selection } }
     private var currentLabel: String { options.first { $0.value == selection }?.label ?? "" }
 
     var body: some View {
         HStack(spacing: 0) {
-            chevron("chevron.left", label: "Previous option", enabled: (index ?? 0) > 0) { move(-1) }
+            chevron("chevron.left", label: "Previous option", enabled: target(-1) != nil) { move(-1) }
             Menu {
-                Picker(accessibilityLabel, selection: $selection) {
-                    ForEach(options) { option in
-                        Text(option.label).tag(option.value)
-                    }
+                // Toggles rather than a Picker: a menu draws them with the same leading
+                // checkmark, and unlike Picker rows they honour `.disabled` for locked options.
+                // The automatic style keeps a settings section's switch style out of the menu.
+                ForEach(options) { option in
+                    Toggle(option.label, isOn: Binding(
+                        get: { option.value == selection },
+                        set: { if $0 { selection = option.value } }
+                    ))
+                    .disabled(!option.isEnabled)
                 }
+                .toggleStyle(.automatic)
+                .labeledContentStyle(.automatic)
             } label: {
                 Text(currentLabel)
                     .font(OpenNOWFont.nunito(15, .extraBold, relativeTo: .subheadline))
@@ -459,8 +502,7 @@ struct OpenNOWStepper<Value: Hashable>: View {
                 @unknown default: break
                 }
             }
-            chevron("chevron.right", label: "Next option",
-                    enabled: (index ?? enabledOptions.count) < enabledOptions.count - 1) { move(1) }
+            chevron("chevron.right", label: "Next option", enabled: target(1) != nil) { move(1) }
         }
         .frame(minWidth: 190, minHeight: OpenNOWSpacing.hitTarget)
         .fixedSize(horizontal: false, vertical: true)
@@ -485,14 +527,25 @@ struct OpenNOWStepper<Value: Hashable>: View {
         .accessibilityLabel(label)
     }
 
-    private func move(_ delta: Int) {
-        guard let index else {
-            if let first = enabledOptions.first { selection = first.value }
-            return
+    private func target(_ direction: Int) -> OpenNOWOption<Value>? {
+        Self.neighbour(of: selection, in: options, direction: direction)
+    }
+
+    /// The nearest enabled option in `direction` (-1 or 1). It also steps off a selection that
+    /// is locked or unknown, so the chevrons never both go dead.
+    static func neighbour(of selection: Value, in options: [OpenNOWOption<Value>],
+                          direction: Int) -> OpenNOWOption<Value>? {
+        guard let position = options.firstIndex(where: { $0.value == selection }) else {
+            return direction > 0 ? options.first(where: \.isEnabled) : options.last(where: \.isEnabled)
         }
-        let next = index + delta
-        guard enabledOptions.indices.contains(next) else { return }
-        selection = enabledOptions[next].value
+        let candidates = direction > 0
+            ? Array(options[(position + 1)...])
+            : Array(options[..<position].reversed())
+        return candidates.first(where: \.isEnabled)
+    }
+
+    private func move(_ direction: Int) {
+        if let next = target(direction) { selection = next.value }
     }
 }
 

@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: - Icon square
 
-/// 40 pt square, radius 12 (§2). Touch mode is neutral: `raised` with a `label` glyph, or
+/// 40 pt square (at most 48 pt with Dynamic Type), radius 12 (§2). Touch mode is neutral: `raised` with a `label` glyph, or
 /// `focus` with `focusText` when selected (`DesktopSettingsScreen.qml:535-536`). The coloured
 /// console variant arrives with console mode.
 struct OpenNOWIconSquare: View {
@@ -10,11 +10,14 @@ struct OpenNOWIconSquare: View {
     var isSelected = false
 
     @Environment(\.openNowTheme) private var theme
-    @ScaledMetric(relativeTo: .body) private var side: CGFloat = 40
+    /// Never below 40 pt; grows a little with Dynamic Type but stops at 48 pt, so at accessibility
+    /// sizes the row's title and summary keep their width. The glyph keeps its 18 / 40 share.
+    @ScaledMetric(relativeTo: .body) private var scaledSide: CGFloat = 40
+    private var side: CGFloat { min(max(scaledSide, 40), 48) }
 
     var body: some View {
         Image(systemName: systemImage)
-            .font(.system(size: 18, weight: .medium))
+            .font(.system(size: side * 0.45, weight: .medium))
             .foregroundStyle(isSelected ? theme.focusText : theme.label)
             .frame(width: side, height: side)
             .background(isSelected ? theme.focus : theme.raised,

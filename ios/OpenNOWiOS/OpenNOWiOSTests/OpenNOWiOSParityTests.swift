@@ -7574,6 +7574,36 @@ extension OpenNOWiOSParityTests {
             OpenNOWOption(value: $0, label: "\($0)")
         }, accessibilityLabel: "S"))
         XCTAssertGreaterThanOrEqual(stepper.width, 44 * 3)
+
+        // The icon square grows with Dynamic Type only up to 48 pt, so a list row keeps its text
+        // width at accessibility sizes.
+        for size in [DynamicTypeSize.xSmall, .large, .accessibility3, .accessibility5] {
+            let square = fittingSize(OpenNOWIconSquare(systemImage: "display"), dynamicType: size)
+            XCTAssertGreaterThanOrEqual(square.width, 40, "icon square at \(size)")
+            XCTAssertLessThanOrEqual(square.width, 48, "icon square at \(size)")
+            XCTAssertEqual(square.width, square.height, "icon square at \(size)")
+        }
+    }
+
+    func testStepperSkipsLockedOptions() {
+        let options = [
+            OpenNOWOption(value: "720p", label: "720p"),
+            OpenNOWOption(value: "1080p", label: "1080p"),
+            OpenNOWOption(value: "1440p", label: "1440p", isEnabled: false),
+            OpenNOWOption(value: "4K", label: "4K"),
+            OpenNOWOption(value: "8K", label: "8K", isEnabled: false),
+        ]
+        typealias Stepper = OpenNOWStepper<String>
+        XCTAssertEqual(Stepper.neighbour(of: "1080p", in: options, direction: 1)?.value, "4K")
+        XCTAssertEqual(Stepper.neighbour(of: "4K", in: options, direction: -1)?.value, "1080p")
+        XCTAssertNil(Stepper.neighbour(of: "4K", in: options, direction: 1), "8K is locked")
+        XCTAssertNil(Stepper.neighbour(of: "720p", in: options, direction: -1))
+        // A locked or unknown selection can still be stepped off in either direction.
+        XCTAssertEqual(Stepper.neighbour(of: "1440p", in: options, direction: -1)?.value, "1080p")
+        XCTAssertEqual(Stepper.neighbour(of: "1440p", in: options, direction: 1)?.value, "4K")
+        XCTAssertEqual(Stepper.neighbour(of: "8K", in: options, direction: -1)?.value, "4K")
+        XCTAssertEqual(Stepper.neighbour(of: "?", in: options, direction: 1)?.value, "720p")
+        XCTAssertEqual(Stepper.neighbour(of: "?", in: options, direction: -1)?.value, "4K")
     }
 
     func testWrapLayoutRowPitch() {

@@ -3148,8 +3148,6 @@ struct GameLaunchDetailsSheet: View {
                                 StoreGlyph(store: option.storefront)
                                     .frame(width: 25, height: 25)
                                     .frame(width: 38, height: 38)
-                                    .background(launcherBadgeColor(for: option.storefront).opacity(0.18),
-                                        in: RoundedRectangle(cornerRadius: 10))
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(storeDisplayName(option.storefront))
                                         .font(.subheadline.weight(.semibold))
@@ -3447,7 +3445,6 @@ private struct LauncherOptionRow: View {
             StoreGlyph(store: option.storefront)
                 .frame(width: 24, height: 24)
                 .frame(width: 42, height: 42)
-                .background(launcherBadgeColor(for: option.storefront).opacity(0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(storeDisplayName(option.storefront))
@@ -4175,37 +4172,6 @@ private func storeNormalizedKey(_ store: String) -> String {
 
 func storeDisplayName(_ store: String) -> String {
     gameStoreDisplayName(store)
-}
-
-private func launcherBadgeColor(for store: String) -> Color {
-    switch storeNormalizedKey(store) {
-    case "STEAM":
-        return Color(red: 0.09, green: 0.18, blue: 0.28)
-    case "EPIC", "EGS", "EPIC_GAMES_STORE":
-        return Color.black
-    case "XBOX", "XBOX_GAME_PASS", "GAME_PASS":
-        return Color(red: 0.06, green: 0.49, blue: 0.06)
-    case "MICROSOFT", "MICROSOFT_STORE":
-        return Color(red: 0.0, green: 0.40, blue: 0.72)
-    case "UBISOFT", "UBISOFT_CONNECT":
-        return Color(red: 0.0, green: 0.43, blue: 0.99)
-    case "EA", "EA_APP", "ORIGIN":
-        return Color(red: 1.0, green: 0.28, blue: 0.28)
-    case "GOG", "GOG_COM":
-        return Color(red: 0.42, green: 0.21, blue: 0.66)
-    case "BATTLENET", "BATTLE_NET", "BLIZZARD":
-        return Color(red: 0.08, green: 0.56, blue: 1.0)
-    case "RIOT", "RIOT_CLIENT", "RIOT_GAMES":
-        return Color(red: 0.82, green: 0.21, blue: 0.22)
-    case "ROCKSTAR", "ROCKSTAR_GAMES", "ROCKSTAR_GAMES_LAUNCHER":
-        return Color(red: 1.0, green: 0.77, blue: 0.0)
-    case "GOOGLE_PLAY", "PLAY_STORE", "ANDROID":
-        return Color(red: 0.06, green: 0.62, blue: 0.35)
-    case "AMAZON", "AMAZON_GAMES":
-        return Color(red: 1.0, green: 0.60, blue: 0.0)
-    default:
-        return Color.black.opacity(0.72)
-    }
 }
 
 func gameResolvedStores(game: CloudGame) -> [String] {
