@@ -429,7 +429,8 @@ private struct ConsoleSettingsSectionItem: View {
         let focused = focus == .focused
         Button(action: onSelect) {
             HStack(spacing: 10) {
-                OpenNOWIconSquare(systemImage: category.symbolName, tint: ConsoleSettingsModel.tint(category))
+                OpenNOWIconSquare(systemImage: category.symbolName, isSelected: isSelected,
+                                  tint: ConsoleSettingsModel.tint(category))
                 Text(category.title)
                     .font(OpenNOWFont.nunito(metrics.isPad ? 14 : 13, .black, relativeTo: .body))
                     .foregroundStyle(isSelected ? theme.faceText : theme.label)

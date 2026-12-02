@@ -937,7 +937,9 @@ struct SettingsView: View {
 
     private var accountActionsSection: some View {
         Section {
-            HStack {
+            // No spacing or spacer beside the button unless the progress shows, so console
+            // Settings' row runs the full width as every other row does.
+            HStack(spacing: 0) {
                 Button {
                     showingAddAccountProvider = true
                 } label: {
@@ -945,9 +947,8 @@ struct SettingsView: View {
                 }
                 .disabled(store.isAuthenticating)
 
-                Spacer()
-
                 if store.isAuthenticating {
+                    Spacer()
                     HStack(spacing: 8) {
                         ProgressView()
                         Text("Waiting for NVIDIA")

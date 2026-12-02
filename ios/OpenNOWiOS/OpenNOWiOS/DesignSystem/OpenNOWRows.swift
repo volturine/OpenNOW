@@ -24,8 +24,15 @@ struct OpenNOWIconSquare: View {
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(tint.ink(theme))
                 .frame(width: 32, height: 32)
-                .background(tint.fill(theme),
-                            in: RoundedRectangle(cornerRadius: OpenNOWRadius.icon32, style: .continuous))
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.icon32, style: .continuous)
+                    // On a selected `face` capsule the translucent `neutral` fill would vanish
+                    // with its glyph, so it sits on the opaque `panel` there.
+                    ZStack {
+                        if isSelected { shape.fill(theme.panel) }
+                        shape.fill(tint.fill(theme))
+                    }
+                }
                 .accessibilityHidden(true)
         } else {
             Image(systemName: systemImage)
