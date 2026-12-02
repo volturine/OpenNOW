@@ -169,6 +169,7 @@ private struct IntroSetupView: View {
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openNowTheme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var step = Step.welcome
     let onFinish: () -> Void
 
@@ -235,18 +236,39 @@ private struct IntroSetupView: View {
         .onChangeCompat(of: store.settings) { _ in store.persistSettings() }
     }
 
+    private var wordmark: some View {
+        HStack(spacing: 10) {
+            BrandLogoView(size: 34)
+            Text("OpenNOW")
+                .font(OpenNOWFont.nunito(17, .black, relativeTo: .headline))
+                .foregroundStyle(theme.label)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+    }
+
+    private var stepCounter: some View {
+        Text("\(step.rawValue + 1) of \(Step.allCases.count)")
+            .font(.openNow.monoSubtitle)
+            .tracking(OpenNOWTracking.monoSubtitle)
+            .foregroundStyle(theme.textMuted)
+            .lineLimit(1)
+    }
+
     private var header: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 10) {
-                BrandLogoView(size: 34)
-                Text("OpenNOW")
-                    .font(OpenNOWFont.nunito(17, .black, relativeTo: .headline))
-                    .foregroundStyle(theme.label)
-                Spacer()
-                Text("\(step.rawValue + 1) of \(Step.allCases.count)")
-                    .font(.openNow.monoSubtitle)
-                    .tracking(OpenNOWTracking.monoSubtitle)
-                    .foregroundStyle(theme.textMuted)
+            // The counter drops under the wordmark when both no longer fit on one line, so the
+            // brand name never breaks mid-word at accessibility text sizes.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    wordmark
+                    Spacer(minLength: 12)
+                    stepCounter
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    wordmark
+                    stepCounter
+                }
             }
             HStack(spacing: 5) {
                 ForEach(Step.allCases, id: \.rawValue) { candidate in
@@ -255,7 +277,9 @@ private struct IntroSetupView: View {
                         .frame(height: 4)
                 }
             }
-            HStack(alignment: .top, spacing: 16) {
+            // At accessibility sizes the icon tile sits above the title so the title gets the full
+            // width and long words such as "OpenNOW" do not break mid-word.
+            stepHeadingLayout {
                 Image(systemName: step.symbol)
                     .font(.system(size: 25, weight: .medium))
                     .foregroundStyle(theme.focus)
@@ -273,6 +297,12 @@ private struct IntroSetupView: View {
                 }
             }
         }
+    }
+
+    private var stepHeadingLayout: AnyLayout {
+        dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .top, spacing: 16))
     }
 
     @ViewBuilder private var stepContent: some View {

@@ -89,7 +89,7 @@ struct BugReportView: View {
                 ZStack(alignment: .topLeading) {
                     if draft.description.isEmpty {
                         Text("What happened, what you were doing, and what you expected instead.")
-                            .foregroundStyle(theme.textMuted)
+                            .foregroundStyle(theme.textFaint)
                             .padding(.top, 8)
                             .padding(.leading, 5)
                             .allowsHitTesting(false)
