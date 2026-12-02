@@ -177,8 +177,10 @@ struct OpenNOWGameTile: View {
         .buttonStyle(OpenNOWPressScaleStyle())
         .scaleEffect(focus == .focused && !reduceMotion ? 1.04 : 1)
         .animation(OpenNOWMotionToken.tileScale.animation(reduceMotion: reduceMotion), value: focus)
-        // No zIndex here: it moves the focused tile to the end of the VoiceOver order. The grid
-        // that lays tiles out raises the focused one and pins the reading order itself.
+        // No zIndex, here or on the grid cell: it moves the focused tile to the end of the
+        // VoiceOver order, and accessibilitySortPriority does not undo that. None is needed,
+        // since the 1.04 scale plus the 5 pt halo stays in the console tile gap (a wide iPad
+        // tile's halo reaches 0.4 pt under its neighbour).
         .accessibilityLabel(accessibilityTitle)
         .accessibilityHint(accessibilityDetail)
         .accessibilityAddTraits(highlighted ? .isSelected : [])

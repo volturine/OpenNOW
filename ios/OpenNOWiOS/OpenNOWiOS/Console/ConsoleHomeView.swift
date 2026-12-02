@@ -444,8 +444,8 @@ struct ConsoleHomeView: View {
                         }
                         ConsoleHomeGridLayout(columns: layout.columns, rows: layout.rowCount,
                                               pitch: metrics.tilePitch, gap: metrics.tileGap) {
-                            ForEach(Array(layout.items.enumerated()), id: \.element.id) { index, item in
-                                cell(item, game: item.id.flatMap { byID[$0] }, layout: layout, index: index)
+                            ForEach(layout.items, id: \.id) { item in
+                                cell(item, game: item.id.flatMap { byID[$0] })
                                     .layoutValue(key: ConsoleHomeCellKey.self, value: (item.row, item.column))
                             }
                         }
@@ -470,8 +470,7 @@ struct ConsoleHomeView: View {
     }
 
     @ViewBuilder
-    private func cell(_ item: ConsoleHomeLayout.Item, game: CloudGame?, layout: ConsoleHomeLayout, index: Int) -> some View {
-        let count = layout.items.count
+    private func cell(_ item: ConsoleHomeLayout.Item, game: CloudGame?) -> some View {
         if let game {
             let id = Self.tileFocusID(game)
             let focus = navigator.focus(of: id)
@@ -484,8 +483,6 @@ struct ConsoleHomeView: View {
             .accessibilityAction(named: "Edit tile") { home.openEditMenu(game) }
             .opacity(home.isMoving && home.movingID != game.id ? 0.58 : 1)
             .animation(OpenNOWMotionToken.tileScale.animation(reduceMotion: reduceMotion), value: home.isMoving)
-            .zIndex(focus.isHighlighted ? 1 : 0)
-            .accessibilitySortPriority(Double(count - index))
         } else {
             let focus = navigator.focus(of: Self.addFocusID)
             OpenNOWGameTile(kind: .add, focus: focus) {
@@ -499,8 +496,6 @@ struct ConsoleHomeView: View {
             }
             .consoleFocusable(id: Self.addFocusID, onActivate: addGame)
             .opacity(home.isMoving ? 0.58 : 1)
-            .zIndex(focus.isHighlighted ? 1 : 0)
-            .accessibilitySortPriority(Double(count - index))
         }
     }
 
