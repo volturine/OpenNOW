@@ -85,7 +85,7 @@ runs:
           clang libclang-dev libasound2-dev libdbus-1-dev libdrm-dev libegl1-mesa-dev libgl1-mesa-dev \
           libpulse-dev libsecret-1-dev libva-dev libvulkan-dev libwayland-dev \
           libx11-dev libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcursor-dev libxext-dev libxfixes-dev \
-          libxi-dev libxkbcommon-dev libxkbcommon-x11-0 libxrandr-dev libxrender-dev libxss-dev \
+          libxi-dev libxkbcommon-dev libxkbcommon-x11-0 libxrandr-dev libxrender-dev libxss-dev libxtst-dev \
           mesa-vulkan-drivers nasm ninja-build pkg-config wayland-protocols xvfb
     - name: Limit Rust debug info
       shell: bash
