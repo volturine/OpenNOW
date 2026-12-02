@@ -140,23 +140,13 @@ extension View {
     }
 }
 
+/// The redesign's glass (§1.5): plain `glass` alpha with a 1 pt seam and no blur, material or
+/// shadow; opaque `panel` under Reduce Transparency.
 struct GlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
-            content
-                .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-        } else {
-            content
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color.white.opacity(0.10), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
-        }
+        content.openNowGlass(radius: cornerRadius)
     }
 }
 

@@ -188,6 +188,14 @@
 		FA1700000000000000000006 /* IBMPlexMono-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000016 /* IBMPlexMono-Bold.ttf */; };
 		FA1700000000000000000007 /* OFL-Nunito.txt in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000017 /* OFL-Nunito.txt */; };
 		FA1700000000000000000008 /* OFL-IBMPlexMono.txt in Resources */ = {isa = PBXBuildFile; fileRef = FA1700000000000000000018 /* OFL-IBMPlexMono.txt */; };
+		FB1800000000000000000001 /* OpenNOWSurfaces.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000011 /* OpenNOWSurfaces.swift */; };
+		FB1800000000000000000002 /* OpenNOWButtons.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000012 /* OpenNOWButtons.swift */; };
+		FB1800000000000000000003 /* OpenNOWChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000013 /* OpenNOWChips.swift */; };
+		FB1800000000000000000004 /* OpenNOWSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000014 /* OpenNOWSearchField.swift */; };
+		FB1800000000000000000005 /* OpenNOWSettingsControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000015 /* OpenNOWSettingsControls.swift */; };
+		FB1800000000000000000006 /* OpenNOWRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000016 /* OpenNOWRows.swift */; };
+		FB1800000000000000000007 /* OpenNOWComponentGallery.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000017 /* OpenNOWComponentGallery.swift */; };
+		FB1800000000000000000008 /* Lucide-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = FB1800000000000000000018 /* Lucide-LICENSE.txt */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -414,6 +422,14 @@
 		FA1700000000000000000016 /* IBMPlexMono-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = IBMPlexMono-Bold.ttf; sourceTree = "<group>"; };
 		FA1700000000000000000017 /* OFL-Nunito.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL-Nunito.txt; sourceTree = "<group>"; };
 		FA1700000000000000000018 /* OFL-IBMPlexMono.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL-IBMPlexMono.txt; sourceTree = "<group>"; };
+		FB1800000000000000000011 /* OpenNOWSurfaces.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSurfaces.swift; sourceTree = "<group>"; };
+		FB1800000000000000000012 /* OpenNOWButtons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWButtons.swift; sourceTree = "<group>"; };
+		FB1800000000000000000013 /* OpenNOWChips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWChips.swift; sourceTree = "<group>"; };
+		FB1800000000000000000014 /* OpenNOWSearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSearchField.swift; sourceTree = "<group>"; };
+		FB1800000000000000000015 /* OpenNOWSettingsControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWSettingsControls.swift; sourceTree = "<group>"; };
+		FB1800000000000000000016 /* OpenNOWRows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWRows.swift; sourceTree = "<group>"; };
+		FB1800000000000000000017 /* OpenNOWComponentGallery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWComponentGallery.swift; sourceTree = "<group>"; };
+		FB1800000000000000000018 /* Lucide-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Lucide-LICENSE.txt; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -603,6 +619,7 @@
 				0A1B2C3D4E5F6A7B8C9D2004 /* Assets.xcassets */,
 				AC5BF1AD228C4856A3DA4ECD /* AppIcon.icon */,
 				FA1700000000000000000020 /* Fonts */,
+				FB1800000000000000000030 /* DesignSystem */,
 			);
 			path = OpenNOWiOS;
 			sourceTree = "<group>";
@@ -675,6 +692,21 @@
 				FA1700000000000000000018 /* OFL-IBMPlexMono.txt */,
 			);
 			path = Fonts;
+			sourceTree = "<group>";
+		};
+		FB1800000000000000000030 /* DesignSystem */ = {
+			isa = PBXGroup;
+			children = (
+				FB1800000000000000000011 /* OpenNOWSurfaces.swift */,
+				FB1800000000000000000012 /* OpenNOWButtons.swift */,
+				FB1800000000000000000013 /* OpenNOWChips.swift */,
+				FB1800000000000000000014 /* OpenNOWSearchField.swift */,
+				FB1800000000000000000015 /* OpenNOWSettingsControls.swift */,
+				FB1800000000000000000016 /* OpenNOWRows.swift */,
+				FB1800000000000000000017 /* OpenNOWComponentGallery.swift */,
+				FB1800000000000000000018 /* Lucide-LICENSE.txt */,
+			);
+			path = DesignSystem;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -794,6 +826,7 @@
 				FA1700000000000000000006 /* IBMPlexMono-Bold.ttf in Resources */,
 				FA1700000000000000000007 /* OFL-Nunito.txt in Resources */,
 				FA1700000000000000000008 /* OFL-IBMPlexMono.txt in Resources */,
+				FB1800000000000000000008 /* Lucide-LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -954,6 +987,13 @@
 				BB000000000000000000000F /* NativeStreamAudioDevice.swift in Sources */,
 				A27000000000000000000001 /* GameDetailsPresentation.swift in Sources */,
 				A26000000000000000000001 /* OpenNOWVisualComponents.swift in Sources */,
+				FB1800000000000000000001 /* OpenNOWSurfaces.swift in Sources */,
+				FB1800000000000000000002 /* OpenNOWButtons.swift in Sources */,
+				FB1800000000000000000003 /* OpenNOWChips.swift in Sources */,
+				FB1800000000000000000004 /* OpenNOWSearchField.swift in Sources */,
+				FB1800000000000000000005 /* OpenNOWSettingsControls.swift in Sources */,
+				FB1800000000000000000006 /* OpenNOWRows.swift in Sources */,
+				FB1800000000000000000007 /* OpenNOWComponentGallery.swift in Sources */,
 				A26000000000000000000002 /* QueueVisualComponents.swift in Sources */,
 				CC0000000000000000000001 /* QueueActivityAttributes.swift in Sources */,
 				CC0000000000000000000002 /* QueueLiveActivityManager.swift in Sources */,

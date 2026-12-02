@@ -356,7 +356,7 @@ private struct OpenNOWLoadedImage {
     let data: Data
 }
 
-private enum OpenNOWImageDecoder {
+enum OpenNOWImageDecoder {
     static func downsample(data: Data, targetPixelSize: Int) -> UIImage? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options) else {
@@ -3632,86 +3632,24 @@ private struct StorePill: View {
     }
 }
 
+/// A store's mark on its cartridge colour (`Theme.qml`), from the imported store SVGs.
 struct StoreGlyph: View {
+    @Environment(\.openNowTheme) private var theme
     let store: String
 
     var body: some View {
-        ZStack {
-            if showsGlyphBackground {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(glyphBackground)
-            }
-            if let assetName {
-                Image(assetName)
-                    .resizable()
-                    .renderingMode(.original)
-                    .scaledToFit()
-                    .padding(imagePadding)
-            } else {
-                Image(systemName: "bag.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Color.white)
-            }
+        GeometryReader { proxy in
+            let side = min(proxy.size.width, proxy.size.height)
+            RoundedRectangle(cornerRadius: side * 0.3, style: .continuous)
+                .fill(OpenNOWStoreMark.cartridge(for: store, theme: theme))
+                .overlay {
+                    StoreMark(store: store, size: side * 0.62)
+                        .foregroundStyle(theme.mediaForeground)
+                }
+                .frame(width: side, height: side)
+                .frame(width: proxy.size.width, height: proxy.size.height)
         }
-    }
-
-    private var normalizedStore: String {
-        storeNormalizedKey(store)
-    }
-
-    private var glyphBackground: some ShapeStyle {
-        switch normalizedStore {
-        case "STEAM":
-            return AnyShapeStyle(
-                LinearGradient(
-                    colors: [Color(red: 0.08, green: 0.16, blue: 0.24), Color(red: 0.17, green: 0.42, blue: 0.70)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-        case "EPIC", "EGS", "EPIC_GAMES_STORE":
-            return AnyShapeStyle(Color.black)
-        case "XBOX", "XBOX_GAME_PASS", "GAME_PASS":
-            return AnyShapeStyle(
-                LinearGradient(
-                    colors: [Color(red: 0.31, green: 0.66, blue: 0.17), Color(red: 0.15, green: 0.48, blue: 0.12)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-        default:
-            return AnyShapeStyle(Color.gray.opacity(0.8))
-        }
-    }
-
-    private var showsGlyphBackground: Bool {
-        normalizedStore != "STEAM"
-    }
-
-    private var assetName: String? {
-        switch normalizedStore {
-        case "STEAM":
-            return "StoreSteam"
-        case "EPIC", "EGS", "EPIC_GAMES_STORE":
-            return "StoreEpic"
-        case "XBOX", "XBOX_GAME_PASS", "GAME_PASS":
-            return "StoreXbox"
-        default:
-            return nil
-        }
-    }
-
-    private var imagePadding: CGFloat {
-        switch normalizedStore {
-        case "STEAM":
-            return 0
-        case "EPIC", "EGS", "EPIC_GAMES_STORE":
-            return 3
-        case "XBOX", "XBOX_GAME_PASS", "GAME_PASS":
-            return 4
-        default:
-            return 2
-        }
+        .accessibilityHidden(true)
     }
 }
 

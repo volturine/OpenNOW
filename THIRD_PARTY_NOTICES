@@ -133,10 +133,10 @@ https://github.com/cisco/openh264
 Lucide
 ======
 
-The Qt desktop shell uses Lucide 1.31.0 icons, recolored to match the OpenNOW
-interface. Lucide is available under the ISC license, with icons derived from
-Feather also covered by the MIT license. The complete Lucide-LICENSE.txt is
-packaged beside this notice.
+The Qt desktop shell and the iOS app use Lucide 1.31.0 icons, recolored to
+match the OpenNOW interface. Lucide is available under the ISC license, with
+icons derived from Feather also covered by the MIT license. The complete
+Lucide-LICENSE.txt is packaged beside this notice and ships with the iOS app.
 
 https://lucide.dev/
 

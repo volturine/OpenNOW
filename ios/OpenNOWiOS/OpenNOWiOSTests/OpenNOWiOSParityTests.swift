@@ -7496,3 +7496,176 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(settings.themeAccent, .violet, "choosing Theme keeps the last override for later")
     }
 }
+
+// MARK: - Redesign step 1b: component library
+
+private struct ComponentFramesKey: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue()) { $1 }
+    }
+}
+
+@MainActor
+private final class ComponentFrameRecorder {
+    var frames: [Int: CGRect] = [:]
+}
+
+extension OpenNOWiOSParityTests {
+    @MainActor
+    private func fittingSize<V: View>(_ view: V, width: CGFloat = 430,
+                                      dynamicType: DynamicTypeSize = .large) -> CGSize {
+        let host = UIHostingController(rootView: view.environment(\.dynamicTypeSize, dynamicType))
+        return host.sizeThatFits(in: CGSize(width: width, height: 2_000))
+    }
+
+    @MainActor
+    func testComponentHitTargets() {
+        struct Probe {
+            let name: String
+            let view: AnyView
+            var minWidth: CGFloat = 44
+            var minHeight: CGFloat = 44
+        }
+        let probes: [Probe] = [
+            Probe(name: "primary", view: AnyView(Button("Play") {}.buttonStyle(.openNowPrimary)), minHeight: 52),
+            Probe(name: "primary with glyph", view: AnyView(Button {} label: {
+                Label { Text("Play") } icon: { OpenNOWIcon(.play, size: 18) }
+            }.buttonStyle(.openNowPrimary)), minHeight: 52),
+            Probe(name: "secondary", view: AnyView(Button("OK") {}.buttonStyle(.openNowSecondary))),
+            Probe(name: "danger", view: AnyView(Button("End") {}.buttonStyle(.openNowDanger))),
+            Probe(name: "icon circle", view: AnyView(Button {} label: {
+                Label("Pin", systemImage: "star")
+            }.buttonStyle(.openNowIconCircle))),
+            Probe(name: "chip", view: AnyView(OpenNOWChip("A", isSelected: false) {})),
+            Probe(name: "chip with count", view: AnyView(OpenNOWChip("Steam", count: 3, store: "STEAM", isSelected: true) {})),
+            Probe(name: "segment", view: AnyView(OpenNOWSegmented(
+                selection: .constant(1), options: [OpenNOWOption(value: 1, label: "1")])), minWidth: 64 + 8, minHeight: 44 + 8),
+            Probe(name: "search field", view: AnyView(OpenNOWSearchField(text: .constant(""), prompt: "Search")
+                .frame(width: 200))),
+            Probe(name: "search with filter", view: AnyView(OpenNOWSearchField(
+                text: .constant("x"), prompt: "Search", isFilterActive: true, onFilter: {}).frame(width: 260))),
+            Probe(name: "toggle", view: AnyView(Toggle("T", isOn: .constant(true)).labelsHidden().toggleStyle(.openNow)),
+                  minWidth: 52),
+            Probe(name: "slider", view: AnyView(OpenNOWSlider(value: .constant(0.5), accessibilityLabel: "S") {
+                "\(Int($0 * 100))%"
+            }.frame(width: 240))),
+            Probe(name: "stepper", view: AnyView(OpenNOWStepper(selection: .constant("b"), options: ["a", "b", "c"].map {
+                OpenNOWOption(value: $0, label: $0)
+            }, accessibilityLabel: "Stepper")), minWidth: 190),
+            Probe(name: "value pill", view: AnyView(OpenNOWValuePill(value: "A", accessibilityLabel: "Pill") {
+                Button("A") {}
+            })),
+            Probe(name: "choice tile", view: AnyView(OpenNOWChoiceTile(title: "In-game", isSelected: true) {}),
+                  minHeight: 56),
+            Probe(name: "list row", view: AnyView(OpenNOWListRow(title: "Stream", systemImage: "display") {}),
+                  minHeight: 64),
+        ]
+        for probe in probes {
+            for size in [DynamicTypeSize.xSmall, .large, .accessibility3] {
+                let fitted = fittingSize(probe.view.environment(\.openNowTheme, .standard), dynamicType: size)
+                XCTAssertGreaterThanOrEqual(fitted.width, probe.minWidth, "\(probe.name) width at \(size)")
+                XCTAssertGreaterThanOrEqual(fitted.height, probe.minHeight, "\(probe.name) height at \(size)")
+            }
+        }
+
+        // A stepper is two 44 pt chevrons beside the value, so a 44 pt row holds three targets.
+        let stepper = fittingSize(OpenNOWStepper(selection: .constant(1), options: [1, 2].map {
+            OpenNOWOption(value: $0, label: "\($0)")
+        }, accessibilityLabel: "S"))
+        XCTAssertGreaterThanOrEqual(stepper.width, 44 * 3)
+    }
+
+    func testWrapLayoutRowPitch() {
+        let layout = OpenNOWWrapLayout()
+        // Nine 100 pt chips in 330 pt: three a row, three rows, 40 pt visuals on a 44 pt pitch.
+        let result = layout.arrange(idealWidths: Array(repeating: 100, count: 9), width: 330) { _, _ in 40 }
+        let rowMids = Array(Set(result.frames.map(\.midY))).sorted()
+        XCTAssertEqual(rowMids.count, 3)
+        XCTAssertEqual(rowMids[1] - rowMids[0], 44, accuracy: 0.001)
+        XCTAssertEqual(rowMids[2] - rowMids[1], 44, accuracy: 0.001)
+        XCTAssertEqual(result.size.height, 132, accuracy: 0.001)
+        XCTAssertEqual(result.frames[1].minX - result.frames[0].maxX, 8, accuracy: 0.001)
+        XCTAssertTrue(result.frames.allSatisfy { $0.maxX <= 330 })
+
+        // A taller child (large text) makes only its own row taller.
+        let tall = layout.arrange(idealWidths: [100, 100, 100, 100], width: 210) { index, _ in index == 2 ? 60 : 44 }
+        XCTAssertEqual(tall.size.height, 44 + 60)
+        // Nothing overflows a narrow container.
+        let narrow = layout.arrange(idealWidths: [500], width: 120) { _, _ in 44 }
+        XCTAssertEqual(narrow.frames[0].width, 120)
+    }
+
+    @MainActor
+    func testWrapLayoutRowPitchForRealChips() async throws {
+        let recorder = ComponentFrameRecorder()
+        let titles = ["All", "Favorites", "Steam", "Epic", "Ubisoft", "Xbox", "GOG", "Battle.net", "EA"]
+        let view = OpenNOWWrapLayout {
+            ForEach(Array(titles.enumerated()), id: \.offset) { index, title in
+                OpenNOWChip(title, count: index, isSelected: index == 0) {}
+                    .background(GeometryReader { proxy in
+                        Color.clear.preference(key: ComponentFramesKey.self, value: [index: proxy.frame(in: .named("wrap"))])
+                    })
+            }
+        }
+        .coordinateSpace(name: "wrap")
+        .frame(width: 240)
+        .onPreferenceChange(ComponentFramesKey.self) { recorder.frames = $0 }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        window.layoutIfNeeded()
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        XCTAssertEqual(recorder.frames.count, titles.count)
+        let rowMids = Array(Set(recorder.frames.values.map { ($0.midY * 2).rounded() / 2 })).sorted()
+        XCTAssertGreaterThanOrEqual(rowMids.count, 3, "chips should wrap onto at least three rows")
+        for (upper, lower) in zip(rowMids, rowMids.dropFirst()) {
+            XCTAssertEqual(lower - upper, 44, accuracy: 0.5)
+        }
+        for frame in recorder.frames.values {
+            XCTAssertGreaterThanOrEqual(frame.height, 44)
+            XCTAssertGreaterThanOrEqual(frame.width, 44)
+        }
+    }
+
+    @MainActor
+    func testSegmentedWrapsAtNarrowWidth() {
+        // Eight 64 pt options at 200 pt balance into three rows of at most three equal columns.
+        let layout = OpenNOWWrapLayout(spacing: 4, uniformColumns: true)
+        let wrapped = layout.arrange(idealWidths: Array(repeating: 64, count: 8), width: 200) { _, _ in 44 }
+        XCTAssertEqual(Set(wrapped.frames.map(\.minY)).count, 3)
+        XCTAssertEqual(wrapped.frames[0].width, (200 - 8) / 3, accuracy: 0.001)
+        XCTAssertEqual(wrapped.size.height, 132)
+        // When everything fits, one row shares the full width.
+        let single = layout.arrange(idealWidths: [64, 64, 64, 64], width: 400) { _, _ in 44 }
+        XCTAssertEqual(Set(single.frames.map(\.minY)).count, 1)
+        XCTAssertEqual(single.frames[3].maxX, 400, accuracy: 0.001)
+
+        let options = [30, 60, 90, 120, 144, 165, 240, 360].map { OpenNOWOption(value: $0, label: "\($0)") }
+        let segmented = OpenNOWSegmented(selection: .constant(60), options: options)
+        let wide = fittingSize(segmented, width: 800)
+        let narrow = fittingSize(segmented, width: 220)
+        XCTAssertEqual(wide.height, 44 + 8, accuracy: 0.5, "one row of 44 pt hits plus the 4 pt track padding")
+        XCTAssertGreaterThanOrEqual(narrow.height, 44 * 2 + 8, "narrow widths wrap onto more rows")
+        XCTAssertLessThanOrEqual(narrow.width, 220)
+    }
+
+    func testStoreMarksAndLucideGlyphsResolve() {
+        for store in ["STEAM", "Epic Games Store", "EGS", "XBOX_GAME_PASS", "UBISOFT_CONNECT", "GOG", "BATTLE_NET", "EA_APP", "GAIJIN", "NVIDIA"] {
+            let asset = OpenNOWStoreMark.assetName(for: store)
+            XCTAssertNotNil(asset, store)
+            XCTAssertNotNil(asset.flatMap { UIImage(named: $0) }, "\(store) mark is missing from the asset catalog")
+        }
+        XCTAssertNil(OpenNOWStoreMark.assetName(for: "SOMETHING_ELSE"))
+        for glyph in OpenNOWGlyph.allCases {
+            XCTAssertNotNil(UIImage(named: glyph.rawValue), "\(glyph) is missing from the asset catalog")
+        }
+        XCTAssertNotNil(UIImage(named: "WallpaperDefault"))
+        XCTAssertNotNil(Bundle.main.url(forResource: "Lucide-LICENSE", withExtension: "txt"))
+    }
+}

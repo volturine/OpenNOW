@@ -1,0 +1,609 @@
+import SwiftUI
+
+// MARK: - Row style
+
+/// Settings row (§2): at least 60 pt, title in `rowTitle`, description in `caption` `textMuted`
+/// (three lines at most). The control sits trailing (at most 300 pt wide) at regular width and
+/// is stacked under the label at compact width. `trailingOnCompact` keeps a small control, such
+/// as a switch, beside the label on iPhone too.
+///
+/// Use with `LabeledContent { control } label: { OpenNOWSettingLabel(...) }`.
+struct OpenNOWSettingsRowStyle: LabeledContentStyle {
+    var trailingOnCompact = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        RowBody(configuration: configuration, trailingOnCompact: trailingOnCompact)
+    }
+
+    private struct RowBody: View {
+        let configuration: LabeledContentStyleConfiguration
+        let trailingOnCompact: Bool
+
+        @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+        @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+        private var stacked: Bool {
+            dynamicTypeSize.isAccessibilitySize || (horizontalSizeClass != .regular && !trailingOnCompact)
+        }
+
+        var body: some View {
+            Group {
+                if stacked {
+                    VStack(alignment: .leading, spacing: 12) {
+                        configuration.label
+                        configuration.content
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    HStack(spacing: 16) {
+                        configuration.label
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        configuration.content
+                            .frame(maxWidth: 300, alignment: .trailing)
+                            .fixedSize(horizontal: trailingOnCompact, vertical: false)
+                    }
+                }
+            }
+            .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
+            .padding(.vertical, OpenNOWSpacing.rowInsetV(horizontalSizeClass))
+            .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.rowMinHeight, alignment: .leading)
+        }
+    }
+}
+
+/// Title and optional description for a settings row.
+struct OpenNOWSettingLabel: View {
+    let title: String
+    var description: String?
+
+    @Environment(\.openNowTheme) private var theme
+
+    init(_ title: String, description: String? = nil) {
+        self.title = title
+        self.description = description
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.openNow.rowTitle)
+                .foregroundStyle(theme.label)
+            if let description {
+                Text(description)
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+                    .lineLimit(3)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 1 pt `seamSoft`, inset `rowInsetH` on both sides (§1.5).
+struct OpenNOWRowDivider: View {
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        theme.seamSoft
+            .frame(height: 1)
+            .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Section header
+
+/// `sectionHeader`: Nunito ExtraBold 12 capitals in `textMuted`.
+struct OpenNOWSectionHeader: View {
+    let title: String
+
+    @Environment(\.openNowTheme) private var theme
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(.openNow.sectionHeader)
+            .textCase(.uppercase)
+            .tracking(OpenNOWTracking.sectionHeader)
+            .foregroundStyle(theme.textMuted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+// MARK: - Segmented
+
+/// One option of a segmented control or stepper.
+struct OpenNOWOption<Value: Hashable>: Identifiable {
+    let value: Value
+    let label: String
+    var isEnabled = true
+
+    var id: Value { value }
+}
+
+/// Segmented control (§2): `controlTrack` track with a seam and 4 pt padding; chips are 36 pt
+/// drawn inside 44 pt hit areas, at least 64 wide, and wrap on a 44 pt pitch with balanced rows.
+/// Touch selection is `focus` / `focusText`; console selection is `face` / `faceText`.
+struct OpenNOWSegmented<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [OpenNOWOption<Value>]
+    var accessibilityLabel: String = ""
+
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        OpenNOWWrapLayout(spacing: 4, uniformColumns: true) {
+            ForEach(options) { option in
+                SegmentButton(option: option, isSelected: option.value == selection && option.isEnabled) {
+                    selection = option.value
+                }
+            }
+        }
+        .padding(4)
+        .background(theme.controlTrack, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(theme.seam, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityLabel)
+    }
+
+    private struct SegmentButton: View {
+        let option: OpenNOWOption<Value>
+        let isSelected: Bool
+        let action: () -> Void
+
+        var body: some View {
+            Button(action: action) {
+                Text(option.label)
+            }
+            .buttonStyle(SegmentStyle(isSelected: isSelected))
+            .disabled(!option.isEnabled)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        }
+    }
+
+    private struct SegmentStyle: ButtonStyle {
+        let isSelected: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            SegmentBody(configuration: configuration, isSelected: isSelected)
+        }
+    }
+
+    private struct SegmentBody: View {
+        let configuration: ButtonStyleConfiguration
+        let isSelected: Bool
+
+        @Environment(\.openNowTheme) private var theme
+        @Environment(\.openNowShellMode) private var shellMode
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let console = shellMode == .console
+            configuration.label
+                .font(OpenNOWFont.nunito(14, isSelected ? .extraBold : .bold, relativeTo: .subheadline))
+                .foregroundStyle(isSelected ? (console ? theme.faceText : theme.focusText) : theme.label)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .background {
+                    Capsule().fill(isSelected ? (console ? theme.face : theme.focus) : Color.clear)
+                }
+                .overlay {
+                    if console && !isSelected {
+                        Capsule().strokeBorder(theme.face.opacity(0.18), lineWidth: 1)
+                    }
+                }
+                .openNowInteractive(Capsule(), isPressed: configuration.isPressed, showsHover: !isSelected)
+                .frame(minWidth: 64, minHeight: OpenNOWSpacing.hitTarget)
+                .contentShape(Rectangle())
+                .opacity(isEnabled ? 1 : 0.45)
+        }
+    }
+}
+
+// MARK: - Toggle
+
+/// Touch switch (`DesktopSettingsToggle.qml`): 52 × 30, `focus` when on and `raisedStrong` when
+/// off; a 24 pt knob in `focusText` (on) or `textMuted` (off). Drawn inside a 44 pt hit area and
+/// read by VoiceOver as a system switch. Settings rows draw their own label, so they use
+/// `showsLabel: false` (`.labelsHidden()` does not reach custom styles); VoiceOver still reads
+/// the toggle's label.
+struct OpenNOWToggleStyle: ToggleStyle {
+    var showsLabel = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        ToggleBody(configuration: configuration, showsLabel: showsLabel)
+    }
+
+    private struct ToggleBody: View {
+        let configuration: ToggleStyleConfiguration
+        let showsLabel: Bool
+
+        @Environment(\.openNowTheme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            let isOn = configuration.isOn
+            HStack(spacing: 12) {
+                if showsLabel {
+                    configuration.label
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Capsule()
+                    .fill(isOn ? theme.focus : theme.raisedStrong)
+                    .overlay {
+                        if contrast == .increased && !isOn {
+                            Capsule().strokeBorder(theme.seamStrong, lineWidth: 1)
+                        }
+                    }
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle()
+                            .fill(isOn ? theme.focusText : theme.textMuted)
+                            .frame(width: 24, height: 24)
+                            .padding(3)
+                    }
+                    .frame(width: 52, height: 30)
+                    .openNowInteractive(Capsule(), showsHover: false)
+                    .frame(minWidth: 52, minHeight: OpenNOWSpacing.hitTarget)
+                    .contentShape(Rectangle())
+                    .animation(OpenNOWMotionToken.toggle.animation(reduceMotion: reduceMotion), value: isOn)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { configuration.isOn.toggle() }
+            .opacity(isEnabled ? 1 : 0.45)
+            .accessibilityRepresentation {
+                Toggle(isOn: configuration.$isOn) { configuration.label }
+            }
+        }
+    }
+}
+
+extension ToggleStyle where Self == OpenNOWToggleStyle {
+    static var openNow: OpenNOWToggleStyle { OpenNOWToggleStyle() }
+    /// For settings rows, whose label sits beside the control.
+    static var openNowSwitchOnly: OpenNOWToggleStyle { OpenNOWToggleStyle(showsLabel: false) }
+}
+
+// MARK: - Slider
+
+/// Slider (`DesktopSettingsSlider.qml`): an 8 pt `raisedStrong` track filled with `focus`, a
+/// 22 pt `label` handle with a 2 pt `focus` border inside a 44 pt hit area, and the value in
+/// `monoValue`, right-aligned in a column as wide as the longest value.
+///
+/// Give `steps` to snap to an index list (for example the bitrate ladder); otherwise it moves
+/// over `range` by `step`.
+struct OpenNOWSlider: View {
+    @Binding var value: Double
+    var range: ClosedRange<Double> = 0...1
+    var step: Double?
+    var steps: [Double]?
+    var accessibilityLabel: String
+    var format: (Double) -> String
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.openNowInteractionPreview) private var preview
+    @State private var dragAxis: Axis?
+
+    init(value: Binding<Double>, in range: ClosedRange<Double> = 0...1, step: Double? = nil,
+         steps: [Double]? = nil, accessibilityLabel: String, format: @escaping (Double) -> String) {
+        _value = value
+        self.range = steps.map { ($0.min() ?? 0)...($0.max() ?? 1) } ?? range
+        self.step = step
+        self.steps = steps
+        self.accessibilityLabel = accessibilityLabel
+        self.format = format
+    }
+
+    private var fraction: Double {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0 else { return 0 }
+        if let steps, steps.count > 1, let index = nearestIndex(to: value, in: steps) {
+            return Double(index) / Double(steps.count - 1)
+        }
+        return min(max((value - range.lowerBound) / span, 0), 1)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            GeometryReader { proxy in
+                let handle: CGFloat = 22
+                let travel = max(0, proxy.size.width - handle)
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(theme.raisedStrong)
+                        .frame(height: 8)
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(theme.focus)
+                        .frame(width: handle / 2 + travel * fraction, height: 8)
+                    Circle()
+                        .fill(theme.label)
+                        .overlay(Circle().strokeBorder(theme.focus, lineWidth: 2))
+                        .frame(width: handle, height: handle)
+                        .scaleEffect(preview == .pressed ? 1.1 : 1)
+                        .offset(x: travel * fraction)
+                }
+                .frame(height: OpenNOWSpacing.hitTarget)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            guard isEnabled, travel > 0 else { return }
+                            // A vertical swipe that starts on the track is the page scrolling,
+                            // not a new value.
+                            if dragAxis == nil {
+                                let moved = drag.translation
+                                guard hypot(moved.width, moved.height) >= 6 else { return }
+                                dragAxis = abs(moved.width) >= abs(moved.height) ? .horizontal : .vertical
+                            }
+                            guard dragAxis == .horizontal else { return }
+                            update(fraction: Double((drag.location.x - handle / 2) / travel))
+                        }
+                        .onEnded { drag in
+                            defer { dragAxis = nil }
+                            // A tap jumps to where it landed.
+                            guard isEnabled, travel > 0, dragAxis == nil else { return }
+                            update(fraction: Double((drag.location.x - handle / 2) / travel))
+                        }
+                )
+            }
+            .frame(minWidth: 88, minHeight: OpenNOWSpacing.hitTarget)
+            .accessibilityElement()
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(format(value))
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: nudge(1)
+                case .decrement: nudge(-1)
+                @unknown default: break
+                }
+            }
+
+            ZStack(alignment: .trailing) {
+                ForEach(widestCandidates, id: \.self) { candidate in
+                    Text(candidate).hidden()
+                }
+                Text(format(value))
+                    .foregroundStyle(theme.label)
+            }
+            .font(.openNow.monoValue)
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityHidden(true)
+        }
+        .opacity(isEnabled ? 1 : 0.45)
+    }
+
+    /// The labels that could be widest, so the value column never jitters while dragging.
+    private var widestCandidates: [String] {
+        let values = steps ?? [range.lowerBound, range.upperBound]
+        return Array(Set(values.map(format)))
+    }
+
+    private func update(fraction raw: Double) {
+        let fraction = min(max(raw, 0), 1)
+        if let steps, !steps.isEmpty {
+            let index = Int((fraction * Double(steps.count - 1)).rounded())
+            value = steps[index]
+            return
+        }
+        var next = range.lowerBound + fraction * (range.upperBound - range.lowerBound)
+        if let step, step > 0 {
+            next = range.lowerBound + ((next - range.lowerBound) / step).rounded() * step
+        }
+        value = min(max(next, range.lowerBound), range.upperBound)
+    }
+
+    private func nudge(_ direction: Int) {
+        if let steps, let index = nearestIndex(to: value, in: steps) {
+            value = steps[min(max(index + direction, 0), steps.count - 1)]
+            return
+        }
+        let amount = step ?? (range.upperBound - range.lowerBound) / 20
+        value = min(max(value + Double(direction) * amount, range.lowerBound), range.upperBound)
+    }
+
+    private func nearestIndex(to value: Double, in steps: [Double]) -> Int? {
+        steps.indices.min { abs(steps[$0] - value) < abs(steps[$1] - value) }
+    }
+}
+
+// MARK: - Stepper
+
+/// Stepper (`DesktopSettingsStepper.qml`): a 190 × 44 capsule on `controlTrack` with a seam, two
+/// 44 pt chevrons and the value in Nunito ExtraBold 15. Tapping the value opens a menu of every
+/// option.
+struct OpenNOWStepper<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [OpenNOWOption<Value>]
+    var accessibilityLabel: String
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    private var enabledOptions: [OpenNOWOption<Value>] { options.filter(\.isEnabled) }
+    private var index: Int? { enabledOptions.firstIndex { $0.value == selection } }
+    private var currentLabel: String { options.first { $0.value == selection }?.label ?? "" }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            chevron("chevron.left", label: "Previous option", enabled: (index ?? 0) > 0) { move(-1) }
+            Menu {
+                Picker(accessibilityLabel, selection: $selection) {
+                    ForEach(options) { option in
+                        Text(option.label).tag(option.value)
+                    }
+                }
+            } label: {
+                Text(currentLabel)
+                    .font(OpenNOWFont.nunito(15, .extraBold, relativeTo: .subheadline))
+                    .foregroundStyle(theme.label)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: OpenNOWSpacing.hitTarget)
+                    .contentShape(Rectangle())
+            }
+            .menuIndicator(.hidden)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(currentLabel)
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: move(1)
+                case .decrement: move(-1)
+                @unknown default: break
+                }
+            }
+            chevron("chevron.right", label: "Next option",
+                    enabled: (index ?? enabledOptions.count) < enabledOptions.count - 1) { move(1) }
+        }
+        .frame(minWidth: 190, minHeight: OpenNOWSpacing.hitTarget)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(theme.controlTrack, in: Capsule())
+        .overlay(Capsule().strokeBorder(theme.seam, lineWidth: 1))
+        .opacity(isEnabled ? 1 : 0.45)
+    }
+
+    private func chevron(_ symbol: String, label: String, enabled: Bool,
+                         action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(theme.textMuted)
+                .opacity(enabled ? 1 : 0.3)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+                .openNowInteractive(Circle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+    }
+
+    private func move(_ delta: Int) {
+        guard let index else {
+            if let first = enabledOptions.first { selection = first.value }
+            return
+        }
+        let next = index + delta
+        guard enabledOptions.indices.contains(next) else { return }
+        selection = enabledOptions[next].value
+    }
+}
+
+// MARK: - Value pill
+
+/// A value that opens a menu (§2): 44 pt capsule, `raised` with a seam, the value in Nunito
+/// Black 15 and a chevron.
+struct OpenNOWValuePill<MenuContent: View>: View {
+    let value: String
+    var accessibilityLabel: String
+    @ViewBuilder let menu: () -> MenuContent
+
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Menu {
+            menu()
+        } label: {
+            HStack(spacing: 8) {
+                Text(value)
+                    .font(OpenNOWFont.nunito(15, .black, relativeTo: .subheadline))
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.textMuted)
+            }
+            .foregroundStyle(theme.label)
+            .padding(.horizontal, 16)
+            .frame(minWidth: 44, minHeight: OpenNOWSpacing.hitTarget)
+            .background(theme.raised, in: Capsule())
+            .overlay(Capsule().strokeBorder(theme.seam, lineWidth: 1))
+            .contentShape(Capsule())
+            .openNowInteractive(Capsule())
+        }
+        .menuIndicator(.hidden)
+        .opacity(isEnabled ? 1 : 0.45)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityValue(value)
+    }
+}
+
+// MARK: - Choice tile
+
+/// A large choice (§2), as desktop's DLSS tiles: at least 56 pt, radius 12, title in Nunito
+/// ExtraBold 14 and a `caption` detail. Selected is `focus` with `focusText`.
+struct OpenNOWChoiceTile: View {
+    let title: String
+    var detail: String?
+    var systemImage: String?
+    let isSelected: Bool
+    let action: () -> Void
+
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 24)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(OpenNOWFont.nunito(14, .extraBold, relativeTo: .subheadline))
+                    if let detail {
+                        Text(detail)
+                            .font(.openNow.caption)
+                            .opacity(isSelected ? 0.86 : 1)
+                            .foregroundStyle(isSelected ? theme.focusText : theme.textMuted)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .foregroundStyle(isSelected ? theme.focusText : theme.label)
+            .multilineTextAlignment(.leading)
+        }
+        .buttonStyle(ChoiceTileStyle(isSelected: isSelected))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private struct ChoiceTileStyle: ButtonStyle {
+        let isSelected: Bool
+
+        func makeBody(configuration: Configuration) -> some View {
+            ChoiceTileBody(configuration: configuration, isSelected: isSelected)
+        }
+    }
+
+    private struct ChoiceTileBody: View {
+        let configuration: ButtonStyleConfiguration
+        let isSelected: Bool
+
+        @Environment(\.openNowTheme) private var theme
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
+            configuration.label
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .background(isSelected ? theme.focus : theme.raised, in: shape)
+                .overlay {
+                    if !isSelected { shape.strokeBorder(theme.seamSoft, lineWidth: 1) }
+                }
+                .contentShape(shape)
+                .openNowInteractive(shape, isPressed: configuration.isPressed, showsHover: !isSelected)
+                .opacity(isEnabled ? 1 : 0.45)
+        }
+    }
+}

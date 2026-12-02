@@ -8,7 +8,8 @@ import UIKit
 /// Launch arguments that change how the whole app renders, for screenshots and checks.
 /// `--opennow-appearance=light|dark` overrides `appTheme` for the run without saving it;
 /// `--opennow-dynamic-type=<DynamicTypeSize case>` (for example `accessibility3`) fixes the
-/// text size. Both are applied by `openNowTheme(_:)`.
+/// text size. Both are applied by `openNowTheme(_:)`. `--opennow-components-preview` shows the
+/// design-system gallery (`OpenNOWComponentGallery`).
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
 
@@ -40,6 +41,8 @@ struct ContentView: View {
                         store.installDebugQueuePreview(position: queuePosition,
                             isSettingUp: ProcessInfo.processInfo.arguments.contains("--opennow-setup-preview"))
                     }
+            } else if ProcessInfo.processInfo.arguments.contains("--opennow-components-preview") {
+                OpenNOWComponentGallery()
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-intro-preview") {
                 IntroSetupView(onFinish: {})
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-touch-layout-preview") {
@@ -88,6 +91,7 @@ struct ContentView: View {
             #if DEBUG
             guard debugQueuePreviewPosition == nil,
                   !ProcessInfo.processInfo.arguments.contains("--opennow-intro-preview"),
+                  !ProcessInfo.processInfo.arguments.contains("--opennow-components-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-store-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-stream-controls-preview"),
                   !ProcessInfo.processInfo.arguments.contains("--opennow-settings-preview"),
