@@ -193,6 +193,14 @@ FocusScope {
         z: 4
     }
 
+    // A Steam layout input re-bound to a stream shortcut, such as Toggle stats.
+    Connections {
+        target: ControllerInput
+        enabled: root.visible
+        ignoreUnknownSignals: true
+        function onStreamShortcutRequested(action) { ShellStore.applyStreamShortcutAction(action) }
+    }
+
     StreamIdleWarning {
         layer.enabled: HdrOutput.chromeRequired
         layer.effect: HdrChromeEffect {}

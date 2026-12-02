@@ -750,6 +750,22 @@ private slots:
         // A second config parsed from the fixture is unchanged by the overrides.
         CHECK(parseFixture(layoutFixture()) == published);
     }
+
+    void testAStatsOverrideSendsTheStatsShortcutOncePerPress()
+    {
+        Config changed = parseFixture(layoutFixture());
+        changed.applyOverrides({
+            {Config::overrideKey(0, Source::ButtonDiamond, QStringLiteral("button_b")), QStringLiteral("app:stats")},
+        });
+        Engine engine(changed);
+        const Output pressed = engine.apply(makeReport({Button::B}), 0);
+        CHECK(pressed.shortcuts == QList<Shortcut>{Shortcut::Stats});
+        // The published key is gone from that input.
+        CHECK(pressedKeys(pressed).isEmpty());
+        CHECK(engine.apply(makeReport({Button::B}), 0.05).shortcuts.isEmpty());
+        CHECK(engine.apply(makeReport(), 0.1).shortcuts.isEmpty());
+        CHECK(engine.apply(makeReport({Button::B}), 0.2).shortcuts == QList<Shortcut>{Shortcut::Stats});
+    }
 };
 
 QTEST_GUILESS_MAIN(SteamInputTest)

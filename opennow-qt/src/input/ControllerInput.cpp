@@ -1502,6 +1502,7 @@ bool ControllerInput::sendLayoutOutput(int slotIndex, const SteamInput::Engine::
     }
     for (const auto shortcut : output.shortcuts) {
         if (shortcut == SteamInput::Shortcut::Controls) emit localActionRequested(guideLocalAction);
+        else if (shortcut == SteamInput::Shortcut::Stats) emit streamShortcutRequested(QStringLiteral("toggle-stats"));
     }
     if (output.pad == slot.layoutPad) return false;
     slot.layoutPad = output.pad;

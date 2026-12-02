@@ -797,8 +797,20 @@ sent as the gamepad control of the same name; what else has no meaning outside S
 listed after import. The engine is the one the iOS client uses, ported with its tests:
 `^opennow-steaminput-tests$` covers the file format and the engine, and
 `^opennow-controllermapping-tests$` a pad driven by an imported layout, its calibration,
-dead zones, per-game choice and action-set changes. Searching Steam for layouts and
-re-binding single controls of an imported layout exist only in the iOS client so far.
+dead zones, per-game choice and action-set changes. Searching Steam for layouts exists
+only in the iOS client so far.
+
+**Edit controls** on an imported layout's row in Settings → Controls lists what every
+control does as published, action set by action set and layer by layer: how each source
+behaves (buttons, joystick, mouse, radial menu and so on) and each input's presses,
+toggles, turbo, set and layer changes and mode shifts, including the pad's unused
+buttons. Any single input can be given one ordinary press instead (nothing, a gamepad
+button, a mouse button or wheel notch, a key, or the stream's own **Stream HUD** and
+**Toggle stats**) in that action set alone; **As published** puts it back. Re-bindings
+are saved with the layout, kept when the same Workshop layout is imported again, and
+reach a running stream at once. The Steam button is not listed: on desktop it always
+opens the stream menu. `^opennow-steamlayoutlibrary-tests$` covers storing, validating
+and listing re-bindings, and `qml-steam-layout-controls` the screen.
 
 The second-generation Steam Controller works over USB or Valve's wireless receiver on
 Windows, macOS and Linux with SDL 3.4, which exposes its paddles, trackpads, grip

@@ -414,6 +414,66 @@ private slots:
         QCOMPARE(keys.size(), 4);
     }
 
+    void aStatsReBindingTogglesTheStatsOverlay()
+    {
+        auto layout = SteamInput::Config::fromVdf(QStringLiteral(R"vdf(
+"controller_mappings"
+{
+    "title" "Stats"
+    "group" { "id" "0" "mode" "four_buttons" "inputs" { "button_a" { "activators" { "Full_Press" { "bindings" { "binding" "key_press Q" } } } } } }
+    "preset" { "id" "0" "name" "Default" "group_source_bindings" { "0" "button_diamond active" } }
+}
+)vdf"));
+        QVERIFY(layout.has_value());
+        auto running = layout;
+        ControllerInput input;
+        input.setLayoutProvider([&](const QString &id) {
+            return id == QStringLiteral("stats") ? running : std::nullopt;
+        });
+        MappingPad pad;
+        QVERIFY2(pad.id, SDL_GetError());
+        QTRY_COMPARE(input.controllerCount(), 1);
+        assign(input, pad.id, {{QStringLiteral("layout"), QStringLiteral("stats")}});
+        input.setShellCaptureEnabled(false);
+        QSignalSpy shortcuts(&input, &ControllerInput::streamShortcutRequested);
+        QSignalSpy keys(&input, &ControllerInput::mappedKey);
+        QSignalSpy local(&input, &ControllerInput::localActionRequested);
+
+        // As published, A types Q.
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTRY_COMPARE(keys.size(), 1);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTRY_COMPARE(keys.size(), 2);
+        // The player re-binds it while the layout runs; reloading picks it up at once.
+        running->applyOverrides({{SteamInput::Config::overrideKey(0, SteamInput::Config::Source::ButtonDiamond,
+                                                                  QStringLiteral("button_a")), QStringLiteral("app:stats")}});
+        input.reloadLayouts();
+        keys.clear();
+
+        // Once per press, however long it is held, and nothing reaches the game.
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTRY_COMPARE(shortcuts.size(), 1);
+        QCOMPARE(shortcuts.last().at(0).toString(), QStringLiteral("toggle-stats"));
+        QTest::qWait(60);
+        QCOMPARE(shortcuts.size(), 1);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTest::qWait(40);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTRY_COMPARE(shortcuts.size(), 2);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTest::qWait(40);
+        QVERIFY(keys.isEmpty());
+        QVERIFY(local.isEmpty());
+
+        // While the shell has the pad, the layout sends nothing.
+        input.setShellCaptureEnabled(true);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, true));
+        QTest::qWait(60);
+        QVERIFY(pad.button(SDL_GAMEPAD_BUTTON_SOUTH, false));
+        QTest::qWait(40);
+        QCOMPARE(shortcuts.size(), 2);
+    }
+
     void calibrationAndDeadZonesReachTheRunningLayout()
     {
         // The right trackpad is the mouse and the left stick is the left stick.

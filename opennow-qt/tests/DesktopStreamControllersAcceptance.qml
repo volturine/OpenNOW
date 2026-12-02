@@ -51,6 +51,7 @@ QtObject {
         property string gameTitle: ""
         readonly property string gameLayoutKey: gameTitle.trim().toLowerCase()
         signal steamActionSetChanged(string title)
+        signal streamShortcutRequested(string action)
         function tuned(pad) {
             const profile = controllerProfiles[pad.profileKey] || {}
             const games = profile.gameLayouts || {}
@@ -557,6 +558,16 @@ QtObject {
             ShellStore.settings = Object.assign({}, ShellStore.settings, {controllerProfiles: {}})
             AppController.showOverlay("")
             return true
+        },
+        function() {
+            // A layout input re-bound to Toggle stats steps the statistics overlay like the shortcut.
+            input.streamShortcutRequested("toggle-stats")
+            check(AppController.overlay === "desktop-stream-stats", "a pad's Toggle stats opens the statistics")
+            input.streamShortcutRequested("toggle-stats")
+            check(AppController.overlay === "desktop-stream-stats-expanded", "and expands them")
+            input.streamShortcutRequested("toggle-stats")
+            check(AppController.overlay === "", "and closes them")
+            check(streamAlive(), "toggling statistics from the pad keeps the stream")
         },
         function() {
             if (!fixture.sceneReady && AppController.overlay !== "") return false

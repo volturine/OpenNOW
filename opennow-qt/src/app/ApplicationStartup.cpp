@@ -217,6 +217,8 @@ static int runApplicationSession(int argc, char *argv[], QString &restartExecuta
     controllerInput.setLayoutProvider([&steamLayouts](const QString &id) { return steamLayouts.config(id); });
     QObject::connect(&steamLayouts, &SteamLayoutLibrary::layoutsChanged,
                      &controllerInput, &ControllerInput::reloadLayouts);
+    QObject::connect(&steamLayouts, &SteamLayoutLibrary::overridesChanged,
+                     &controllerInput, &ControllerInput::reloadLayouts);
     ThumbnailGenerator thumbnailGenerator;
     Localization localization;
     application.installTranslator(&localization);

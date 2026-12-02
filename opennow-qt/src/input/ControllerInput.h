@@ -168,6 +168,8 @@ signals:
     void inputDiagnostic(const QString &message);
     void sonySnapshot(const ControllerInput::SonySnapshot &snapshot);
     void localActionRequested(quint32 action);
+    // A stream shortcut a layout sends, as ShellStore.applyStreamShortcutAction names it.
+    void streamShortcutRequested(const QString &action);
     void mappedMouseMotion(qint16 deltaX, qint16 deltaY);
     void mappedMouseButton(quint8 button, bool pressed);
     void mappedKey(quint16 virtualKey, bool pressed);

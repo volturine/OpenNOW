@@ -164,18 +164,37 @@ DesktopSettingsPanel {
     }
     Repeater {
         model: SteamLayouts.layouts
-        delegate: DesktopSettingsRow {
+        delegate: Column {
             id: layoutRow
             required property var modelData
             required property int index
-            objectName: "steamLayoutRow-" + index
-            width: parent.width; paperStyle: true; glyph: "controller"
-            title: String(modelData.title || "")
-            description: String(modelData.controllerType || "").replace("controller_", "")
-            DesktopSettingsButton {
-                objectName: "steamLayoutRemove-" + layoutRow.index
-                text: qsTr("Remove")
-                onClicked: SteamLayouts.remove(layoutRow.modelData.id)
+            property bool editing: false
+            width: parent.width
+            DesktopSettingsRow {
+                objectName: "steamLayoutRow-" + layoutRow.index
+                width: parent.width; paperStyle: true; glyph: "controller"
+                title: String(layoutRow.modelData.title || "")
+                description: String(layoutRow.modelData.controllerType || "").replace("controller_", "")
+                expanded: layoutRow.editing
+                DesktopSettingsButton {
+                    objectName: "steamLayoutEdit-" + layoutRow.index
+                    text: layoutRow.editing ? qsTr("Done") : qsTr("Edit controls")
+                    onClicked: layoutRow.editing = !layoutRow.editing
+                }
+                DesktopSettingsButton {
+                    objectName: "steamLayoutRemove-" + layoutRow.index
+                    text: qsTr("Remove")
+                    onClicked: SteamLayouts.remove(layoutRow.modelData.id)
+                }
+            }
+            DesktopSettingsDisclosure {
+                objectName: "steamLayoutControlsDisclosure-" + layoutRow.index
+                width: parent.width
+                expanded: layoutRow.editing
+                sourceComponent: DesktopSteamLayoutControls {
+                    width: layoutRow.width
+                    layoutId: String(layoutRow.modelData.id)
+                }
             }
         }
     }

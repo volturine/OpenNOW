@@ -237,6 +237,34 @@ std::optional<Config::Mode> modeFromToken(const QString &token)
     return found->second;
 }
 
+QString modeToken(Config::Mode mode)
+{
+    using Mode = Config::Mode;
+    switch (mode) {
+    case Mode::FourButtons: return QStringLiteral("four_buttons");
+    case Mode::Switches: return QStringLiteral("switches");
+    case Mode::Dpad: return QStringLiteral("dpad");
+    case Mode::SingleButton: return QStringLiteral("single_button");
+    case Mode::Trigger: return QStringLiteral("trigger");
+    case Mode::JoystickMove: return QStringLiteral("joystick_move");
+    case Mode::JoystickCamera: return QStringLiteral("joystick_camera");
+    case Mode::JoystickMouse: return QStringLiteral("joystick_mouse");
+    case Mode::AbsoluteMouse: return QStringLiteral("absolute_mouse");
+    case Mode::MouseJoystick: return QStringLiteral("mouse_joystick");
+    case Mode::ScrollWheel: return QStringLiteral("scrollwheel");
+    case Mode::LinearScroll: return QStringLiteral("opennow_scroll");
+    case Mode::GyroToMouse: return QStringLiteral("gyro_to_mouse");
+    case Mode::GyroToJoystick: return QStringLiteral("gyro_to_joystick");
+    case Mode::FlickStick: return QStringLiteral("flickstick");
+    case Mode::MouseRegion: return QStringLiteral("mouse_region");
+    case Mode::Scroll2D: return QStringLiteral("2dscroll");
+    case Mode::RadialMenu: return QStringLiteral("radial_menu");
+    case Mode::TouchMenu: return QStringLiteral("touch_menu");
+    case Mode::Disabled: return QStringLiteral("disabled");
+    }
+    return {};
+}
+
 namespace {
 
 // Steam's key names, as Windows virtual-key codes.

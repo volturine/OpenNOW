@@ -334,6 +334,7 @@ bool isTrackpad(Config::Source source);
 
 // The name of a mode, as layouts spell it.
 std::optional<Config::Mode> modeFromToken(const QString &token);
+QString modeToken(Config::Mode mode);
 
 // What one control sends. Stored as a short token so layouts stay readable and tolerate values a
 // later version adds.
