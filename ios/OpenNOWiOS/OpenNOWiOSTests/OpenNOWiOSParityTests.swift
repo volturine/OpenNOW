@@ -8431,3 +8431,167 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(count(.compact, .compact, 1), 1, "one adaptive item in landscape")
     }
 }
+
+// MARK: - Redesign step 1g: Game details
+
+extension OpenNOWiOSParityTests {
+    @MainActor
+    private func detailsSheetLabels(_ store: OpenNOWStore, game: CloudGame) async throws
+        -> (window: UIWindow, buttons: [NSObject], labels: [String]) {
+        let sheet = GameLaunchDetailsSheet(game: game) { _ in }
+            .environmentObject(store)
+            .openNowTheme(store.settings)
+        let (window, host) = try hostInWindow(sheet)
+        try await Task.sleep(nanoseconds: 500_000_000)
+        host.view.layoutIfNeeded()
+        let elements = accessibilityElements(in: host.view)
+        return (window, elements.filter { $0.accessibilityTraits.contains(.button) },
+                elements.compactMap(\.accessibilityLabel))
+    }
+
+    @MainActor
+    func testDetailsFactsHiddenWithoutLocalHistory() async throws {
+        let game = OpenNOWStore.debugStorePreviewGames[0]
+        let serverOnly = GameDetailsFacts(game: game, localRecords: [])
+        XCTAssertNotNil(serverOnly.lastPlayed, "LAST PLAYED comes from the launch options")
+        XCTAssertFalse(serverOnly.showsLocalHistory)
+        XCTAssertNil(serverOnly.localHours)
+        XCTAssertNil(serverOnly.localSessions)
+        XCTAssertTrue(GameDetailsFacts(game: OpenNOWStore.debugStorePreviewGames[1], localRecords: []).isEmpty,
+                      "no server date and no local history: no facts at all")
+
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        var first = StreamSessionRecord(gameTitle: game.title, resolution: "1920x1080", targetFPS: 60, codec: "H264",
+                                        hdr: false, transport: "native", at: start)
+        first.endedAt = start.addingTimeInterval(3_600)
+        var second = StreamSessionRecord(gameTitle: game.title.uppercased(), resolution: "1920x1080", targetFPS: 60,
+                                         codec: "H264", hdr: false, transport: "native", at: start)
+        second.endedAt = start.addingTimeInterval(1_800)
+        let local = GameDetailsFacts(game: game, localRecords: [first, second])
+        XCTAssertEqual(local.localSessions, 2)
+        XCTAssertEqual(local.localHours, 1.5.formatted(.number.precision(.fractionLength(1))))
+        XCTAssertEqual(GameDetailsFacts.hoursText(36_000), "10")
+
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "details-history-\(UUID().uuidString)"))
+        let history = StreamSessionHistoryStore(defaults: defaults)
+        history.update(first, force: true)
+        var other = StreamSessionRecord(gameTitle: "Another Game", resolution: "1920x1080", targetFPS: 60,
+                                        codec: "H264", hdr: false, transport: "native", at: start)
+        other.endedAt = start
+        history.update(other, force: true)
+        XCTAssertEqual(history.records(forGameTitle: game.title.lowercased()).map(\.id), [first.id])
+
+        // The rendered sheet: no ON THIS DEVICE group for a game this device never streamed.
+        let store = OpenNOWStore()
+        let unplayed = Self.makeGame(title: "Details Facts \(UUID().uuidString)", controls: [], options: [
+            GameLaunchOption(storefront: "STEAM", appId: "1", supportedControls: nil, libraryStatus: "NOT_OWNED"),
+        ])
+        var result = try await detailsSheetLabels(store, game: unplayed)
+        XCTAssertFalse(result.labels.contains { $0.localizedCaseInsensitiveContains("on this device") }, "\(result.labels)")
+        XCTAssertFalse(result.labels.contains { $0.hasPrefix("Last played") })
+        result.window.isHidden = true
+        result.window.rootViewController = nil
+
+        var played = StreamSessionRecord(gameTitle: unplayed.title, resolution: "1920x1080", targetFPS: 60,
+                                         codec: "H264", hdr: false, transport: "native", at: start)
+        played.endedAt = start.addingTimeInterval(1_800)
+        store.sessionHistory.update(played)
+        defer {
+            if let index = store.sessionHistory.records.firstIndex(where: { $0.id == played.id }) {
+                store.sessionHistory.delete(at: IndexSet(integer: index))
+            }
+        }
+        result = try await detailsSheetLabels(store, game: unplayed)
+        defer { result.window.isHidden = true; result.window.rootViewController = nil }
+        XCTAssertTrue(result.labels.contains { $0.hasPrefix("On this device") && $0.contains("1 session") },
+                      "\(result.labels)")
+    }
+
+    @MainActor
+    func testDetailsArtworkIsNotAButton() async throws {
+        let store = OpenNOWStore()
+        store.installDebugStorePreview()
+        let game = OpenNOWStore.debugStorePreviewGames[0]
+        let result = try await detailsSheetLabels(store, game: game)
+        defer { result.window.isHidden = true; result.window.rootViewController = nil }
+        let buttons = result.buttons.compactMap(\.accessibilityLabel)
+
+        XCTAssertFalse(buttons.contains { $0.localizedCaseInsensitiveContains(game.title) },
+                       "neither the artwork nor anything else is a button named after the game: \(buttons)")
+        XCTAssertEqual(buttons.filter { $0.hasPrefix("Play") }, ["Play"], "one Play, in the pinned bar: \(buttons)")
+        XCTAssertEqual(result.labels.filter { $0 == game.title }.count, 1, "the title appears once: \(result.labels)")
+        for expected in ["Close", "More Options", "Pin to Home", "Steam", storeDisplayName("EPIC"), "Open streaming settings"] {
+            XCTAssertTrue(buttons.contains(expected), "\(expected) is missing: \(buttons)")
+        }
+        XCTAssertFalse(buttons.contains("Choose launcher"), "the PLAY ON chips replace the launcher picker")
+
+        // PLAY ON: the owned Steam version is chosen first and reads as owned.
+        let steam = try XCTUnwrap(result.buttons.first { $0.accessibilityLabel == "Steam" })
+        XCTAssertTrue(steam.accessibilityTraits.contains(.selected))
+        XCTAssertEqual(steam.accessibilityValue, "Owned")
+        let epic = try XCTUnwrap(result.buttons.first { $0.accessibilityLabel == storeDisplayName("EPIC") })
+        XCTAssertEqual(epic.accessibilityValue, "Not in library")
+
+        // Settings → Streaming asks the shell for Settings › Stream.
+        let link = try XCTUnwrap(result.buttons.first { $0.accessibilityLabel == "Open streaming settings" })
+        XCTAssertTrue(link.accessibilityActivate())
+        XCTAssertEqual(store.pendingSettingsRoute, .stream)
+    }
+
+    @MainActor
+    func testDetailsDescriptionCollapsesOnlyWhenLongerThanThreeLines() async throws {
+        let store = OpenNOWStore()
+        func game(_ description: String) -> CloudGame {
+            CloudGame(id: "description-\(description.count)", title: "Description Test", genre: "", platform: "",
+                icon: "", imageUrl: nil, launchAppId: nil, launchOptions: [], uuid: nil, summary: nil,
+                longDescription: description, publisher: nil, developer: nil, releaseDate: nil, featureLabels: nil,
+                tags: nil, stores: nil, playType: nil, membershipTierLabel: nil, catalogSectionId: nil,
+                catalogSectionTitle: nil, contentRatings: nil)
+        }
+        var result = try await detailsSheetLabels(store, game: game("A short line."))
+        XCTAssertFalse(result.labels.contains("Show full description"), "\(result.labels)")
+        result.window.isHidden = true
+        result.window.rootViewController = nil
+
+        let long = Array(repeating: "A long description that keeps going well past three lines.", count: 8)
+            .joined(separator: " ")
+        result = try await detailsSheetLabels(store, game: game(long))
+        defer { result.window.isHidden = true; result.window.rootViewController = nil }
+        let more = try XCTUnwrap(result.buttons.first { $0.accessibilityLabel == "Show full description" },
+                                 "\(result.labels)")
+        XCTAssertTrue(more.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let host = try XCTUnwrap(result.window.rootViewController)
+        XCTAssertTrue(accessibilityElements(in: host.view).contains { $0.accessibilityLabel == "Show less description" })
+    }
+
+    func testDetailsLaunchRequestsAndOwnershipComeFromExistingData() {
+        var settings = AppSettings.default
+        settings.preferredCodec = "AV1"
+        settings.preferredColorQuality = StreamColorQuality.tenBit420.rawValue
+        settings.preferredRegion = ""
+        let regions = [StreamRegion(name: "Frankfurt", url: "https://eu-central.example")]
+        var requests = GameDetailsLaunchRequests(settings: settings, membershipTier: nil, regions: regions)
+        XCTAssertEqual(requests.codec, "AV1 · 10-bit · 4:2:0")
+        XCTAssertEqual(requests.region, "Automatic region")
+        XCTAssertNotNil(requests.picture.range(of: #"^(\d+p|4K) · \d+ FPS$"#, options: .regularExpression),
+                        requests.picture)
+        settings.preferredRegion = "https://eu-central.example"
+        settings.preferredColorQuality = StreamColorQuality.eightBit444.rawValue
+        requests = GameDetailsLaunchRequests(settings: settings, membershipTier: nil, regions: regions)
+        XCTAssertEqual(requests.region, "Frankfurt")
+        XCTAssertEqual(requests.codec, "AV1 · 8-bit · 4:4:4")
+        settings.preferredRegion = "https://gone.example"
+        XCTAssertEqual(GameDetailsLaunchRequests(settings: settings, membershipTier: nil, regions: regions).region,
+                       "Saved region")
+
+        let owned = GameLaunchOption(storefront: "STEAM", appId: "1", supportedControls: nil, libraryStatus: "MANUAL")
+        let notOwned = GameLaunchOption(storefront: "EPIC", appId: "2", supportedControls: nil, libraryStatus: "NOT_OWNED")
+        let unknown = GameLaunchOption(storefront: "GOG", appId: "3", supportedControls: nil)
+        XCTAssertEqual(GameDetailsOwnership.of(owned, launcherCount: 2, gameInLibrary: false), .owned)
+        XCTAssertEqual(GameDetailsOwnership.of(notOwned, launcherCount: 2, gameInLibrary: true), .notInLibrary)
+        XCTAssertNil(GameDetailsOwnership.of(unknown, launcherCount: 2, gameInLibrary: true))
+        XCTAssertEqual(GameDetailsOwnership.of(unknown, launcherCount: 1, gameInLibrary: true), .owned)
+        XCTAssertNil(GameDetailsOwnership.of(unknown, launcherCount: 1, gameInLibrary: false))
+    }
+}

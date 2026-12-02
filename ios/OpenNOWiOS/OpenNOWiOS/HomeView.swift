@@ -1252,67 +1252,7 @@ struct CatalogControllerShortcutHint: View {
     }
 }
 
-private struct GameLaunchDetailsArtworkCard: View {
-    @Environment(\.openNowTheme) private var theme
-    let game: CloudGame
-    let subtitle: String?
-    let badgeSystemImage: String?
-
-    var body: some View {
-        ZStack(alignment: .bottomLeading) {
-            GameLaunchDetailsArtwork(game: game)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.20), .black.opacity(0.82)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .allowsHitTesting(false)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(game.title)
-                    .font(.system(.title2, design: .rounded, weight: .bold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.82)
-
-                GameCapabilityBadges(labels: game.capabilityBadges)
-
-                if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .lineLimit(1)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .topTrailing) {
-            if let badgeSystemImage {
-                Image(systemName: badgeSystemImage)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 28, height: 28)
-                    .background(badgeBackgroundColor.opacity(0.92), in: Circle())
-                    .padding(8)
-            }
-        }
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.white.opacity(0.10), lineWidth: 1)
-        )
-        .accessibilityElement(children: .combine)
-    }
-
-    private var badgeBackgroundColor: Color {
-        badgeSystemImage == "heart.fill" ? .red : theme.focus
-    }
-}
-
+/// The details hero: the game's widest artwork, cropped to fill. Decorative, never a button.
 private struct GameLaunchDetailsArtwork: View {
     let game: CloudGame
 
@@ -1320,7 +1260,7 @@ private struct GameLaunchDetailsArtwork: View {
         GeometryReader { proxy in
             let targetPixelSize = imageTargetPixelSize(for: proxy.size)
             ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                Rectangle()
                     .fill(gameColor(for: game.title).opacity(0.18))
 
                 GameArtworkView(game: game, iconSize: 42, role: .catalog)
@@ -1359,7 +1299,9 @@ private struct GameLaunchDetailsArtwork: View {
 }
 
 private struct GameScreenshotGallery: View {
+    @Environment(\.openNowTheme) private var theme
     let urls: [String]
+    var inset: CGFloat = 16
     @State private var selectedIndex = 0
     @State private var showingViewer = false
 
@@ -1384,17 +1326,17 @@ private struct GameScreenshotGallery: View {
                             .frame(width: 288)
                             .aspectRatio(16.0 / 9.0, contentMode: .fit)
                             .background(Color.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous))
                             .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.white.opacity(0.10), lineWidth: 1)
+                                RoundedRectangle(cornerRadius: OpenNOWRadius.tile, style: .continuous)
+                                    .strokeBorder(theme.seam, lineWidth: 1)
                             )
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open screenshot \(index + 1) of \(screenshotURLs.count)")
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, inset)
             .padding(.vertical, 4)
         }
         .accessibilityLabel("Game screenshots")
@@ -1677,6 +1619,76 @@ private struct GameCapabilityBadges: View {
     }
 }
 
+/// What the details facts row shows (§6.4): "LAST PLAYED" from the server's launch options, and
+/// "HOURS" and "SESSIONS" only from this device's stream history. Each part is nil when there is
+/// nothing to show, so no playtime is implied that the app doesn't have.
+struct GameDetailsFacts: Equatable {
+    var lastPlayed: String?
+    var localHours: String?
+    var localSessions: Int?
+
+    init(game: CloudGame, localRecords: [StreamSessionRecord]) {
+        lastPlayed = game.lastPlayedDate.map(Self.displayDate)
+        guard !localRecords.isEmpty else { return }
+        localHours = Self.hoursText(localRecords.reduce(0) { $0 + $1.duration })
+        localSessions = localRecords.count
+    }
+
+    var showsLocalHistory: Bool { localSessions != nil }
+    var isEmpty: Bool { lastPlayed == nil && !showsLocalHistory }
+
+    static func displayDate(_ raw: String) -> String {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw) else { return raw }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    /// One decimal under ten hours, whole hours from there.
+    static func hoursText(_ seconds: TimeInterval) -> String {
+        let hours = max(0, seconds) / 3_600
+        if hours < 0.1 { return "<" + 0.1.formatted(.number.precision(.fractionLength(1))) }
+        return hours.formatted(.number.precision(.fractionLength(hours < 10 ? 1 : 0)))
+    }
+}
+
+/// The NEXT LAUNCH REQUESTS rows (`GameDetailScreen.qml:511-576`): what the next launch asks
+/// for, from the stream settings. The rig decides the final stream.
+struct GameDetailsLaunchRequests: Equatable {
+    let picture: String
+    let codec: String
+    let region: String
+
+    init(settings: AppSettings, membershipTier: String?, regions: [StreamRegion]) {
+        let profile = StreamSettingsResolver.profile(for: settings, membershipTier: membershipTier)
+        let named = profile.height >= 2_160 ? "4K" : "\(profile.height)p"
+        picture = profile.fps > 0 ? "\(named) · \(profile.fps) FPS" : named
+        let quality = StreamColorQuality(rawValue: settings.preferredColorQuality) ?? .eightBit420
+        let codecName = settings.preferredCodec.trimmingCharacters(in: .whitespaces).uppercased()
+        codec = [codecName.isEmpty ? "AUTO" : codecName,
+                 quality.bitDepth == 10 ? "10-bit" : "8-bit",
+                 quality.chromaFormat == 2 ? "4:4:4" : "4:2:0"].joined(separator: " · ")
+        let saved = settings.preferredRegion.trimmingCharacters(in: .whitespacesAndNewlines)
+        region = saved.isEmpty ? "Automatic region" : regions.first { $0.url == saved }?.name ?? "Saved region"
+    }
+}
+
+/// A PLAY ON chip's ownership line, from existing library data only.
+enum GameDetailsOwnership: Equatable {
+    case owned
+    case notInLibrary
+
+    var label: String { self == .owned ? "Owned" : "Not in library" }
+
+    /// A known library status decides. Without one, a game that has a single launcher and sits
+    /// in the library is owned there; otherwise ownership is unknown and the line is left out.
+    static func of(_ option: GameLaunchOption, launcherCount: Int, gameInLibrary: Bool) -> GameDetailsOwnership? {
+        if option.isOwned { return .owned }
+        if option.libraryStatus != nil { return .notInLibrary }
+        return launcherCount == 1 && gameInLibrary ? .owned : nil
+    }
+}
+
 struct GameLaunchDetailsSheet: View {
     @Environment(\.openNowTheme) private var theme
     let game: CloudGame
@@ -1684,13 +1696,11 @@ struct GameLaunchDetailsSheet: View {
     @EnvironmentObject private var store: OpenNOWStore
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var selectedOption: GameLaunchOption?
-    @State private var selectedOptionChanged = false
-    @State private var showingLauncherPicker = false
-    @State private var descriptionExpanded = true
     @State private var launchAlertMessage: String?
-    @State private var pendingPickerLaunch: GameLaunchOption?
     @State private var showingRemoveConfirmation = false
 
     private var launcherOptions: [GameLaunchOption] { store.launchOptions(for: game) }
@@ -1708,90 +1718,58 @@ struct GameLaunchDetailsSheet: View {
         if launcherOptions.isEmpty { return "This game doesn't expose launch targets yet." }
         return nil
     }
+    private var currentOption: GameLaunchOption? { selectedOption ?? savedDefault ?? launcherOptions.first }
+    private var gutter: CGFloat { OpenNOWSpacing.gutter(horizontalSizeClass) }
 
     var body: some View {
-        NavigationStack {
-            GeometryReader { proxy in
-                let landscape = !dynamicTypeSize.isAccessibilitySize && proxy.size.width > 700 && proxy.size.width > proxy.size.height
-                Group {
-                    if landscape {
-                        HStack(alignment: .top, spacing: 22) {
-                            artwork
-                                .frame(width: min(proxy.size.width * 0.46, 560))
-                            ScrollView {
-                                detailContent
-                                    .padding(.trailing, 20)
-                                    .padding(.bottom, 20)
-                            }
-                        }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 12)
-                    } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 18) {
-                                artwork
-                                detailContent
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                            .padding(.bottom, 24)
-                            .frame(maxWidth: 720)
-                            .frame(maxWidth: .infinity)
-                        }
+        GeometryReader { proxy in
+            let horizontal = usesHorizontalLayout(width: proxy.size.width)
+            ZStack(alignment: .top) {
+                theme.shell.ignoresSafeArea()
+                if horizontal {
+                    horizontalArt.ignoresSafeArea()
+                    ScrollView { horizontalContent(width: proxy.size.width) }
+                } else {
+                    ScrollView {
+                        verticalContent(heroHeight: (proxy.size.height + proxy.safeAreaInsets.top) * 0.42)
                     }
+                    .ignoresSafeArea(edges: .top)
+                }
+                // Keeps the status bar readable once the copy scrolls under it (no-op in a sheet,
+                // which has no top inset).
+                LinearGradient(colors: [theme.shell.opacity(0.9), theme.shell.opacity(0)],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: proxy.safeAreaInsets.top + 12)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .overlay(alignment: .top) { topControls }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
+        .alert("Launch Unavailable", isPresented: launchAlertPresented) {
+            Button("OK", role: .cancel) { launchAlertMessage = nil }
+        } message: {
+            Text(launchAlertMessage ?? "")
+        }
+        .confirmationDialog("Remove Added Game?", isPresented: $showingRemoveConfirmation, titleVisibility: .visible) {
+            if let importedGame {
+                Button("Remove from Added Games", role: .destructive) {
+                    store.removeImportedGame(importedGame)
+                    dismiss()
                 }
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle(game.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
-                        .labelStyle(.iconOnly)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if let shareURL = GFNGameImportReference.shareURL(
-                        game: game, option: selectedOption ?? savedDefault ?? launcherOptions.first
-                    ) {
-                        ShareLink(item: shareURL) {
-                            Image(systemName: "square.and.arrow.up")
-                        }
-                        .accessibilityLabel("Share \(game.title)")
-                    }
-                }
-            }
-            .safeAreaInset(edge: .bottom, spacing: 0) { actionBar }
-            .sheet(isPresented: $showingLauncherPicker, onDismiss: {
-                guard let option = pendingPickerLaunch else { return }
-                pendingPickerLaunch = nil
-                completeLaunch(option)
-            }) {
-                GameLauncherSelectionSheet(game: game) { option in
-                    pendingPickerLaunch = option
-                    showingLauncherPicker = false
-                }
-                .environmentObject(store)
-            }
-            .alert("Launch Unavailable", isPresented: launchAlertPresented) {
-                Button("OK", role: .cancel) { launchAlertMessage = nil }
-            } message: {
-                Text(launchAlertMessage ?? "")
-            }
-            .confirmationDialog("Remove Added Game?", isPresented: $showingRemoveConfirmation, titleVisibility: .visible) {
-                if let importedGame {
-                    Button("Remove from Added Games", role: .destructive) {
-                        store.removeImportedGame(importedGame)
-                        dismiss()
-                    }
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
-            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .onAppear { selectedOption = savedDefault ?? launcherOptions.first }
+        .modifier(GameDetailsPageSizing())
+        .onAppear {
+            selectedOption = savedDefault ?? launcherOptions.first(where: \.isOwned) ?? launcherOptions.first
+        }
         #if DEBUG
         .task {
             guard ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--opennow-zoom-qa-") }) else { return }
@@ -1803,80 +1781,350 @@ struct GameLaunchDetailsSheet: View {
         #endif
     }
 
-    private var artwork: some View {
-        Button(action: primaryPlay) {
-            GameLaunchDetailsArtworkCard(
-                game: game,
-                subtitle: game.publisher,
-                badgeSystemImage: nil
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Play \(game.title)")
+    /// Copy left and art right (§6.4) when the sheet is short (phone landscape) or wide (iPad).
+    /// Accessibility sizes keep the single column, which has room for large text.
+    private func usesHorizontalLayout(width: CGFloat) -> Bool {
+        !dynamicTypeSize.isAccessibilitySize && (verticalSizeClass == .compact || width >= 600)
     }
 
-    private var detailContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ownershipCard
+    // MARK: Layouts
 
-            if let restriction = store.launchRestrictionMessage(for: game) {
-                Label(restriction, systemImage: "lock.fill")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
-                    .background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+    private func verticalContent(heroHeight: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            GameLaunchDetailsArtwork(game: game)
+                .frame(height: heroHeight)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    LinearGradient(stops: [
+                        .init(color: theme.shell.opacity(0), location: 0.4),
+                        .init(color: theme.shell.opacity(0.72), location: 0.78),
+                        .init(color: theme.shell, location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                }
+                .clipped()
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 22) {
+                heading
+                playOn
+                notices
+                GameDetailsFactsView(history: store.sessionHistory, game: game)
+                requestsPanel
+                descriptionSection
+                screenshots
+                detailsPanel
             }
+            .padding(.horizontal, gutter)
+            .padding(.top, -44)
+            .padding(.bottom, 24)
+            .frame(maxWidth: 720, alignment: .leading)
+            .frame(maxWidth: .infinity)
+        }
+    }
 
-            if let launchUnavailableMessage {
-                Label(launchUnavailableMessage, systemImage: "info.circle")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    /// The art from 34 % of the width to the edge, faded into `shell` on its left and bottom
+    /// (`GameDetailScreen.qml`). It stays put while the copy scrolls over the faded part.
+    private var horizontalArt: some View {
+        GeometryReader { proxy in
+            let leading = (proxy.size.width * 0.34).rounded()
+            GameLaunchDetailsArtwork(game: game)
+                .frame(width: proxy.size.width - leading, height: proxy.size.height)
+                .overlay {
+                    LinearGradient(stops: [
+                        .init(color: theme.shell, location: 0),
+                        .init(color: theme.shell.opacity(0.55), location: 0.32),
+                        .init(color: theme.shell.opacity(0), location: 0.6),
+                    ], startPoint: .leading, endPoint: .trailing)
+                }
+                .overlay {
+                    LinearGradient(colors: [theme.shell.opacity(0), theme.shell.opacity(0.9)],
+                                   startPoint: UnitPoint(x: 0.5, y: 0.55), endPoint: .bottom)
+                }
+                .clipped()
+                .offset(x: leading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func horizontalContent(width: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 24) {
+            VStack(alignment: .leading, spacing: 22) {
+                heading
+                playOn
+                notices
+                GameDetailsFactsView(history: store.sessionHistory, game: game)
+                descriptionSection
+                screenshots
             }
+            .frame(maxWidth: 560, alignment: .leading)
+            Spacer(minLength: 0)
+            VStack(spacing: 16) {
+                requestsPanel
+                detailsPanel
+            }
+            .frame(width: min(380, max(260, width * 0.36)))
+        }
+        .padding(.horizontal, gutter)
+        .padding(.top, 68)
+        .padding(.bottom, 24)
+    }
 
-            let genres = gameMetadataDisplayLabels([game.genre] + (game.tags ?? []))
-            if !genres.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 7) {
-                        ForEach(Array(genres.prefix(6)), id: \.self) { genre in
-                            Text(genre)
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(.thinMaterial, in: Capsule())
-                        }
+    // MARK: Parts
+
+    /// Close and the ⋯ menu, 44 pt circles over the art; the nav bar is gone.
+    private var topControls: some View {
+        HStack {
+            Button { dismiss() } label: {
+                Label { Text("Close") } icon: { OpenNOWIcon(.close, size: 18) }
+            }
+            .buttonStyle(.openNowIconCircle)
+            .accessibilityLabel("Close")
+            Spacer()
+            moreMenu
+        }
+        .padding(.horizontal, gutter)
+        .padding(.top, 10)
+    }
+
+    /// Only actions the sheet already had: share, default launcher, store pages, App ID and
+    /// removing an added game.
+    private var moreMenu: some View {
+        let shareURL = GFNGameImportReference.shareURL(game: game, option: currentOption)
+        let appID = game.launchAppId ?? game.uuid
+        return Menu {
+            if let shareURL {
+                ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            if let currentOption {
+                let isDefault = currentOption.id == savedDefault?.id
+                Button(isDefault ? "Clear Default Launcher" : "Set as Default Launcher",
+                       systemImage: isDefault ? "pin.slash" : "pin") {
+                    store.setDefaultGameVariant(game: game, option: isDefault ? nil : currentOption)
+                }
+            }
+            ForEach(Array(externalStores.enumerated()), id: \.offset) { entry in
+                Link(destination: entry.element.url) {
+                    Label("View on \(entry.element.name)", systemImage: "arrow.up.right.square")
+                }
+            }
+            if let appID {
+                Button("Copy App ID", systemImage: "doc.on.doc") {
+                    UIPasteboard.general.string = appID
+                    Haptics.light()
+                }
+            }
+            if importedGame != nil {
+                Button(role: .destructive) { showingRemoveConfirmation = true } label: {
+                    Label("Remove from Added Games", systemImage: "minus.circle")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(theme.label)
+                .frame(width: 44, height: 44)
+                .background(reduceTransparency ? theme.panel : theme.glassStrong, in: Circle())
+                .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
+                .contentShape(Circle())
+        }
+        .accessibilityLabel("More Options")
+    }
+
+    private var externalStores: [(name: String, url: URL)] {
+        launcherOptions.compactMap { option -> (name: String, url: URL)? in
+            guard let url = option.externalStoreURL else { return nil }
+            return (storeDisplayName(option.storefront), url)
+        }.reduce(into: []) { stores, entry in
+            if !stores.contains(where: { $0.name == entry.name && $0.url == entry.url }) { stores.append(entry) }
+        }
+    }
+
+    /// Overline (store · genre · year), the title once, and the publisher.
+    private var heading: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !overline.isEmpty {
+                // The overline style, allowed to wrap: at large sizes one line cuts the year.
+                Text(overline)
+                    .font(OpenNOWFont.mono(11, relativeTo: .caption2))
+                    .textCase(.uppercase)
+                    .tracking(dynamicTypeSize.isAccessibilitySize ? 0.44 : 1.32)
+                    .foregroundStyle(theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(game.title)
+                .font(.openNow.heroTitle)
+                .tracking(OpenNOWTracking.heroTitle)
+                .foregroundStyle(theme.label)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let maker = game.publisher ?? game.developer, !maker.isEmpty {
+                Text(maker)
+                    .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
+                    .foregroundStyle(theme.textMuted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var overline: String {
+        let store = currentOption.map { storeDisplayName($0.storefront) }
+        let genre = displayMetadataLabel(game.genre)
+        let year = game.releaseDate.flatMap { raw -> String? in
+            let digits = raw.prefix(4)
+            return digits.count == 4 && digits.allSatisfy(\.isNumber) ? String(digits) : nil
+        }
+        return [store, genre, year].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// PLAY ON: one chip per launch option. Choosing one picks the launcher for Play.
+    @ViewBuilder
+    private var playOn: some View {
+        if !launcherOptions.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("PLAY ON")
+                    .openNowOverline()
+                    .foregroundStyle(theme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
+                OpenNOWWrapLayout {
+                    ForEach(launcherOptions) { option in
+                        GameDetailsPlayOnChip(
+                            option: option,
+                            ownership: GameDetailsOwnership.of(option, launcherCount: launcherOptions.count,
+                                                               gameInLibrary: isInLibrary),
+                            isSelected: option.id == currentOption?.id,
+                            isDefault: option.id == savedDefault?.id
+                        ) { selectedOption = option }
                     }
                 }
             }
+        }
+    }
 
-            if let lastPlayed = game.lastPlayedDate {
-                Label("Last played \(displayLastPlayed(lastPlayed))", systemImage: "clock.arrow.circlepath")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+    @ViewBuilder
+    private var notices: some View {
+        if let restriction = store.launchRestrictionMessage(for: game) {
+            Label { Text(restriction) } icon: { OpenNOWIcon(.lock, size: 16, relativeTo: .subheadline) }
+                .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
+                .foregroundStyle(theme.warningText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let launchUnavailableMessage {
+            Label { Text(launchUnavailableMessage) } icon: { OpenNOWIcon(.info, size: 16, relativeTo: .subheadline) }
+                .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
+                .foregroundStyle(theme.textMuted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private var requestsPanel: some View {
+        let requests = GameDetailsLaunchRequests(
+            settings: store.settings,
+            membershipTier: store.subscription?.membershipTier ?? store.user?.membershipTier,
+            regions: store.availableRegions
+        )
+        return OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        requestsTitle
+                        Spacer(minLength: 8)
+                        streamingSettingsLink
+                    }
+                    VStack(alignment: .leading, spacing: 0) {
+                        requestsTitle
+                        streamingSettingsLink
+                    }
+                }
+                // The link keeps its 44 pt height without pushing the title away from the edge.
+                .padding(.vertical, -10)
+                requestRow("Picture", requests.picture)
+                requestRow("Codec", requests.codec)
+                requestRow("Region", requests.region, showsDot: true)
+                Text("The rig decides the final stream. These are requests, shown before launch only.")
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 2)
             }
+        }
+    }
 
-            if let screenshots = game.screenshotUrls, !screenshots.isEmpty {
-                detailCard {
-                    Text("Screenshots").font(.headline)
-                    GameScreenshotGallery(urls: screenshots)
-                        .padding(.horizontal, -16)
+    private var requestsTitle: some View {
+        Text("NEXT LAUNCH REQUESTS")
+            .openNowOverline()
+            .foregroundStyle(theme.textMuted)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Settings → Streaming: closes the sheet and asks the shell for Settings › Stream.
+    private var streamingSettingsLink: some View {
+        Button {
+            dismiss()
+            store.pendingSettingsRoute = .stream
+        } label: {
+            Text("Settings → Streaming")
+                .font(OpenNOWFont.nunito(14, .extraBold, relativeTo: .subheadline))
+                .foregroundStyle(theme.focus)
+                .frame(minHeight: OpenNOWSpacing.hitTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open streaming settings")
+    }
+
+    private func requestRow(_ label: String, _ value: String, showsDot: Bool = false) -> some View {
+        let valueText = HStack(spacing: 6) {
+            if showsDot {
+                Circle().fill(theme.mint).frame(width: 7, height: 7)
+            }
+            Text(value)
+                .font(OpenNOWFont.nunito(15, .extraBold, relativeTo: .subheadline))
+                .foregroundStyle(theme.label)
+        }
+        let labelText = Text(label)
+            .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
+            .foregroundStyle(theme.textMuted)
+        return Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 2) { labelText; valueText }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .firstTextBaseline) {
+                    labelText
+                    Spacer(minLength: 12)
+                    valueText.multilineTextAlignment(.trailing)
                 }
             }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label), \(value)")
+    }
 
-            detailCard {
-                DisclosureGroup(isExpanded: $descriptionExpanded) {
-                    Text(summaryText ?? "No description available.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, 10)
-                } label: {
-                    Text("Description").font(.headline)
-                }
+    private var descriptionSection: some View {
+        GameDetailsDescription(text: summaryText ?? "No description available.")
+    }
+
+    @ViewBuilder
+    private var screenshots: some View {
+        if let screenshots = game.screenshotUrls, !screenshots.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Screenshots")
+                    .openNowOverline()
+                    .foregroundStyle(theme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
+                GameScreenshotGallery(urls: screenshots, inset: gutter)
+                    .padding(.horizontal, -gutter)
             }
+        }
+    }
 
-            detailCard {
-                Text("Game details").font(.headline)
+    private var detailsPanel: some View {
+        OpenNOWGlassPanel(radius: OpenNOWRadius.card, padding: 16) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Details")
+                    .openNowOverline()
+                    .foregroundStyle(theme.textMuted)
+                    .accessibilityAddTraits(.isHeader)
                 if let publisher = game.publisher { detailRow("Publisher", publisher) }
                 if let developer = game.developer { detailRow("Developer", developer) }
                 if let releaseDate = game.releaseDate { detailRow("Release", releaseDate) }
@@ -1884,6 +2132,9 @@ struct GameLaunchDetailsSheet: View {
                 if let playType = displayMetadataLabel(game.playType) { detailRow("Play type", playType) }
                 detailRow("Age rating", GFNContentRatingParser.ageBadge(from: game.contentRatings) ?? "Not rated")
                 if let tier = displayMetadataLabel(game.membershipTierLabel) { detailRow("Membership", tier) }
+                // The genre and tag chips the sheet used to show, now one row.
+                let genres = gameMetadataDisplayLabels([game.genre] + (game.tags ?? []))
+                if !genres.isEmpty { detailRow("Genres", Array(genres.prefix(6)).joined(separator: ", ")) }
                 let controls = Array(Set(launcherOptions.flatMap { $0.supportedControls ?? [] })).sorted()
                 if !controls.isEmpty {
                     detailRow("Controls", gameMetadataDisplayLabels(controls).joined(separator: ", "))
@@ -1895,186 +2146,69 @@ struct GameLaunchDetailsSheet: View {
                 if !game.capabilityBadges.isEmpty {
                     GameCapabilityBadges(labels: game.capabilityBadges)
                 }
-                if let appID = game.launchAppId ?? game.uuid {
-                    Button {
-                        UIPasteboard.general.string = appID
-                        Haptics.light()
-                    } label: {
-                        Label("Copy App ID", systemImage: "doc.on.doc")
-                    }
-                    .font(.footnote)
-                }
-            }
-
-            let externalStores = launcherOptions.compactMap { option -> (String, URL)? in
-                guard let url = option.externalStoreURL else { return nil }
-                return (storeDisplayName(option.storefront), url)
-            }.reduce(into: [(String, URL)]()) { stores, entry in
-                if !stores.contains(where: { $0.0 == entry.0 && $0.1 == entry.1 }) {
-                    stores.append(entry)
-                }
-            }
-            if !externalStores.isEmpty {
-                detailCard {
-                    Text("Stores").font(.headline)
-                    ForEach(Array(externalStores.enumerated()), id: \.offset) { entry in
-                        Link(destination: entry.element.1) {
-                            HStack {
-                                Text(entry.element.0)
-                                Spacer()
-                                Image(systemName: "arrow.up.right.square")
-                            }
-                        }
-                        .font(.subheadline.weight(.medium))
-                    }
-                }
-            }
-
-            if !launcherOptions.isEmpty {
-                detailCard {
-                    HStack {
-                        Text("Launchers").font(.headline)
-                        Spacer()
-                        if launcherOptions.count > 1 {
-                            Button("Choose") { showingLauncherPicker = true }
-                                .font(.subheadline.weight(.semibold))
-                        }
-                    }
-                    ForEach(launcherOptions) { option in
-                        Button {
-                            selectedOption = option
-                            selectedOptionChanged = true
-                        } label: {
-                            HStack(spacing: 12) {
-                                StoreGlyph(store: option.storefront)
-                                    .frame(width: 25, height: 25)
-                                    .frame(width: 38, height: 38)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(storeDisplayName(option.storefront))
-                                        .font(.subheadline.weight(.semibold))
-                                    Text(option.id == savedDefault?.id ? "Default launcher" :
-                                        option.isOwned ? "In your library" : "Available launcher")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                if selectedOption?.id == option.id {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                            .padding(10)
-                            .background(option.id == selectedOption?.id ? theme.focus.opacity(0.10) : Color.secondary.opacity(0.06),
-                                in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(selectedOption?.id == option.id ? .isSelected : [])
-                    }
-                    if let selectedOption {
-                        Button(selectedOption.id == savedDefault?.id ? "Clear default launcher" : "Set as default launcher") {
-                            store.setDefaultGameVariant(game: game,
-                                option: selectedOption.id == savedDefault?.id ? nil : selectedOption)
-                        }
-                        .font(.subheadline)
-                    }
-                }
-            }
-
-            if importedGame != nil {
-                Button(role: .destructive) {
-                    showingRemoveConfirmation = true
-                } label: {
-                    Label("Remove from Added Games", systemImage: "minus.circle")
-                }
-                .minimumHitTarget()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var ownershipCard: some View {
-        detailCard {
-            if launcherOptions.contains(where: { $0.libraryStatus != nil }) {
-                ForEach(launcherOptions.filter { $0.libraryStatus != nil }) { option in
-                    Label(
-                        "\(option.isOwned ? "Owned" : "Not owned") on \(storeDisplayName(option.storefront))",
-                        systemImage: option.isOwned ? "checkmark.circle.fill" : "circle.slash"
-                    )
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(option.isOwned ? .green : .secondary)
-                }
-            } else {
-                Label(isInLibrary ? "In your library" : "Available on GeForce NOW",
-                      systemImage: isInLibrary ? "checkmark.circle.fill" : "cloud")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(isInLibrary ? .green : .secondary)
-            }
-        }
-    }
-
-    private var actionBar: some View {
-        HStack(spacing: 10) {
-            Button { store.toggleFavorite(game) } label: {
-                Image(systemName: store.isFavorite(game) ? "heart.fill" : "heart")
-                    .font(.title3)
-                    .frame(minWidth: 46, minHeight: 46)
-            }
-            .gameDetailsActionStyle()
-            .tint(store.isFavorite(game) ? .red : theme.focus)
-            .accessibilityLabel(store.isFavorite(game) ? "Remove from favorites" : "Add to favorites")
-
-            Button(action: primaryPlay) {
-                Label(launchUnavailableMessage == nil ? "Play" : "Play unavailable", systemImage: "play.fill")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .frame(minHeight: 46)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .gameDetailsActionStyle(prominent: true)
-            .tint(theme.focus)
-            .disabled(launchUnavailableMessage != nil)
-
-            if launcherOptions.count > 1 {
-                Button { showingLauncherPicker = true } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.title3)
-                        .frame(minWidth: 46, minHeight: 46)
-                }
-                .gameDetailsActionStyle()
-                .accessibilityLabel("Choose launcher")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity)
-        .bottomSheetFooterBackground()
-    }
-
-    private func detailCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12, content: content)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(16)
-            .openNowPanelBackground(overVideo: false, reduceTransparency: reduceTransparency, radius: OpenNOWRadius.lg)
     }
 
     private func detailRow(_ label: String, _ value: String) -> some View {
         Group {
             if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: OpenNOWSpacing.xs) {
-                    Text(label).foregroundStyle(.secondary)
-                    Text(value)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label).foregroundStyle(theme.textMuted)
+                    Text(value).foregroundStyle(theme.label)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(label).foregroundStyle(.secondary)
+                    Text(label).foregroundStyle(theme.textMuted)
                     Spacer(minLength: 12)
-                    Text(value).multilineTextAlignment(.trailing)
+                    Text(value).foregroundStyle(theme.label).multilineTextAlignment(.trailing)
                 }
             }
         }
-        .font(.subheadline)
+        .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
         .accessibilityElement(children: .combine)
+    }
+
+    /// Play and Pin to Home, pinned above the home indicator.
+    private var actionBar: some View {
+        let pinned = store.isFavorite(game)
+        return HStack(spacing: 10) {
+            Button(action: primaryPlay) {
+                Label {
+                    Text(launchUnavailableMessage == nil ? "Play" : "Play Unavailable")
+                } icon: {
+                    OpenNOWIcon(.play, size: 18, relativeTo: .headline)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.openNowPrimary)
+            // Flexible on a phone, but not a full-width bar across a landscape or iPad sheet.
+            .frame(maxWidth: 480)
+            .disabled(launchUnavailableMessage != nil)
+
+            Button { store.toggleFavorite(game) } label: {
+                Label {
+                    Text(pinned ? "Remove from Home" : "Pin to Home")
+                } icon: {
+                    OpenNOWIcon(.star, size: 18).foregroundStyle(pinned ? theme.yellow : theme.label)
+                }
+            }
+            .buttonStyle(.openNowIconCircle)
+            .accessibilityLabel(pinned ? "Remove from Home" : "Pin to Home")
+        }
+        .padding(.horizontal, gutter)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        // Pinned chrome: capped like the nav pill so it never covers the page at large sizes.
+        .openNowChromeText()
+        .frame(maxWidth: 720)
+        .frame(maxWidth: .infinity)
+        .background {
+            (reduceTransparency ? theme.panel : theme.glassStrong)
+                .ignoresSafeArea(edges: [.bottom, .horizontal])
+                .overlay(alignment: .top) { Rectangle().fill(theme.seam).frame(height: 1) }
+        }
     }
 
     private func primaryPlay() {
@@ -2083,25 +2217,9 @@ struct GameLaunchDetailsSheet: View {
             return
         }
         guard launchUnavailableMessage == nil else { return }
-        if launcherOptions.count > 1, savedDefault == nil, !selectedOptionChanged {
-            showingLauncherPicker = true
-            return
-        }
-        completeLaunch(selectedOption ?? savedDefault ?? launcherOptions.first)
-    }
-
-    private func completeLaunch(_ option: GameLaunchOption?) {
         Haptics.medium()
-        onLaunch(option)
+        onLaunch(currentOption)
         dismiss()
-    }
-
-    private func displayLastPlayed(_ raw: String) -> String {
-        let parser = ISO8601DateFormatter()
-        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let date = parser.date(from: raw) ?? ISO8601DateFormatter().date(from: raw)
-        guard let date else { return raw }
-        return date.formatted(date: .abbreviated, time: .omitted)
     }
 
     private var summaryText: String? {
@@ -2122,6 +2240,168 @@ struct GameLaunchDetailsSheet: View {
             set: { if !$0 { launchAlertMessage = nil } }
         )
     }
+}
+
+/// On iPad the default form sheet is under 600 pt wide, too narrow for the two columns (§6.4);
+/// page sizing gives the sheet room for them. iPhone sheets are unaffected.
+private struct GameDetailsPageSizing: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) {
+            content.presentationSizing(.page)
+        } else {
+            content
+        }
+    }
+}
+
+/// A PLAY ON chip: store mark, store name and its ownership line, with a check when it is the
+/// launcher Play will use.
+private struct GameDetailsPlayOnChip: View {
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.colorScheme) private var colorScheme
+    let option: GameLaunchOption
+    let ownership: GameDetailsOwnership?
+    let isSelected: Bool
+    let isDefault: Bool
+    let action: () -> Void
+
+    private var ownedInk: Color { colorScheme == .light ? theme.successText : theme.mint }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                StoreGlyph(store: option.storefront)
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(storeDisplayName(option.storefront))
+                        .font(OpenNOWFont.nunito(15, .black, relativeTo: .subheadline))
+                        .foregroundStyle(theme.label)
+                    if let ownership {
+                        Text(ownership.label)
+                            .font(OpenNOWFont.nunito(12, .bold, relativeTo: .caption))
+                            .foregroundStyle(ownership == .owned ? ownedInk : theme.textMuted)
+                    }
+                }
+                if isSelected {
+                    OpenNOWIcon(.check, size: 16, relativeTo: .subheadline)
+                        .foregroundStyle(ownedInk)
+                }
+            }
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(OpenNOWChipStyle(isSelected: isSelected))
+        .accessibilityLabel(storeDisplayName(option.storefront))
+        .accessibilityValue([ownership?.label, isDefault ? "Default launcher" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// LAST PLAYED, then HOURS and SESSIONS under ON THIS DEVICE. Draws nothing without facts.
+private struct GameDetailsFactsView: View {
+    @Environment(\.openNowTheme) private var theme
+    @ObservedObject var history: StreamSessionHistoryStore
+    let game: CloudGame
+
+    var body: some View {
+        let facts = GameDetailsFacts(game: game, localRecords: history.records(forGameTitle: game.title))
+        if !facts.isEmpty {
+            OpenNOWGlassPanel(radius: OpenNOWRadius.panel, padding: 14) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .bottom, spacing: 16) { cells(facts, divided: true) }
+                    VStack(alignment: .leading, spacing: 12) { cells(facts, divided: false) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func cells(_ facts: GameDetailsFacts, divided: Bool) -> some View {
+        if let lastPlayed = facts.lastPlayed {
+            fact("Last played", lastPlayed)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Last played, \(lastPlayed)")
+        }
+        if facts.lastPlayed != nil, facts.showsLocalHistory, divided {
+            Rectangle().fill(theme.seamSoft).frame(width: 1, height: 44)
+        }
+        if let hours = facts.localHours, let sessions = facts.localSessions {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("On this device")
+                    .openNowOverline()
+                    .foregroundStyle(theme.textMuted)
+                HStack(alignment: .bottom, spacing: 16) {
+                    fact("Hours", hours)
+                    fact("Sessions", sessions.formatted())
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("On this device, \(hours) hours, \(sessions) \(sessions == 1 ? "session" : "sessions")")
+        }
+    }
+
+    private func fact(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .openNowOverline()
+                .foregroundStyle(theme.textMuted)
+            Text(value)
+                .font(OpenNOWFont.nunito(19, .black, relativeTo: .title3))
+                .foregroundStyle(theme.label)
+                .openNowNumeric()
+        }
+        .fixedSize()
+    }
+}
+
+/// The description, collapsed to three lines with "More" when it is longer than that.
+private struct GameDetailsDescription: View {
+    @Environment(\.openNowTheme) private var theme
+    let text: String
+    @State private var expanded = false
+    @State private var truncated = false
+
+    private var font: Font { OpenNOWFont.nunito(16, .semiBold, relativeTo: .body) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(text)
+                .font(font)
+                .foregroundStyle(theme.textMuted)
+                .lineLimit(expanded ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    // The full text, measured at the same width, says whether three lines cut it.
+                    GeometryReader { limited in
+                        Text(text)
+                            .font(font)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .hidden()
+                            .background {
+                                GeometryReader { full in
+                                    Color.clear.preference(key: GameDetailsTruncationKey.self,
+                                                           value: full.size.height > limited.size.height + 1)
+                                }
+                            }
+                    }
+                }
+                .onPreferenceChange(GameDetailsTruncationKey.self) { if !expanded { truncated = $0 } }
+            if truncated {
+                Button(expanded ? "Less" : "More") { expanded.toggle() }
+                    .font(OpenNOWFont.nunito(15, .extraBold, relativeTo: .subheadline))
+                    .foregroundStyle(theme.label)
+                    .frame(minHeight: OpenNOWSpacing.hitTarget)
+                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Show less description" : "Show full description")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct GameDetailsTruncationKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 struct GameLauncherSelectionSheet: View {

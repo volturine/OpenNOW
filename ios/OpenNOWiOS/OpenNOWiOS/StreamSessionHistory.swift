@@ -101,6 +101,11 @@ final class StreamSessionHistoryStore: ObservableObject {
         if force || record.updatedAt.timeIntervalSince(lastPersistedAt) >= 30 { persist() }
     }
 
+    /// This device's sessions of one game, newest first. Read-only; titles match ignoring case.
+    func records(forGameTitle title: String) -> [StreamSessionRecord] {
+        records.filter { $0.gameTitle.caseInsensitiveCompare(title) == .orderedSame }
+    }
+
     func delete(at offsets: IndexSet) {
         for index in offsets.sorted(by: >) where records.indices.contains(index) { records.remove(at: index) }
         persist()
