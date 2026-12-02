@@ -546,15 +546,16 @@ enum NativeStreamKeyboardMapper {
     private static let scanCodesByVirtualKey = Dictionary(
         mappingByKey.values.map { ($0.virtualKey, $0.scanCode) }, uniquingKeysWith: min)
 
+    /// Command is sent as Ctrl and Control as the Windows key, as the Mac desktop app does.
     static func modifiers(for keyboardInput: GCKeyboardInput, changedKey: GCKeyCode, pressed: Bool) -> UInt16 {
-        var flags: UInt16 = 0
-        if isPressed(.leftShift, or: .rightShift, in: keyboardInput, changedKey: changedKey, pressed: pressed) { flags |= 0x01 }
-        if isPressed(.leftControl, or: .rightControl, in: keyboardInput, changedKey: changedKey, pressed: pressed) { flags |= 0x02 }
-        if isPressed(.leftAlt, or: .rightAlt, in: keyboardInput, changedKey: changedKey, pressed: pressed) { flags |= 0x04 }
-        if isPressed(.leftGUI, or: .rightGUI, in: keyboardInput, changedKey: changedKey, pressed: pressed) { flags |= 0x08 }
-        if isKeyPressed(.capsLock, in: keyboardInput, changedKey: changedKey, pressed: pressed) { flags |= 0x10 }
-        if isKeyPressed(.keypadNumLock, in: keyboardInput, changedKey: changedKey, pressed: pressed) { flags |= 0x20 }
-        return flags
+        NativeStreamKeyboardModifiers.flags(
+            shift: isPressed(.leftShift, or: .rightShift, in: keyboardInput, changedKey: changedKey, pressed: pressed),
+            control: isPressed(.leftControl, or: .rightControl, in: keyboardInput, changedKey: changedKey, pressed: pressed),
+            option: isPressed(.leftAlt, or: .rightAlt, in: keyboardInput, changedKey: changedKey, pressed: pressed),
+            command: isPressed(.leftGUI, or: .rightGUI, in: keyboardInput, changedKey: changedKey, pressed: pressed),
+            capsLock: isKeyPressed(.capsLock, in: keyboardInput, changedKey: changedKey, pressed: pressed),
+            numLock: isKeyPressed(.keypadNumLock, in: keyboardInput, changedKey: changedKey, pressed: pressed)
+        )
     }
 
     private static func isPressed(
@@ -656,14 +657,15 @@ enum NativeStreamKeyboardMapper {
         .leftArrow: .init(virtualKey: 0x25, scanCode: 0xe04b),
         .downArrow: .init(virtualKey: 0x28, scanCode: 0xe050),
         .upArrow: .init(virtualKey: 0x26, scanCode: 0xe048),
-        .leftControl: .init(virtualKey: 0xa2, scanCode: 0x001d),
+        // Command is Ctrl and Control is the Windows key, as in the Mac desktop app.
+        .leftControl: .init(virtualKey: 0x5b, scanCode: 0xe05b),
         .leftShift: .init(virtualKey: 0xa0, scanCode: 0x002a),
         .leftAlt: .init(virtualKey: 0xa4, scanCode: 0x0038),
-        .leftGUI: .init(virtualKey: 0x5b, scanCode: 0xe05b),
-        .rightControl: .init(virtualKey: 0xa3, scanCode: 0xe01d),
+        .leftGUI: .init(virtualKey: 0xa2, scanCode: 0x001d),
+        .rightControl: .init(virtualKey: 0x5c, scanCode: 0xe05c),
         .rightShift: .init(virtualKey: 0xa1, scanCode: 0x0036),
         .rightAlt: .init(virtualKey: 0xa5, scanCode: 0xe038),
-        .rightGUI: .init(virtualKey: 0x5c, scanCode: 0xe05c),
+        .rightGUI: .init(virtualKey: 0xa3, scanCode: 0xe01d),
         .keypadEnter: .init(virtualKey: 0x0d, scanCode: 0xe01c),
         .application: .init(virtualKey: 0x5d, scanCode: 0xe05d)
     ]
@@ -763,6 +765,15 @@ final class NativeStreamInputBridge {
 
     private let encoder = NativeStreamInputEncoder()
     private var keyboard: GCKeyboard?
+    private var hostModifiers = NativeStreamHostModifierState()
+    private var hardwarePasteKey = NativeStreamPasteKeyFilter()
+
+    /// "Paste Into Games", as the stream has it now.
+    var keyboardPasteEnabled = false
+    /// Whether the stream surface has keyboard focus, rather than a text field over it.
+    var streamSurfaceFocused = false
+    /// Whether Cmd+V on a hardware keyboard pastes the clipboard instead of going to the game.
+    var pastesOnCommandV: Bool { keyboardPasteEnabled && streamSurfaceFocused }
     private var mice: [GCMouse] = []
     private var hardwareMouseEventCount = 0
     private var lastHardwareMouseEventAt: Date?
@@ -1141,10 +1152,29 @@ final class NativeStreamInputBridge {
     }
 
     func sendKey(mapping: NativeStreamKeyboardMapping, pressed: Bool, modifiers: UInt16) {
+        guard hostModifiers.forwards(virtualKey: mapping.virtualKey, pressed: pressed) else { return }
         let data = pressed
             ? encoder.encodeKeyDown(mapping: mapping, modifiers: modifiers)
             : encoder.encodeKeyUp(mapping: mapping, modifiers: modifiers)
         sink?.sendReliableInput(data)
+    }
+
+    /// Lets go of every modifier the host believes is held, before a paste is typed, so the
+    /// game does not see Ctrl held under the text. Their physical releases are not sent again.
+    func releaseHeldModifiersForPaste() {
+        for virtualKey in hostModifiers.releaseForPaste() {
+            sink?.sendReliableInput(encoder.encodeKeyUp(
+                mapping: NativeStreamKeyboardMapper.mapping(forVirtualKey: virtualKey), modifiers: 0))
+        }
+    }
+
+    /// A key from the GameController keyboard. Both it and the stream surface's UIKit presses
+    /// reach the host, as before; the V of a Cmd+V that pastes is held back on both.
+    func handleHardwareKey(_ keyCode: GCKeyCode, pressed: Bool, modifiers: UInt16) {
+        guard let mapping = NativeStreamKeyboardMapper.mapping(for: keyCode),
+              hardwarePasteKey.forwards(virtualKey: mapping.virtualKey, modifiers: modifiers,
+                                        pressed: pressed, pasting: pastesOnCommandV) else { return }
+        sendKey(mapping: mapping, pressed: pressed, modifiers: modifiers)
     }
 
     /// Select all, then delete. This mirrors the Android stream keyboard's Clear action and uses
@@ -1423,16 +1453,13 @@ final class NativeStreamInputBridge {
         keyboard?.keyboardInput?.keyChangedHandler = nil
         keyboard = nextKeyboard
         keyboard?.keyboardInput?.keyChangedHandler = { [weak self] keyboardInput, _, keyCode, pressed in
-            guard let self, let mapping = NativeStreamKeyboardMapper.mapping(for: keyCode) else { return }
+            guard let self else { return }
             let modifiers = NativeStreamKeyboardMapper.modifiers(
                 for: keyboardInput,
                 changedKey: keyCode,
                 pressed: pressed
             )
-            let data = pressed
-                ? self.encoder.encodeKeyDown(mapping: mapping, modifiers: modifiers)
-                : self.encoder.encodeKeyUp(mapping: mapping, modifiers: modifiers)
-            self.sink?.sendReliableInput(data)
+            self.handleHardwareKey(keyCode, pressed: pressed, modifiers: modifiers)
         }
     }
 
@@ -2223,6 +2250,10 @@ final class NativeStreamInputBridge {
     func sendNativeTouch(_ records: [NativeTouchRecord]) -> Bool { false }
     func sendMouseButton(_ button: Int, pressed: Bool) {}
     func sendKey(mapping: NativeStreamKeyboardMapping, pressed: Bool, modifiers: UInt16) {}
+    var keyboardPasteEnabled = false
+    var streamSurfaceFocused = false
+    var pastesOnCommandV: Bool { false }
+    func releaseHeldModifiersForPaste() {}
     func clearRemoteText() {}
     func sendMouseWheel(delta: Int) {}
     func sendHardwareMouseWheel(delta: Int) {}

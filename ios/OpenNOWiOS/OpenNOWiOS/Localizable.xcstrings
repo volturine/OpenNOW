@@ -2191,7 +2191,7 @@
     "Theme, light or dark, accent, and background" : {
 
     },
-    "These defaults apply to new sessions. Paste sends your clipboard to the game as typed text. The keyboard layout has to match the one the game expects, not the one on your device. Clear in the stream keyboard selects all text in the focused game field and deletes it." : {
+    "These defaults apply to new sessions. Paste sends your clipboard to the game as typed text; on a hardware keyboard, Cmd+V on the stream pastes it too. In games, Command works as Ctrl and Control as the Windows key. The keyboard layout has to match the one the game expects, not the one on your device. Clear in the stream keyboard selects all text in the focused game field and deletes it." : {
 
     },
     "These scale whichever layout is in use, on top of its own settings. A layout does not know how fast a game moves its pointer, so set these to taste, or to match how the same layout feels in Steam. Stick Dead Zone is how far a stick must move before it counts, whether it steers, moves the pointer or scrolls; raise it if a stick drifts. For flick stick, raise or lower the full turn until pushing the stick straight back turns the view exactly halfway round." : {
