@@ -797,8 +797,24 @@ sent as the gamepad control of the same name; what else has no meaning outside S
 listed after import. The engine is the one the iOS client uses, ported with its tests:
 `^opennow-steaminput-tests$` covers the file format and the engine, and
 `^opennow-controllermapping-tests$` a pad driven by an imported layout, its calibration,
-dead zones, per-game choice and action-set changes. Searching Steam for layouts exists
-only in the iOS client so far.
+dead zones, per-game choice and action-set changes.
+
+**Find layouts for a game**, in Settings → Controls and on the stream's Controllers page,
+searches Steam's community layouts the way the iOS client does. Steam answers these
+searches only with a Steam Web API key, which any Steam account can create for free; the
+key is kept by the core in the OS credential store (Keychain, Credential Manager or Secret
+Service, or in memory until OpenNOW closes when that store is unavailable), is never
+written to the settings file, and is sent only to Steam. A search asks for the public
+layouts filed under the game's name, for games that are not on Steam, and under the first
+two Steam games the store finds for that name, best first and without repeats; **Made
+for** narrows them to the Steam Controller or the Steam Deck, and words narrow them by
+name. Each result names the pad it was made for, how many people use it and what it uses,
+flags layouts built on the game's own Steam Input actions, and imports like a Workshop ID.
+Imported from the stream page, a layout becomes the selected pad's layout **For <game>**.
+`^opennow-steamlayoutsearch-tests$` covers the requests and the reading of Steam's answers
+against a fake network, `^opennow-steamlayoutlibrary-tests$` the import, and
+`qml-steam-layout-search` and `qml-steam-layout-search-stream` both screens; no test reaches
+Steam.
 
 **Edit controls** on an imported layout's row in Settings → Controls lists what every
 control does as published, action set by action set and layer by layer: how each source

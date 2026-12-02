@@ -49,8 +49,9 @@ FocusScope {
     readonly property bool layoutActive: selectedLayout !== ""
     readonly property var layoutEntry: steamLayouts.find(layout => layout.id === selectedLayout) || null
     readonly property var layoutNotes: layoutEntry && layoutEntry.notes ? layoutEntry.notes : []
-    readonly property bool layoutCapable: selectedPad !== null && selectedPad.acceptsLayouts !== false
-        && steamLayouts.length > 0
+    readonly property bool layoutsAllowed: selectedPad !== null && selectedPad.acceptsLayouts !== false
+    readonly property bool layoutCapable: layoutsAllowed && steamLayouts.length > 0
+    property bool findingLayouts: false
     // A layout decides everything the pad sends, so the pad's own bindings are not offered while one is set.
     readonly property bool editable: !layoutActive
     readonly property var visibleBindings: selectedPad && editable
@@ -227,6 +228,19 @@ FocusScope {
             layouts[gameKey] = value
         writePad(selectedPad, {gameLayouts: Object.keys(layouts).length > 0 ? layouts : undefined})
     }
+    // A layout imported from the search is put to use on this pad: for the game being streamed
+    // when there is one, else for every game.
+    function useImportedLayout(id) {
+        if (!selectedPad) return
+        if (gameKey !== "")
+            writeGameLayout(id)
+        else
+            writePad(selectedPad, {layout: id})
+    }
+    function layoutSearchControls() {
+        const search = layoutSearch.item
+        return layoutSearchBlock.visible ? [findLayoutsButton].concat(findingLayouts && search ? search.controls : []) : []
+    }
     function padModeOptions() {
         return [
             {value: "", label: qsTr("Off")},
@@ -286,7 +300,7 @@ FocusScope {
 
     readonly property var focusItems: selectedPad
         ? [backButton, padTabs, leftTune.control, rightTune.control, vibrationTune.control, testButton]
-            .concat(customiseControls(), [playerOneRow, resetButton, applyButton])
+            .concat(customiseControls(), layoutSearchControls(), [playerOneRow, resetButton, applyButton])
         : [backButton, globalLeftTune.control, globalRightTune.control, globalVibrationTune.control]
     property var focusFollowed: []
     function followFocus(item) {
@@ -1231,6 +1245,66 @@ FocusScope {
                     step: 10
                     value: Number(root.selectedProfile.rightPadSensitivity ?? 100)
                     onCommitted: value => root.writePad(root.selectedPad, {rightPadSensitivity: value})
+                }
+            }
+
+            Column {
+                id: layoutSearchBlock
+                objectName: "controllerLayoutSearch"
+                visible: root.layoutsAllowed
+                width: parent.width
+                spacing: 10
+                DesktopStreamDrawerButton {
+                    id: findLayoutsButton
+                    objectName: "controllerFindLayouts"
+                    width: parent.width
+                    height: 58
+                    text: root.gameTitle !== "" ? qsTr("Find layouts for %1").arg(root.gameTitle) : qsTr("Find layouts for a game")
+                    description: qsTr("Search Steam's community layouts and use one on this pad")
+                    Accessible.checkable: true
+                    Accessible.checked: root.findingLayouts
+                    onClicked: root.findingLayouts = !root.findingLayouts
+                    Column {
+                        x: 14; anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - 60
+                        spacing: 2
+                        Text {
+                            width: parent.width
+                            text: findLayoutsButton.text
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: DesktopTokens.textHigh
+                            font.family: DesktopTokens.bodyFont; font.pixelSize: 13; font.weight: Font.Bold
+                        }
+                        Text {
+                            width: parent.width
+                            text: findLayoutsButton.description
+                            color: DesktopTokens.textMuted
+                            font.family: DesktopTokens.bodyFont; font.pixelSize: 11; font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+                    }
+                    Text {
+                        anchors.right: parent.right; anchors.rightMargin: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "›"
+                        rotation: root.findingLayouts ? 90 : 0
+                        color: DesktopTokens.textMuted
+                        font.family: DesktopTokens.bodyFont; font.pixelSize: 20; font.weight: Font.Bold
+                    }
+                }
+                DesktopSettingsDisclosure {
+                    id: layoutSearch
+                    objectName: "controllerLayoutSearchDisclosure"
+                    width: parent.width
+                    expanded: root.findingLayouts
+                    sourceComponent: DesktopSteamLayoutSearch {
+                        width: layoutSearchBlock.width
+                        compact: true
+                        assignsImports: true
+                        initialGame: root.gameTitle
+                        onImported: id => root.useImportedLayout(id)
+                    }
                 }
             }
 

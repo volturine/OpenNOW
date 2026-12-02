@@ -77,9 +77,9 @@ below. Problems that also happen in upstream builds are best reported upstream.
 **Desktop app**
 
 - Custom pad controls (back paddles, extra buttons, trackpads and gyro) and imported
-  Steam Input layouts, with per-game layouts, calibration and per-control re-binding.
-  The second-generation Steam Controller works over USB or Valve's wireless receiver
-  through SDL 3.4.
+  Steam Input layouts, found by searching Steam or by link, with per-game layouts,
+  calibration and per-control re-binding. The second-generation Steam Controller works
+  over USB or Valve's wireless receiver through SDL 3.4.
 - Audio and decoder recovery fixes carried over from the iOS work.
 
 ## Get OpenNOW

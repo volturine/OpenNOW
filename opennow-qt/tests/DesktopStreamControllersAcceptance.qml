@@ -459,7 +459,11 @@ QtObject {
                 press(Qt.Key_Tab)
                 return false
             }
-            check(need("controllerPlayerOne").activeFocus, "Tab after the customise rows reaches Player 1")
+            check(need("controllerFindLayouts").activeFocus, "Tab after the customise rows reaches Find layouts")
+            press(Qt.Key_Tab)
+        },
+        function() {
+            check(need("controllerPlayerOne").activeFocus, "Tab after Find layouts reaches Player 1")
         },
         function() {
             check(!need("controllerLayout").visible, "no imported layouts means no Layout row")

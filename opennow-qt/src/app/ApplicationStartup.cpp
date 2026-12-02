@@ -3,10 +3,12 @@
 #include "app/platform/GraphicsDeviceSelection.h"
 #include "app/platform/WindowTheme.h"
 #include "acceptance/AcceptanceSession.h"
+#include "acceptance/FixtureNetwork.h"
 #include "app/ApplicationStartup.h"
 #include "app/platform/MacAwdlController.h"
 #include "input/ControllerInput.h"
 #include "input/SteamLayoutLibrary.h"
+#include "input/SteamLayoutSearch.h"
 #include "core/CoreClient.h"
 #include "input/InputModeTracker.h"
 #include "input/SonySnapshotWire.h"
@@ -25,6 +27,7 @@
 #include "media/ThumbnailGenerator.h"
 
 #include <limits>
+#include <memory>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QElapsedTimer>
@@ -211,9 +214,15 @@ static int runApplicationSession(int argc, char *argv[], QString &restartExecuta
     FileOpenFilter fileOpenFilter(&controller);
     application.installEventFilter(&fileOpenFilter);
     ControllerInput controllerInput;
-    // Acceptance runs must not depend on the layouts this machine's player imported.
-    SteamLayoutLibrary steamLayouts(nullptr, arguments.contains(u"--smoke-test"_s)
-        ? QDir::tempPath() + u"/opennow-smoke-layouts-%1"_s.arg(QCoreApplication::applicationPid()) : QString());
+    // Acceptance runs must not depend on the layouts this machine's player imported, and never
+    // reach Steam: its endpoints are served from fixtures, and every other address is refused.
+    const bool smokeTest = arguments.contains(u"--smoke-test"_s);
+    std::unique_ptr<FixtureNetwork> fixtureNetwork;
+    if (smokeTest) fixtureNetwork = std::make_unique<FixtureNetwork>(FixtureNetwork::steamFixtures());
+    SteamLayoutLibrary steamLayouts(nullptr, smokeTest
+        ? QDir::tempPath() + u"/opennow-smoke-layouts-%1"_s.arg(QCoreApplication::applicationPid()) : QString(),
+        fixtureNetwork.get());
+    SteamLayoutSearch steamLayoutSearch(nullptr, fixtureNetwork.get());
     controllerInput.setLayoutProvider([&steamLayouts](const QString &id) { return steamLayouts.config(id); });
     QObject::connect(&steamLayouts, &SteamLayoutLibrary::layoutsChanged,
                      &controllerInput, &ControllerInput::reloadLayouts);
@@ -396,6 +405,7 @@ static int runApplicationSession(int argc, char *argv[], QString &restartExecuta
     engine.rootContext()->setContextProperty(u"AppController"_s, &controller);
     engine.rootContext()->setContextProperty(u"ControllerInput"_s, &controllerInput);
     engine.rootContext()->setContextProperty(u"SteamLayouts"_s, &steamLayouts);
+    engine.rootContext()->setContextProperty(u"SteamLayoutSearch"_s, &steamLayoutSearch);
     engine.rootContext()->setContextProperty(u"ThumbnailGenerator"_s, &thumbnailGenerator);
     engine.rootContext()->setContextProperty(u"I18n"_s, &localization);
     engine.rootContext()->setContextProperty(u"CoreClient"_s, &coreClient);

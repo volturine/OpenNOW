@@ -73,6 +73,8 @@ qt_add_executable(opennow-qt
     src/acceptance/AcceptanceSession.cpp
     src/acceptance/AcceptanceSession.h
     src/acceptance/AcceptanceCoreClient.h
+    src/acceptance/FixtureNetwork.cpp
+    src/acceptance/FixtureNetwork.h
     src/acceptance/MotionAcceptance.cpp
     src/acceptance/MotionAcceptance.h
     src/acceptance/SmokeAcceptance.cpp
@@ -104,6 +106,8 @@ qt_add_executable(opennow-qt
     src/input/ControllerMapping.h
     src/input/SteamLayoutLibrary.cpp
     src/input/SteamLayoutLibrary.h
+    src/input/SteamLayoutSearch.cpp
+    src/input/SteamLayoutSearch.h
     src/input/SdlDeviceClaim.h
     src/input/SonySnapshotWire.h
     src/input/InputModeTracker.cpp

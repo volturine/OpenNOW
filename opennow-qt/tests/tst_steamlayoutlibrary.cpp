@@ -1,9 +1,11 @@
+#include "acceptance/FixtureNetwork.h"
 #include "input/SteamLayoutLibrary.h"
 
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QUrlQuery>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -97,6 +99,37 @@ QVariantMap firstBinding(const QVariantMap &input, int activator = 0)
     const auto bindings = activators.at(activator).toMap().value(QStringLiteral("bindings")).toList();
     return bindings.isEmpty() ? QVariantMap() : bindings.first().toMap();
 }
+
+// Steam's file details service and its download host, answering one layout ID.
+struct FakeWorkshop {
+    QString id = QStringLiteral("2866090215");
+    int result = 1;
+    int app = 241100;
+    QString fileUrl = QStringLiteral("https://cloud-3.steamusercontent.com/ugc/2866090215/layout");
+    QByteArray file = layoutText.toUtf8();
+    bool detailsDown = false;
+
+    FixtureNetwork::Handler handler()
+    {
+        return [this](const FixtureNetwork::Request &request) -> std::optional<FixtureNetwork::Response> {
+            if (request.url == QUrl(QStringLiteral("https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/"))) {
+                if (detailsDown) return std::nullopt;
+                const auto asked = QUrlQuery(QString::fromUtf8(request.body)).queryItemValue(QStringLiteral("publishedfileids[0]"));
+                QJsonObject details{{QStringLiteral("result"), asked == id ? result : 9}, {QStringLiteral("publishedfileid"), asked}};
+                if (asked == id) {
+                    details.insert(QStringLiteral("consumer_app_id"), app);
+                    details.insert(QStringLiteral("title"), QStringLiteral("Workshop Title"));
+                    details.insert(QStringLiteral("file_url"), fileUrl);
+                }
+                return FixtureNetwork::Response{200, QJsonDocument(QJsonObject{{QStringLiteral("response"), QJsonObject{
+                    {QStringLiteral("publishedfiledetails"), QJsonArray{details}}}}}).toJson()};
+            }
+            if (request.url == QUrl(fileUrl) && request.url.host().endsWith(QStringLiteral("steamusercontent.com")))
+                return FixtureNetwork::Response{200, file};
+            return std::nullopt;
+        };
+    }
+};
 }
 
 using Source = SteamInput::Config::Source;
@@ -398,6 +431,110 @@ private slots:
         index.write(R"([{"id":"../../outside","title":"Escapes"},{"id":"7b1f0c9e-3f5d-4a52-9f0c-0d6a4f6a1c11","title":"Gone"}])");
         index.close();
         QVERIFY(SteamLayoutLibrary(nullptr, directory.path()).layouts().isEmpty());
+    }
+
+    void aSteamLayoutIsFetchedByItsDetailsThenItsFile()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        FakeWorkshop workshop;
+        FixtureNetwork network(workshop.handler());
+        SteamLayoutLibrary library(nullptr, directory.path(), &network);
+        QSignalSpy importing(&library, &SteamLayoutLibrary::importingChanged);
+        QSignalSpy imported(&library, &SteamLayoutLibrary::layoutImported);
+        library.importFromSteam(QStringLiteral("https://steamcommunity.com/sharedfiles/filedetails/?id=2866090215"));
+        QVERIFY(library.importing());
+        // A second import while one runs asks for nothing.
+        library.importFromSteam(QStringLiteral("2866090216"));
+        QTRY_COMPARE(imported.size(), 1);
+        QVERIFY(!library.importing());
+        QCOMPARE(importing.size(), 2);
+        const auto &requests = network.requests();
+        QCOMPARE(requests.size(), 2);
+        QCOMPARE(requests.at(0).operation, QNetworkAccessManager::PostOperation);
+        QCOMPARE(requests.at(0).url.host(), QStringLiteral("api.steampowered.com"));
+        QCOMPARE(requests.at(0).body, QByteArrayLiteral("itemcount=1&publishedfileids[0]=2866090215"));
+        QCOMPARE(requests.at(1).operation, QNetworkAccessManager::GetOperation);
+        QCOMPARE(requests.at(1).url, QUrl(workshop.fileUrl));
+        for (const auto &request : requests) QCOMPARE(request.transferTimeout, 20'000);
+        const auto layouts = library.layouts();
+        QCOMPARE(layouts.size(), 1);
+        const auto entry = layouts.first().toMap();
+        QCOMPARE(entry.value(QStringLiteral("workshopId")).toString(), QStringLiteral("2866090215"));
+        QCOMPARE(entry.value(QStringLiteral("title")).toString(), QStringLiteral("Library Layout"));
+        QCOMPARE(imported.first().first().toString(), entry.value(QStringLiteral("id")).toString());
+        QVERIFY(library.message().startsWith(QStringLiteral("Imported Library Layout.")));
+
+        // Importing it again replaces the copy instead of adding one.
+        library.importFromSteam(QStringLiteral("2866090215"));
+        QTRY_COMPARE(imported.size(), 2);
+        QCOMPARE(library.layouts().size(), 1);
+        QCOMPARE(imported.last().first().toString(), entry.value(QStringLiteral("id")).toString());
+    }
+
+    void onlySteamsOwnLayoutDownloadsAreFetched_data()
+    {
+        QTest::addColumn<int>("result");
+        QTest::addColumn<int>("app");
+        QTest::addColumn<QString>("fileUrl");
+        QTest::addColumn<QString>("message");
+        const auto missing = QStringLiteral("Steam has no public layout with that ID.");
+        QTest::newRow("not published") << 9 << 241100 << QStringLiteral("https://cloud-3.steamusercontent.com/ugc/1") << missing;
+        QTest::newRow("another host") << 1 << 241100 << QStringLiteral("https://example.com/ugc/steamusercontent.com") << missing;
+        QTest::newRow("plain http") << 1 << 241100 << QStringLiteral("http://cloud-3.steamusercontent.com/ugc/1") << missing;
+        QTest::newRow("look-alike host") << 1 << 241100 << QStringLiteral("https://steamusercontent.com.example.com/ugc/1") << missing;
+        QTest::newRow("another app's file") << 1 << 620 << QStringLiteral("https://cloud-3.steamusercontent.com/ugc/1")
+                                            << QStringLiteral("That file is not a Steam Input layout.");
+    }
+
+    void onlySteamsOwnLayoutDownloadsAreFetched()
+    {
+        QFETCH(int, result);
+        QFETCH(int, app);
+        QFETCH(QString, fileUrl);
+        QFETCH(QString, message);
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        FakeWorkshop workshop;
+        workshop.result = result;
+        workshop.app = app;
+        workshop.fileUrl = fileUrl;
+        FixtureNetwork network(workshop.handler());
+        SteamLayoutLibrary library(nullptr, directory.path(), &network);
+        library.importFromSteam(QStringLiteral("2866090215"));
+        QTRY_VERIFY(!library.importing());
+        QCOMPARE(library.message(), message);
+        QCOMPARE(network.requests().size(), 1);
+        QVERIFY(library.layouts().isEmpty());
+    }
+
+    void failedOrOversizedDownloadsImportNothing()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        FakeWorkshop workshop;
+        workshop.detailsDown = true;
+        FixtureNetwork network(workshop.handler());
+        SteamLayoutLibrary library(nullptr, directory.path(), &network);
+        library.importFromSteam(QStringLiteral("2866090215"));
+        QTRY_VERIFY(!library.importing());
+        QVERIFY(library.message().startsWith(QStringLiteral("Steam could not be reached: ")));
+        QCOMPARE(network.requests().size(), 1);
+
+        // A file larger than any layout is dropped as it arrives.
+        workshop.detailsDown = false;
+        workshop.file = QByteArray(SteamLayoutLibrary::maximumFileBytes + 1, ' ');
+        library.importFromSteam(QStringLiteral("2866090215"));
+        QTRY_VERIFY(!library.importing());
+        QCOMPARE(network.requests().size(), 3);
+        QVERIFY(library.message().startsWith(QStringLiteral("Steam could not be reached: ")));
+        QVERIFY(library.layouts().isEmpty());
+
+        // A reference without an ID asks for nothing.
+        library.importFromSteam(QStringLiteral("no numbers here"));
+        QVERIFY(!library.importing());
+        QCOMPARE(library.message(), QStringLiteral("That does not contain a Steam layout link or ID."));
+        QCOMPARE(network.requests().size(), 3);
     }
 };
 

@@ -604,6 +604,7 @@ and artwork only near the viewport, using the section's local category ID
 - `social.capabilities.get`
 - `discord.activity.sync`, `discord.activity.clear`
 - `feedback.submit`, `bug_report.submit`, `bug_report.incident`, `analytics.track`
+- `steam.webApiKey.get`, `steam.webApiKey.set`
 
 ### Session ad report snapshot identity
 
@@ -1659,6 +1660,15 @@ pointer, gyro and scroll output of whichever imported layout a pad runs, and
 `steamInputFlickTurn` (integer 500–20000, default 4000) is how far the pointer travels for
 one full flick-stick turn. Out-of-range values are clamped and other values reset to the
 default. They apply live in Qt.
+
+The Steam Web API key that Qt's search for community controller layouts sends to Steam is
+kept by the core. `steam.webApiKey.get` returns `{key, storage}`, where `storage` is
+`secure-store` (the OS credential store, service `app.opennow.steam-web-api`), `memory` (the
+store could not take it, so it lasts until the core exits), `none`, or `unavailable` (the store
+could not be read; `key` is then empty). `steam.webApiKey.set` takes `{key}`, trims it and
+returns `{storage}`; an empty key removes it, and anything other than up to 128 printable ASCII
+characters without spaces is refused with `invalid_params`. The key is never written to
+`settings.json`, logs or diagnostics, and the core itself makes no Steam request.
 
 Provider discovery falls back to NVIDIA's
 default service when discovery is unavailable. Device-login tokens are stored

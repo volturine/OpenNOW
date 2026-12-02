@@ -90,6 +90,49 @@ fn protocol_six_shells_receive_allocation_settlement_capability() {
     }
 }
 
+// The key's store is the machine's own credential store, so only a request refused before it is
+// reached is sent here; the store itself is covered by the module's tests.
+#[test]
+fn steam_web_api_key_requests_reach_the_core_and_malformed_keys_are_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_opennow-core"))
+        .arg("--data-dir")
+        .arg(directory.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let stdin = child.stdin.as_mut().unwrap();
+    for request in [
+        json!({"type":"request","id":"hello","method":"core.hello",
+            "params":{"protocolVersion":6,"shell":"qt"}}),
+        json!({"type":"request","id":"key","method":"steam.webApiKey.set",
+            "params":{"key":"not a key"}}),
+    ] {
+        writeln!(stdin, "{request}").unwrap();
+    }
+    let stdout = child.stdout.take().unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let value: Value = serde_json::from_str(&line).unwrap();
+            if value["id"] == "key" {
+                let _ = sender.send(value);
+                break;
+            }
+        }
+    });
+    let response = receiver.recv_timeout(Duration::from_secs(10));
+    let _ = child.kill();
+    child.wait().unwrap();
+    reader.join().unwrap();
+    let response = response.expect("the key request was not answered");
+    assert_eq!(response["ok"], false);
+    assert_eq!(response["error"]["code"], "invalid_params");
+}
+
 #[test]
 fn writable_cores_exclusively_own_the_resolved_profile_until_exit() {
     let unique = SystemTime::now()

@@ -9,6 +9,7 @@ DesktopSettingsPanel {
     objectName: "desktopControllerBehaviorSettings"
     required property real availableWidth
     required property var settingsScreen
+    property bool findingLayouts: false
 
     function controllerGlyph(controller) {
         return controller && (controller.family === "playstation" || controller.family === "xbox")
@@ -160,6 +161,27 @@ DesktopSettingsPanel {
             color: DesktopTokens.textMuted
             font.family: DesktopTokens.bodyFont; font.pixelSize: 11; font.weight: Font.DemiBold
             wrapMode: Text.WordWrap
+        }
+    }
+    DesktopSettingsRow {
+        objectName: "steamLayoutSearchRow"
+        width: parent.width; paperStyle: true; glyph: "globe"; title: qsTr("Find layouts for a game")
+        description: qsTr("Search Steam's community layouts for a game and import one")
+        expanded: controlsRoot.findingLayouts
+        DesktopSettingsButton {
+            objectName: "steamLayoutSearchToggle"
+            text: controlsRoot.findingLayouts ? qsTr("Done") : qsTr("Find layouts")
+            onClicked: controlsRoot.findingLayouts = !controlsRoot.findingLayouts
+        }
+    }
+    DesktopSettingsDisclosure {
+        objectName: "steamLayoutSearchDisclosure"
+        width: parent.width
+        expanded: controlsRoot.findingLayouts
+        sourceComponent: DesktopSteamLayoutSearch {
+            width: controlsRoot.width
+            // The game being streamed, when there is one.
+            initialGame: String(ControllerInput.gameTitle || "")
         }
     }
     Repeater {

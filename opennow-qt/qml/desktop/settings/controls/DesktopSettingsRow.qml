@@ -24,6 +24,8 @@ Item {
     property color leadingInk: Theme.label
     readonly property bool hasLeading: glyph !== "" || leadingLetter !== "" || leadingIcon.toString() !== ""
     default property alias trailing: trailingSlot.data
+    // More lines under the description, such as a warning.
+    property alias notes: notesColumn.data
 
     readonly property real labelInset: paperStyle ? DesktopTokens.settingsLabelInset : (hasLeading ? DesktopTokens.px(50) : 0)
     readonly property real rightInset: paperStyle ? DesktopTokens.settingsInset : 0
@@ -131,6 +133,12 @@ Item {
             font.pixelSize: DesktopTokens.captionSize
             font.weight: root.paperStyle ? Font.DemiBold : Font.Medium
             wrapMode: Text.WordWrap
+        }
+        Column {
+            id: notesColumn
+            // Empty, it has no height, so the labels keep their spacing.
+            width: parent.width
+            spacing: DesktopTokens.px(4)
         }
     }
 
