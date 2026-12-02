@@ -27,9 +27,11 @@ struct OpenNOWWrapLayout: Layout {
 
         if uniformColumns, maxWidth.isFinite {
             let widest = idealWidths.max() ?? 0
-            let natural = idealWidths.reduce(0, +) + spacing * CGFloat(count - 1)
+            // Equal columns, so one row needs room for the widest child in every column; the
+            // sum of the ideal widths would let one long label ("Recently Played") truncate.
+            let oneRow = widest * CGFloat(count) + spacing * CGFloat(count - 1)
             var columns = count
-            if natural > maxWidth {
+            if oneRow > maxWidth {
                 let fitting = max(1, Int((maxWidth + spacing) / (widest + spacing)))
                 let rows = (count + fitting - 1) / fitting
                 columns = (count + rows - 1) / rows

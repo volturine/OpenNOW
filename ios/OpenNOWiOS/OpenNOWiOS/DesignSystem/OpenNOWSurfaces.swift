@@ -361,6 +361,7 @@ struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
 
     @Environment(\.openNowTheme) private var theme
     @Environment(\.openNowHeaderLeadingInset) private var leadingInset
+    @Environment(\.colorScheme) private var colorScheme
     @State private var pageWidth: CGFloat = 0
 
     private var titleText: some View {
@@ -434,7 +435,8 @@ struct OpenNOWPageHeader<Trailing: View>: ViewModifier {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    bar
+                    // The page's scheme, not the one the bar picks from the content under it.
+                    bar.environment(\.colorScheme, colorScheme)
                 }
                 // The chips draw their own glass and the title is text on the bar, as on
                 // desktop; iOS 26 would otherwise put a shared glass capsule around them.
@@ -468,12 +470,18 @@ extension EnvironmentValues {
 private struct OpenNOWHeaderBarBackground: ViewModifier {
     @Environment(\.openNowTheme) private var theme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     @State private var isScrolled = false
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
                 .toolbarBackground(theme.topBar, for: .navigationBar)
+                // The soft scroll-edge effect otherwise restyles the bar for the content under
+                // it: dark artwork in light mode turned the title, chips and status bar white on
+                // the light `topBar` fill drawn below. The page's own scheme keeps them readable,
+                // and follows live appearance changes because it is read from the environment.
+                .toolbarColorScheme(colorScheme, for: .navigationBar)
                 .onScrollGeometryChange(for: Bool.self) { geometry in
                     geometry.contentOffset.y + geometry.contentInsets.top > 0.5
                 } action: { _, scrolled in

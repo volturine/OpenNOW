@@ -1018,174 +1018,128 @@ func newlyAddedStoreHeroGames(
     return Array((nonRepeating.isEmpty ? providerOrdered : nonRepeating).prefix(limit))
 }
 
-struct CatalogFilterChip: Identifiable {
-    let label: String
-    let onRemove: () -> Void
-
-    var id: String { label }
-}
-
-struct CatalogControlsHeader<Controls: View>: View {
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let title: String
-    let subtitle: String?
-    let chips: [CatalogFilterChip]
-    let onClear: (() -> Void)?
-    @ViewBuilder let controls: () -> Controls
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 10) {
-                    heading
-                    controls()
-                }
-            } else {
-                HStack(alignment: .center, spacing: 10) {
-                    heading
-                    Spacer(minLength: 8)
-                    controls()
-                }
-            }
-
-            if !chips.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(chips) { chip in
-                            CatalogFilterChipButton(chip: chip)
-                        }
-                        if let onClear {
-                            Button("Clear") {
-                                onClear()
-                            }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .minimumHitTarget()
-                        }
-                    }
-                    .padding(.vertical, 1)
-                }
-            }
-        }
-    }
-
-    private var heading: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.headline.weight(.semibold))
-            if let subtitle, !subtitle.isEmpty {
-                Text(subtitle)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-    }
-}
-
-private struct CatalogFilterChipButton: View {
-    let chip: CatalogFilterChip
-
-    var body: some View {
-        Button {
-            chip.onRemove()
-        } label: {
-            HStack(spacing: 6) {
-                Text(chip.label)
-                    .lineLimit(1)
-                Image(systemName: "xmark")
-                    .font(.caption2.weight(.bold))
-            }
-            .frame(minHeight: OpenNOWSpacing.hitTarget)
-        }
-        .font(.caption.weight(.semibold))
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .tint(.secondary)
-    }
-}
-
+/// The Store's poster grid (§6.3): the page's header content (search row and chips), then the
+/// posters in the spec's columns, scaled by the Compact Cards and Card Size settings, or the
+/// list at accessibility text sizes or when List is chosen. Skeletons stand in while the catalog
+/// loads, a spinner while a search is still out, and an empty state otherwise.
 struct GameCatalogGridView<Header: View, EmptyActions: View>: View {
     @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTabReselection) private var reselection
+    @Environment(\.openNowSearchRequest) private var searchRequest
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.openNowTheme) private var theme
     let games: [CloudGame]
     let isLoading: Bool
     var isSearching: Bool = false
+    var layout: CatalogLayout = .grid
     let emptyTitle: String
     let emptySystemImage: String
     /// One line under the empty-state title saying what actually happened. Optional because not
     /// every caller has a cause worth naming — but when there is one, it belongs here rather
     /// than being folded into the title.
     var emptyDescription: String? = nil
-    var topContentPadding: CGFloat = 12
     let onOpenDetails: (CloudGame) -> Void
     let onPlay: (CloudGame) -> Void
     var onChooseLauncher: ((CloudGame) -> Void)? = nil
     @ViewBuilder let header: () -> Header
     @ViewBuilder let emptyActions: () -> EmptyActions
 
-    private var columns: [GridItem] {
-        let scale = CGFloat(min(max(store.settings.posterSizeScale, 0.75), 1.4))
-        let baseMinimum: CGFloat = store.settings.compactGameCards ? 132 : 154
-        let baseMaximum: CGFloat = store.settings.compactGameCards ? 196 : 230
-        return [
-            GridItem(
-                .adaptive(minimum: baseMinimum * scale, maximum: baseMaximum * scale),
-                spacing: 12,
-                alignment: .top
-            )
-        ]
-    }
+    private var gutter: CGFloat { OpenNOWSpacing.gutter(horizontalSizeClass) }
+    private var effectiveLayout: CatalogLayout { dynamicTypeSize.isAccessibilitySize ? .list : layout }
 
-    @Environment(\.openNowTabReselection) private var reselection
+    private var columns: [GridItem] {
+        OpenNOWPosterMetrics.gridColumns(
+            horizontal: horizontalSizeClass, vertical: verticalSizeClass,
+            spacing: OpenNOWSpacing.shelfGap(horizontalSizeClass),
+            scale: OpenNOWPosterMetrics.gridScale(compact: store.settings.compactGameCards,
+                                                  scale: store.settings.posterSizeScale))
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -12)
-                header()
-                    .padding(.horizontal, 14)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 12) {
+                    Color.clear.frame(height: 0).id(OpenNOWScrollTop.id).padding(.bottom, -12)
+                    header()
+                    content
+                        .padding(.top, 4)
+                }
+                .padding(.horizontal, gutter)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+                .frame(maxWidth: 1120)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
+            // The search row is at the top; the page focuses it once the scroll has started.
+            .onChangeCompat(of: searchRequest) { _ in OpenNOWScrollTop.scroll(proxy) }
+        }
+    }
 
-                if isLoading && games.isEmpty {
-                    LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(0..<8, id: \.self) { _ in
-                            OpenNOWPosterSkeleton()
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                } else if games.isEmpty && isSearching {
-                    ProgressView("Searching games…")
-                        .frame(maxWidth: .infinity, minHeight: 160)
-                } else if games.isEmpty {
-                    OpenNOWUnavailableView(emptyTitle, systemImage: emptySystemImage) {
-                        if let emptyDescription {
-                            Text(emptyDescription)
-                        }
-                    } actions: {
-                        emptyActions()
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 42)
-                } else {
-                    LazyVGrid(columns: columns, spacing: 14) {
-                        ForEach(games) { game in
-                            CatalogPosterCard(
-                                game: game,
-                                onOpenDetails: onOpenDetails,
-                                onPlay: onPlay,
-                                onChooseLauncher: onChooseLauncher
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 14)
+    @ViewBuilder
+    private var content: some View {
+        if isLoading && games.isEmpty {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                ForEach(0..<9, id: \.self) { _ in
+                    OpenNOWPosterSkeleton()
                 }
             }
-            .padding(.top, topContentPadding)
-            .padding(.bottom, 12)
-        }
-        .scrollDismissesKeyboard(.interactively)
-        .onChangeCompat(of: reselection) { _ in OpenNOWScrollTop.scroll(proxy) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Loading games")
+        } else if games.isEmpty && isSearching {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .tint(theme.textMuted)
+                Text("Searching games…")
+                    .font(.openNow.caption)
+                    .foregroundStyle(theme.textMuted)
+            }
+            .frame(maxWidth: .infinity, minHeight: 160)
+            .accessibilityElement(children: .combine)
+        } else if games.isEmpty {
+            OpenNOWEmptyState(emptyTitle, systemImage: emptySystemImage) {
+                if let emptyDescription {
+                    Text(emptyDescription)
+                }
+            } actions: {
+                emptyActions()
+            }
+            .frame(minHeight: 300)
+        } else if effectiveLayout == .grid {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 16) {
+                ForEach(games) { game in
+                    CatalogPosterCard(
+                        game: game,
+                        onOpenDetails: onOpenDetails,
+                        onPlay: onPlay,
+                        onChooseLauncher: onChooseLauncher
+                    )
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Games")
+        } else {
+            LazyVStack(spacing: 0) {
+                ForEach(games) { game in
+                    CatalogGameRow(
+                        game: game,
+                        subtitle: gameCatalogSubtitle(for: game),
+                        isFavorite: store.isFavorite(game),
+                        supportsTouch: NativeTouchSupport.catalogClaimsTouchSupport(game),
+                        onDetails: { onOpenDetails(game) },
+                        onPlay: { onPlay(game) },
+                        onFavorite: { store.toggleFavorite(game) },
+                        onChooseLauncher: { onChooseLauncher?(game) }
+                    )
+                    .equatable()
+                    OpenNOWRowDivider()
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Games")
         }
     }
 }

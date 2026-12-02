@@ -13,6 +13,29 @@ enum OpenNOWPosterMetrics {
         let clampedScale = CGFloat(min(max(scale, 0.75), 1.4))
         return (base * (compact ? 0.88 : 1) * clampedScale).rounded()
     }
+
+    /// Poster grid columns (§4.4, §6.2): three on an iPhone in portrait, adaptive 104–132 pt in
+    /// landscape (compact height) and from 132 pt on regular width. `scale` grows or shrinks
+    /// the posters from there, so 1 is the spec's grid; at 1.4 a portrait phone shows two
+    /// columns and at 0.75 four.
+    static func gridColumns(horizontal: UserInterfaceSizeClass?, vertical: UserInterfaceSizeClass?,
+                            spacing: CGFloat, scale: CGFloat = 1) -> [GridItem] {
+        if vertical == .compact {
+            return [GridItem(.adaptive(minimum: 104 * scale, maximum: 132 * scale), spacing: spacing, alignment: .top)]
+        }
+        if horizontal == .regular {
+            return [GridItem(.adaptive(minimum: 132 * scale, maximum: 176 * scale), spacing: spacing, alignment: .top)]
+        }
+        let count = min(5, max(2, Int((3 / scale).rounded())))
+        return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: count)
+    }
+
+    /// The Compact Cards and Card Size settings as a grid scale, 1 at their defaults (compact
+    /// on, size 1), which is the grid the spec draws.
+    static func gridScale(compact: Bool, scale: Double) -> CGFloat {
+        let clampedScale = CGFloat(min(max(scale, 0.75), 1.4))
+        return (compact ? 1 : 1 / 0.88) * clampedScale
+    }
 }
 
 /// Fixed colours drawn over artwork, the same in both appearances (`DesktopGameLabels.qml`).

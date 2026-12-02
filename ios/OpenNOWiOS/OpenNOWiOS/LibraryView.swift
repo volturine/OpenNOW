@@ -199,8 +199,11 @@ struct LibraryView: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(presentation.items) { item in
-                    LibraryGameRow(
-                        item: item,
+                    CatalogGameRow(
+                        game: item.game,
+                        subtitle: item.entry.subtitle,
+                        isFavorite: item.isFavorite,
+                        supportsTouch: item.entry.supportsTouch,
                         onDetails: { selectedGameForDetails = item.game },
                         onPlay: { launchFromCard(item.game) },
                         onFavorite: { store.toggleFavorite(item.game) },
@@ -218,14 +221,8 @@ struct LibraryView: View {
     /// Three columns on an iPhone in portrait; adaptive columns in landscape (104–132 pt, §4.4)
     /// and on iPad (from 132 pt).
     private var gridColumns: [GridItem] {
-        let spacing = OpenNOWSpacing.shelfGap(horizontalSizeClass)
-        if verticalSizeClass == .compact {
-            return [GridItem(.adaptive(minimum: 104, maximum: 132), spacing: spacing, alignment: .top)]
-        }
-        if horizontalSizeClass == .regular {
-            return [GridItem(.adaptive(minimum: 132, maximum: 176), spacing: spacing, alignment: .top)]
-        }
-        return Array(repeating: GridItem(.flexible(), spacing: spacing, alignment: .top), count: 3)
+        OpenNOWPosterMetrics.gridColumns(horizontal: horizontalSizeClass, vertical: verticalSizeClass,
+                                         spacing: OpenNOWSpacing.shelfGap(horizontalSizeClass))
     }
 
     private var loadingLibrary: some View {
@@ -642,11 +639,11 @@ private final class LibraryPresentationModel: ObservableObject {
     deinit { computation?.cancel() }
 }
 
-/// A Library game in the list layout, used at accessibility text sizes or when List is chosen:
-/// 60 × 80 art, the title in `rowTitle` and its stores in `caption` `textMuted`, at least
-/// `rowMinHeight` tall. Like the poster, a tap opens details and the long-press menu holds Play,
-/// Pin to Home / Remove from Home and Choose Launcher.
-private struct LibraryGameRow: View, Equatable {
+/// A game in the Library or Store list layout, used at accessibility text sizes or when List is
+/// chosen: 60 × 80 art, the title in `rowTitle` and its stores in `caption` `textMuted`, at
+/// least `rowMinHeight` tall. Like the poster, a tap opens details and the long-press menu holds
+/// Play, Pin to Home / Remove from Home and Choose Launcher.
+struct CatalogGameRow: View, Equatable {
     @EnvironmentObject private var shortcuts: CatalogControllerShortcutCoordinator
     @Environment(\.gameDetailsTransition) private var transition
     @Environment(\.openNowTheme) private var theme
@@ -655,36 +652,42 @@ private struct LibraryGameRow: View, Equatable {
     @State private var legacyFocused = false
     @State private var sourceID = UUID()
     @State private var shortcutOwner = UUID()
-    let item: LibraryGameItem
+    let game: CloudGame
+    let subtitle: String
+    let isFavorite: Bool
+    let supportsTouch: Bool
     let onDetails: () -> Void
     let onPlay: () -> Void
     let onFavorite: () -> Void
     let onChooseLauncher: () -> Void
 
-    static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.game == rhs.game && lhs.subtitle == rhs.subtitle && lhs.isFavorite == rhs.isFavorite
+            && lhs.supportsTouch == rhs.supportsTouch
+    }
 
     private var isFocused: Bool { focused || legacyFocused }
-    private var canPlay: Bool { OpenNOWPlatform.supportsEmbeddedStreamer && !item.game.launchOptions.isEmpty }
+    private var canPlay: Bool { OpenNOWPlatform.supportsEmbeddedStreamer && !game.launchOptions.isEmpty }
 
     var body: some View {
         Button(action: openDetails) {
             HStack(spacing: 14) {
                 artwork
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(item.game.title)
+                    Text(game.title)
                         .font(.openNow.rowTitle)
                         .foregroundStyle(theme.label)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !item.entry.subtitle.isEmpty {
-                        Text(item.entry.subtitle)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
                             .font(.openNow.caption)
                             .foregroundStyle(theme.textMuted)
                             .multilineTextAlignment(.leading)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                if item.isFavorite {
+                if isFavorite {
                     OpenNOWIcon(.star, size: 14, relativeTo: .caption)
                         .foregroundStyle(theme.textMuted)
                 }
@@ -700,19 +703,19 @@ private struct LibraryGameRow: View, Equatable {
         .buttonStyle(.plain)
         .controllerFocusableCompat(fallbackActivation: openDetails, onLegacyFocusChange: { legacyFocused = $0 })
         .focused($focused)
-        .accessibilityLabel(item.game.title)
-        .accessibilityValue([item.entry.subtitle, item.isFavorite ? "pinned" : nil,
-                             item.entry.supportsTouch ? "Touch controls" : nil].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(game.title)
+        .accessibilityValue([subtitle, isFavorite ? "pinned" : nil,
+                             supportsTouch ? "Touch controls" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint("Opens game details")
         .contextMenu {
             if canPlay {
                 Button(action: onPlay) { Label("Play", systemImage: "play.fill") }
             }
             Button(action: onFavorite) {
-                Label(item.isFavorite ? "Remove from Home" : "Pin to Home",
-                      systemImage: item.isFavorite ? "star.slash" : "star")
+                Label(isFavorite ? "Remove from Home" : "Pin to Home",
+                      systemImage: isFavorite ? "star.slash" : "star")
             }
-            if canPlay, item.game.launchOptions.count > 1 {
+            if canPlay, game.launchOptions.count > 1 {
                 Button(action: onChooseLauncher) { Label("Choose Launcher", systemImage: "rectangle.stack") }
             }
         }
@@ -723,7 +726,7 @@ private struct LibraryGameRow: View, Equatable {
 
     private var artwork: some View {
         let shape = RoundedRectangle(cornerRadius: OpenNOWRadius.control, style: .continuous)
-        return GameArtworkView(game: item.game, iconSize: 20)
+        return GameArtworkView(game: game, iconSize: 20)
             .frame(width: 60, height: 80)
             .clipShape(shape)
             .gameDetailsArtworkSource(id: sourceID, cornerRadius: OpenNOWRadius.control)
@@ -735,7 +738,7 @@ private struct LibraryGameRow: View, Equatable {
 
     private func openDetails() {
         Haptics.light()
-        transition?.selectSource(GameDetailsTransitionOrigin(sourceID: sourceID, gameKey: catalogStableGameKey(item.game)))
+        transition?.selectSource(GameDetailsTransitionOrigin(sourceID: sourceID, gameKey: catalogStableGameKey(game)))
         onDetails()
     }
 

@@ -8209,3 +8209,225 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(layout, .list)
     }
 }
+
+// MARK: - Redesign step 1f: Store
+
+extension OpenNOWiOSParityTests {
+    @MainActor
+    private func storePage(_ store: OpenNOWStore, criteria: StoreScreenCriteria = StoreScreenCriteria(),
+                           size: DynamicTypeSize = .large) -> some View {
+        BrowseView(initialCriteria: criteria).environmentObject(store)
+            .environmentObject(CatalogControllerShortcutCoordinator())
+            .environment(\.dynamicTypeSize, size)
+            .openNowTheme(store.settings)
+    }
+
+    @MainActor
+    func testStoreSelectionFiltersCountsAndSorts() {
+        let games = OpenNOWStore.debugStorePreviewGames
+        let favorites: Set<String> = [games[3].id]
+        let all = StoreCatalogSelection(games: games, criteria: StoreScreenCriteria(), favoriteIDs: favorites)
+        XCTAssertEqual(all.games.map(\.title), games.map(\.title).sorted(), "Title is the default order")
+        XCTAssertEqual(all.counts.all, 6)
+        XCTAssertEqual(all.counts.favourites, 1)
+        XCTAssertEqual(all.counts.stores, ["STEAM": 6, "EPIC": 6])
+
+        var recent = StoreScreenCriteria()
+        recent.sort = .lastPlayed
+        XCTAssertEqual(StoreCatalogSelection(games: games, criteria: recent, favoriteIDs: favorites).games.first?.title,
+                       "Aimlabs", "Recently Played puts the played game first")
+
+        // Every chip's count is what the grid shows with that chip chosen, under each filter.
+        var action = StoreScreenCriteria()
+        action.genre = "Action"
+        var pinned = StoreScreenCriteria()
+        pinned.favoritesOnly = true
+        for criteria in [StoreScreenCriteria(), action, pinned] {
+            let counts = StoreCatalogSelection(games: games, criteria: criteria, favoriteIDs: favorites).counts
+            for collection in [LibraryCollection.all, .favourites, .store("STEAM"), .store("EPIC")] {
+                let shown = StoreCatalogSelection(games: games, criteria: criteria.showing(collection),
+                                                  favoriteIDs: favorites).games
+                XCTAssertEqual(counts.count(for: collection), shown.count, "\(collection) with \(criteria)")
+                XCTAssertTrue(criteria.showing(collection).isShowing(collection))
+            }
+        }
+        let actionGames = StoreCatalogSelection(games: games, criteria: action, favoriteIDs: favorites).games
+        XCTAssertEqual(actionGames.count, 3)
+        XCTAssertTrue(actionGames.allSatisfy { $0.genre == "Action" })
+        // A store chip keeps the sheet's filters and sort but leaves Favourites.
+        var sorted = pinned
+        sorted.sort = .genre
+        sorted.genre = "Action"
+        let steam = sorted.showing(.store("STEAM"))
+        XCTAssertEqual(steam.storefront, "STEAM")
+        XCTAssertFalse(steam.favoritesOnly)
+        XCTAssertEqual(steam.genre, "Action")
+        XCTAssertEqual(steam.sort, .genre)
+    }
+
+    @MainActor
+    func testStoreSubtitleAndChipsMatchDisplayedGames() async throws {
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        let titles = Set(store.allGames.map(\.title))
+
+        func read(_ host: UIViewController) -> (subtitle: [Int], posters: Int, chips: [String: NSObject]) {
+            var subtitle: [Int] = []
+            var posters = 0
+            var chips: [String: NSObject] = [:]
+            for element in accessibilityElements(in: host.view) {
+                let label = element.accessibilityLabel ?? ""
+                if label.hasPrefix("Store, "), element.accessibilityTraits.contains(.header) {
+                    subtitle = label.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+                } else if element.accessibilityHint == "Opens game details",
+                          titles.contains(String(label.prefix { $0 != "," })) {
+                    posters += 1
+                } else if element.accessibilityTraits.contains(.button),
+                          let comma = label.range(of: ", ", options: .backwards),
+                          Int(label[comma.upperBound...]) != nil {
+                    chips[label] = element
+                }
+            }
+            return (subtitle, posters, chips)
+        }
+        func settle(_ host: UIViewController) async throws {
+            try await Task.sleep(nanoseconds: 600_000_000)
+            host.view.layoutIfNeeded()
+        }
+
+        let (window, host) = try hostInWindow(storePage(store), size: CGSize(width: 393, height: 1400))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await settle(host)
+        let all = read(host)
+        let steam = storeDisplayName("STEAM"), epic = storeDisplayName("EPIC")
+        XCTAssertEqual(Set(all.chips.keys), ["All, 6", "Favourites, 1", "\(steam), 6", "\(epic), 6"])
+        XCTAssertEqual(all.subtitle, [6], "the whole catalog: \"6 games\"")
+        XCTAssertEqual(all.posters, 6)
+        let labels = accessibilityElements(in: host.view).compactMap(\.accessibilityLabel)
+        XCTAssertEqual(labels.filter { $0 == "Filters" }.count, 1, "one filter entry point: \(labels)")
+        XCTAssertTrue(labels.contains("Search games"))
+        for retired in ["Sort", "Clear"] {
+            XCTAssertFalse(labels.contains(retired), "\(retired) belonged to the old catalog controls")
+        }
+
+        let favourites = try XCTUnwrap(all.chips["Favourites, 1"])
+        XCTAssertTrue(favourites.accessibilityActivate())
+        try await settle(host)
+        let pinned = read(host)
+        XCTAssertEqual(pinned.posters, 1)
+        XCTAssertEqual(pinned.subtitle, [1, 6], "\"1 of 6 games\"")
+
+        // Store search narrows the grid, header and chips together, and leaves Library's alone.
+        let all2 = try XCTUnwrap(read(host).chips["All, 6"])
+        XCTAssertTrue(all2.accessibilityActivate())
+        store.searchText = "Night"
+        try await settle(host)
+        let searched = read(host)
+        XCTAssertEqual(searched.posters, 1)
+        XCTAssertEqual(searched.subtitle, [1, 6])
+        XCTAssertNotNil(searched.chips["All, 1"])
+
+        let library = LibraryView().environmentObject(store)
+            .environmentObject(CatalogControllerShortcutCoordinator())
+            .openNowTheme(store.settings)
+        let (libraryWindow, libraryHost) = try hostInWindow(library, size: CGSize(width: 393, height: 1400))
+        defer { libraryWindow.isHidden = true; libraryWindow.rootViewController = nil }
+        try await settle(libraryHost)
+        let libraryHeader = accessibilityElements(in: libraryHost.view).first {
+            $0.accessibilityTraits.contains(.header) && $0.accessibilityLabel?.hasPrefix("Library, ") == true
+        }
+        XCTAssertEqual(libraryHeader?.accessibilityLabel, "Library, 6 games", "Store search does not narrow Library")
+        XCTAssertEqual(store.searchText, "Night", "Library does not touch Store search")
+        store.searchText = ""
+    }
+
+    /// Store and Library open the same `CatalogFilterSheet`, each with its own sort.
+    @MainActor
+    func testStoreAndLibraryShareFilterSheet() async throws {
+        let storeSheet: CatalogFilterSheet<CatalogSortMode>.Type = CatalogFilterSheet<CatalogSortMode>.self
+        let librarySheet: CatalogFilterSheet<LibraryOrder>.Type = CatalogFilterSheet<LibraryOrder>.self
+        XCTAssertEqual(String(describing: storeSheet).prefix { $0 != "<" },
+                       String(describing: librarySheet).prefix { $0 != "<" })
+
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        let (window, host) = try hostInWindow(storePage(store), size: CGSize(width: 393, height: 1400))
+        defer { window.isHidden = true; window.rootViewController = nil }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        host.view.layoutIfNeeded()
+        let filters = try XCTUnwrap(accessibilityElements(in: host.view).first { $0.accessibilityLabel == "Filters" })
+        XCTAssertTrue(filters.accessibilityActivate())
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        let presented = try XCTUnwrap(host.presentedViewController, "Filters opens a sheet")
+        presented.view.layoutIfNeeded()
+        let labels = accessibilityElements(in: presented.view).compactMap(\.accessibilityLabel)
+        for expected in ["Filter & sort", "Title", "Recently Played", "Genre", "Platform", "All stores", "Steam, 6",
+                         "All genres", "Action", "Touch controls", "Grid", "List", "Done"] {
+            XCTAssertTrue(labels.contains(expected), "\(expected) missing from \(labels)")
+        }
+        presented.dismiss(animated: false)
+    }
+
+    /// With the session chip beside the profile chip on narrow phones, the Store header still
+    /// draws its count (the compact "N" or "N/M" form when the full one does not fit).
+    @MainActor
+    func testStoreHeaderDrawsTheCountBesideTheSessionChip() async throws {
+        let store = OpenNOWStore()
+        store.installDebugLibraryPreview()
+        store.installDebugActiveSessionPreview(ready: false)
+        let identifierPrefix = "OpenNOWPageHeader.subtitle="
+        var pinned = StoreScreenCriteria()
+        pinned.favoritesOnly = true
+        for size in [DynamicTypeSize.large, .xxxLarge] {
+            for width in [375.0, 402.0] {
+                for (name, criteria) in [("all", StoreScreenCriteria()), ("Favourites", pinned)] {
+                    let (window, host) = try hostInWindow(storePage(store, criteria: criteria, size: size),
+                                                          size: CGSize(width: width, height: 900))
+                    defer { window.isHidden = true; window.rootViewController = nil }
+                    try await Task.sleep(nanoseconds: 600_000_000)
+                    host.view.layoutIfNeeded()
+                    let context = "\(name) at \(Int(width)) pt, \(size)"
+                    let elements = accessibilityElements(in: host.view)
+                    XCTAssertTrue(elements.contains { $0.accessibilityLabel?.hasPrefix("Session, ") == true }, context)
+                    let header = try XCTUnwrap(elements.first {
+                        $0.accessibilityTraits.contains(.header) && $0.accessibilityLabel?.hasPrefix("Store, ") == true
+                    }, context)
+                    let identifier = header.value(forKey: "accessibilityIdentifier") as? String ?? ""
+                    XCTAssertTrue(identifier.hasPrefix(identifierPrefix), "\(context): \(identifier)")
+                    let drawn = String(identifier.dropFirst(identifierPrefix.count))
+                    let numbers = { (text: String) in text.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) } }
+                    XCTAssertFalse(drawn.isEmpty, "\(context): the header draws no count")
+                    XCTAssertEqual(numbers(drawn), numbers(header.accessibilityLabel ?? ""), "\(context): drawn \"\(drawn)\"")
+                    XCTAssertEqual(numbers(drawn), name == "all" ? [6] : [1, 6], context)
+                    XCTAssertLessThanOrEqual(header.accessibilityFrame.maxX, width, context)
+                }
+            }
+        }
+    }
+
+    /// Equal columns wrap when the widest label does not fit in its share of one row, so a long
+    /// option such as "Recently Played" is never truncated beside short ones.
+    func testUniformWrapLayoutGivesTheWidestLabelItsWidth() {
+        let layout = OpenNOWWrapLayout(spacing: 4, uniformColumns: true)
+        let arranged = layout.arrange(idealWidths: [54, 140, 66, 88], width: 330) { _, _ in 36 }
+        XCTAssertEqual(Set(arranged.frames.map(\.minY)).count, 2, "two rows of two")
+        XCTAssertTrue(arranged.frames.allSatisfy { $0.width >= 140 }, "\(arranged.frames)")
+        let fits = layout.arrange(idealWidths: [54, 70, 66, 60], width: 330) { _, _ in 36 }
+        XCTAssertEqual(Set(fits.frames.map(\.minY)).count, 1)
+    }
+
+    /// The Store grid follows the spec's columns at the default card settings, and the Card Size
+    /// setting still changes how many fit.
+    func testPosterGridColumnsFollowCardSettings() {
+        func count(_ horizontal: UserInterfaceSizeClass, _ vertical: UserInterfaceSizeClass, _ scale: CGFloat) -> Int {
+            let columns = OpenNOWPosterMetrics.gridColumns(horizontal: horizontal, vertical: vertical, spacing: 12, scale: scale)
+            return columns.count
+        }
+        XCTAssertEqual(OpenNOWPosterMetrics.gridScale(compact: true, scale: 1), 1)
+        XCTAssertEqual(count(.compact, .regular, 1), 3, "three columns on an iPhone in portrait")
+        XCTAssertEqual(count(.compact, .regular, OpenNOWPosterMetrics.gridScale(compact: true, scale: 1.4)), 2)
+        XCTAssertEqual(count(.compact, .regular, OpenNOWPosterMetrics.gridScale(compact: true, scale: 0.75)), 4)
+        XCTAssertEqual(count(.compact, .regular, OpenNOWPosterMetrics.gridScale(compact: false, scale: 1)), 3)
+        XCTAssertEqual(count(.compact, .compact, 1), 1, "one adaptive item in landscape")
+    }
+}
