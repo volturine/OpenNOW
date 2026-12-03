@@ -107,6 +107,7 @@
 		A26000000000000000000002 /* QueueVisualComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A26000000000000000000012 /* QueueVisualComponents.swift */; };
 		A26000000000000000000003 /* AppIntents.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A26000000000000000000013 /* AppIntents.framework */; };
 		A27000000000000000000001 /* GameDetailsPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27000000000000000000011 /* GameDetailsPresentation.swift */; };
+		A28000000000000000000001 /* GameStreamSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28000000000000000000011 /* GameStreamSettingsView.swift */; };
 		A40EE3F8EE64181F3C16E6A3 /* NVST/Native/NvstSctpAssociation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0343683395FDFCF237023580 /* NVST/Native/NvstSctpAssociation.swift */; };
 		AB0000000000000000000001 /* DiagnosticsSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000011 /* DiagnosticsSupport.swift */; };
 		AB533C6016ED0CD4950FCE46 /* NVST/Video/NvstVideoToolboxDecoder+Format.swift in Sources */ = {isa = PBXBuildFile; fileRef = E20868A10E9ADC61B9BFEF85 /* NVST/Video/NvstVideoToolboxDecoder+Format.swift */; };
@@ -229,6 +230,7 @@
 		FC3D00000000000000000002 /* ConsoleHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3D00000000000000000012 /* ConsoleHomeTests.swift */; };
 		FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3E00000000000000000013 /* ConsoleLibraryTests.swift */; };
 		FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3F00000000000000000012 /* ConsoleDetailsTests.swift */; };
+		FC4A00000000000000000002 /* GameStreamOverrideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC4A00000000000000000012 /* GameStreamOverrideTests.swift */; };
 		FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1D00000000000000000011 /* OpenNOWGameCards.swift */; };
 		FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1E00000000000000000011 /* CatalogFilterSheet.swift */; };
 /* End PBXBuildFile section */
@@ -377,6 +379,7 @@
 		A26000000000000000000012 /* QueueVisualComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueVisualComponents.swift; sourceTree = "<group>"; };
 		A26000000000000000000013 /* AppIntents.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AppIntents.framework; path = System/Library/Frameworks/AppIntents.framework; sourceTree = SDKROOT; };
 		A27000000000000000000011 /* GameDetailsPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameDetailsPresentation.swift; sourceTree = "<group>"; };
+		A28000000000000000000011 /* GameStreamSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameStreamSettingsView.swift; sourceTree = "<group>"; };
 		A86B38681CD9438F1BC8C253 /* NVST/SrtpCryptographyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVST/SrtpCryptographyTests.swift; sourceTree = "<group>"; };
 		A9DF59D04F759E5CE6740E7E /* NVST/BifrostFree/NvstHapticEvent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVST/BifrostFree/NvstHapticEvent.swift; sourceTree = "<group>"; };
 		AAAA149CA6EE6E9E4425D9A1 /* NVST/BifrostFree/NvstRemoteInputWindowEvents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NVST/BifrostFree/NvstRemoteInputWindowEvents.swift; sourceTree = "<group>"; };
@@ -498,6 +501,7 @@
 		FC3D00000000000000000012 /* ConsoleHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleHomeTests.swift; sourceTree = "<group>"; };
 		FC3E00000000000000000013 /* ConsoleLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleLibraryTests.swift; sourceTree = "<group>"; };
 		FC3F00000000000000000012 /* ConsoleDetailsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleDetailsTests.swift; sourceTree = "<group>"; };
+		FC4A00000000000000000012 /* GameStreamOverrideTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameStreamOverrideTests.swift; sourceTree = "<group>"; };
 		FB1D00000000000000000011 /* OpenNOWGameCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWGameCards.swift; sourceTree = "<group>"; };
 		FB1E00000000000000000011 /* CatalogFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogFilterSheet.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -683,6 +687,7 @@
 				C1B0A2D40000000000000002 /* NativeStreamPastePill.swift */,
 				BB000000000000000000001F /* NativeStreamAudioDevice.swift */,
 				A27000000000000000000011 /* GameDetailsPresentation.swift */,
+				A28000000000000000000011 /* GameStreamSettingsView.swift */,
 				A26000000000000000000011 /* OpenNOWVisualComponents.swift */,
 				A26000000000000000000012 /* QueueVisualComponents.swift */,
 				CC0000000000000000000011 /* QueueActivityAttributes.swift */,
@@ -758,6 +763,7 @@
 				FC3D00000000000000000012 /* ConsoleHomeTests.swift */,
 				FC3E00000000000000000013 /* ConsoleLibraryTests.swift */,
 				FC3F00000000000000000012 /* ConsoleDetailsTests.swift */,
+				FC4A00000000000000000012 /* GameStreamOverrideTests.swift */,
 				FC3E7A00000000000000A013 /* ConsoleSettingsTests.swift */,
 				4A0A7E000000000000000012 /* ThemePackTests.swift */,
 			);
@@ -1102,6 +1108,7 @@
 				C1B0A2D40000000000000001 /* NativeStreamPastePill.swift in Sources */,
 				BB000000000000000000000F /* NativeStreamAudioDevice.swift in Sources */,
 				A27000000000000000000001 /* GameDetailsPresentation.swift in Sources */,
+				A28000000000000000000001 /* GameStreamSettingsView.swift in Sources */,
 				A26000000000000000000001 /* OpenNOWVisualComponents.swift in Sources */,
 				FB1800000000000000000001 /* OpenNOWSurfaces.swift in Sources */,
 				FB1800000000000000000002 /* OpenNOWButtons.swift in Sources */,
@@ -1176,6 +1183,7 @@
 				FC3D00000000000000000002 /* ConsoleHomeTests.swift in Sources */,
 				FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */,
 				FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */,
+				FC4A00000000000000000002 /* GameStreamOverrideTests.swift in Sources */,
 				FC3E7A00000000000000A003 /* ConsoleSettingsTests.swift in Sources */,
 				4A0A7E000000000000000002 /* ThemePackTests.swift in Sources */,
 				CC0000000000000000000008 /* QueueLiveActivityWidget.swift in Tests */,

@@ -93,7 +93,19 @@ pub fn request_frame_rate(settings: &Value, params: &Value, width: i64, height: 
 
 pub fn frame_rate_choices(settings: &Value, capabilities: &Value) -> Value {
     let (width, height) = resolution(settings);
-    let full_hd = is_full_hd(width, height);
+    frame_rate_choices_at(settings, capabilities, is_full_hd(width, height))
+}
+
+/// The descriptors for a resolution other than the saved one, such as a game's own resolution:
+/// `fullHd` applies at 1920x1080 and 1920x1200, `other` at every other resolution.
+pub fn frame_rate_choices_by_resolution_class(settings: &Value, capabilities: &Value) -> Value {
+    json!({
+        "fullHd":frame_rate_choices_at(settings, capabilities, true),
+        "other":frame_rate_choices_at(settings, capabilities, false)
+    })
+}
+
+fn frame_rate_choices_at(settings: &Value, capabilities: &Value, full_hd: bool) -> Value {
     let hardware = hardware_decode_available(settings, capabilities);
     json!(
         SUPPORTED_FRAME_RATES
@@ -143,6 +155,27 @@ mod tests {
             .find(|choice| choice["value"] == value)
             .cloned()
             .unwrap()
+    }
+
+    #[test]
+    fn resolution_classes_describe_the_top_tier_for_another_resolution() {
+        let settings = json!({"resolution":"2560x1440", "codec":"h264"});
+        let capabilities = capabilities("videotoolbox", "h264");
+        assert_eq!(
+            descriptor(&frame_rate_choices(&settings, &capabilities), 360)["disabled"],
+            true
+        );
+        let classes = frame_rate_choices_by_resolution_class(&settings, &capabilities);
+        assert_eq!(descriptor(&classes["fullHd"], 360)["disabled"], false);
+        assert_eq!(
+            classes["other"],
+            frame_rate_choices(&settings, &capabilities)
+        );
+        let full_hd = json!({"resolution":"1920x1200", "codec":"h264"});
+        assert_eq!(
+            frame_rate_choices_by_resolution_class(&full_hd, &capabilities)["fullHd"],
+            frame_rate_choices(&full_hd, &capabilities)
+        );
     }
 
     #[test]

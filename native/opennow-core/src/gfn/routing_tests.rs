@@ -196,6 +196,59 @@ fn failed_attach_provenance_keeps_exact_seat_retry_and_stop_available() {
 }
 
 #[test]
+fn claimed_game_session_prepares_with_that_games_stream_overrides() {
+    for (catalog_app_id, bitrate) in [(Some(" game "), 30), (Some(" "), 75), (None, 75)] {
+        let ready = json!({"requestStatus":{"statusCode":1},"session":{
+            "sessionId":"seat-a","status":3,"sessionRequestData":{"appId":123,
+                "secureRTSPSupported":false,"metaData":[{"key":"GSStreamerType","value":"WebRTC"}]},
+            "connectionInfo":[{"usage":14,"appLevelProtocol":4,"ip":"seat.partner.example","port":443,"resourcePath":"/nvst/"}]
+        }});
+        let (url, worker) = mock_requests(
+            vec![
+                (200, ready),
+                (200, json!({"requestStatus":{"statusCode":1}})),
+            ],
+            |_, _| {},
+        );
+        let (mut service, path) = service(&url);
+        service
+            .cloudmatch
+            .set_test_control_base(url::Url::parse(&url).unwrap());
+        service.cloudmatch.seed_discovered_sessions(&[
+            json!({"sessionId":"seat-a","streamingBaseUrl":DEFAULT_STREAMING_URL}),
+        ]);
+        service.session_routing.lock().unwrap().discovery_owner =
+            Some((DEFAULT_IDP_ID.into(), "account-a".into(), 7));
+        let settings = json!({"webrtcCompatibilityMode":"on", "maxBitrateMbps":75,
+            "gameStreamOverrides":{"game":{"maxBitrateMbps":30}}});
+        let mut params = json!({"sessionId":"seat-a"});
+        if let Some(game) = catalog_app_id {
+            params["catalogAppId"] = json!(game);
+        }
+        let claimed = service.claim_session(&params, &settings).unwrap();
+        let expected_game = if bitrate == 30 {
+            json!("game")
+        } else {
+            Value::Null
+        };
+        assert_eq!(claimed["session"]["catalogAppId"], expected_game);
+        // The owned seat, not the caller's copy, names the game whose overrides apply.
+        let prepared = service
+            .prepare_owned_stream(
+                &json!({"session":{"sessionId":"seat-a","catalogAppId":"forged"}}),
+                |params| {
+                    crate::settings::prepared_stream_settings(&settings, params)
+                        .map_err(ServiceError::invalid)
+                },
+            )
+            .unwrap();
+        assert_eq!(prepared["maxBitrateMbps"], bitrate, "{catalog_app_id:?}");
+        worker.join().unwrap();
+        std::fs::remove_dir_all(path).unwrap();
+    }
+}
+
+#[test]
 fn cancelled_claim_fences_handover_and_retains_exact_seat_stop() {
     for cancel_on in [0, 1] {
         let requests = std::sync::Arc::new(crate::requests::Requests::default());

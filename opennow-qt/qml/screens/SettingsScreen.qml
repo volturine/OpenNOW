@@ -26,7 +26,7 @@ FocusScope {
     property string presentedWarningKind: ""
     onWarningKindChanged: if (warningKind !== "") presentedWarningKind = warningKind
     readonly property bool warningOpen: warningKind !== ""
-    readonly property bool sheetOpen: dropdownOpen || warningOpen || proxyEditorOpen || shortcutEditorOpen
+    readonly property bool sheetOpen: dropdownOpen || warningOpen || proxyEditorOpen || shortcutEditorOpen || resetChoiceOpen
     property var rows: settingsModel()
     property int rowCount: 0
     property bool restoringRows: false
@@ -228,7 +228,7 @@ FocusScope {
                 choice("Fallback codec", "Used when the preferred codec isn't offered by the rig", "fallbackCodec", ["auto","h264","h265"], ["Auto","H.264","H.265"], "dropdown", disabledCodecs),
                 descriptorChoice(qsTr("Color quality"), ShellStore.settingsOwnerState.colorDescription, "colorQuality", ShellStore.settingsOwnerState.colorQualityItems),
                 {t:qsTr("HDR"), d:hdrDescription, v:Boolean(settings.enableHdr) ? qsTr("On") : qsTr("Off"), key:"enableHdr", values:[false,true], labels:[qsTr("Off"),qsTr("On")], control:"segments", selectedIndex:Boolean(settings.enableHdr) ? 1 : 0, disabledValues:(hdrAvailable && hdrTierOk) ? [] : [true]},
-                {t:"Max bitrate", d:"Maximum requested stream bitrate", v:Number(settings.maxBitrateMbps || 75) + " Mbps", key:"maxBitrateMbps", values:[0.22,1,5,10,25,50,75,100,150,200], labels:["0.22 Mbps","1 Mbps","5 Mbps","10 Mbps","25 Mbps","50 Mbps","75 Mbps","100 Mbps","150 Mbps","200 Mbps"], control:"slider", sliderPercent:Number(settings.maxBitrateMbps || 75) / 200},
+                {t:"Max bitrate", d:"Maximum requested stream bitrate", v:Number(settings.maxBitrateMbps || 75) + " Mbps", key:"maxBitrateMbps", values:ShellStore.bitrateChoiceValues(), labels:ShellStore.bitrateChoiceValues().map(value => value + " Mbps"), control:"slider", sliderPercent:Number(settings.maxBitrateMbps || 75) / 200},
                 toggle(qsTr("Save bandwidth"), qsTr("Lets the server trade resolution and image quality for a steadier frame rate when your connection cannot sustain the selected profile. Off requests no dynamic adjustment. Applies to new sessions."), "saveBandwidth"),
                 {t:qsTr("Frame generation capability test"), d:ShellStore.frameGenerationTestDescription(), v:FrameGenerationBenchmark.running ? qsTr("Testing…") : qsTr("Run test"), action:"frame-generation-test"},
                 {t:qsTr("FlyHigh engine on GitHub"), d:qsTr("Experimental FlyHigh integration is currently unavailable. Motion interpolation is available after a passing capability test."), v:"↗", action:"framegen-github"},
@@ -543,9 +543,31 @@ FocusScope {
     function warningAction() {
         if (root.warningKind === "sign-out")
             ShellStore.logout()
-        else if (root.warningKind === "reset")
-            ShellStore.resetSettings()
         root.closeWarning()
+    }
+
+    // Reset asks whether every game's own stream settings go too. Keeping the settings comes
+    // first so the sheet opens focused on the safe choice.
+    property bool resetChoiceOpen: false
+    readonly property var resetChoices: [
+        {value: "keep", label: qsTr("Keep my settings"), detail: qsTr("Nothing changes")},
+        {value: "global", label: qsTr("Reset global settings only"),
+            detail: qsTr("Every game keeps its own stream settings")},
+        {value: "all", label: qsTr("Reset global and per-game settings"),
+            detail: qsTr("Games also return to the global stream settings")}
+    ]
+
+    function chooseReset(index) {
+        const choice = root.resetChoices[index].value
+        root.resetChoiceOpen = false
+        if (choice !== "keep")
+            ShellStore.resetSettings(choice === "global")
+        Qt.callLater(() => { if (!root.sheetOpen) settingsList.forceActiveFocus() })
+    }
+
+    function closeResetChoice() {
+        root.resetChoiceOpen = false
+        Qt.callLater(() => { if (!root.sheetOpen) settingsList.forceActiveFocus() })
     }
 
     function choiceSheetOptions() {
@@ -629,7 +651,7 @@ FocusScope {
         } else if (row.action === "anti-afk") {
             ShellStore.antiAfkEnabled = !ShellStore.antiAfkEnabled
         } else if (row.action === "reset") {
-            root.openWarning("reset")
+            root.resetChoiceOpen = true
         }
     }
 
@@ -908,25 +930,33 @@ FocusScope {
         onDismissed: root.closeDropdown()
     }
 
+    ConsoleChoiceSheet {
+        objectName: "consoleSettingsResetChoice"
+        opened: root.resetChoiceOpen
+        eyebrow: qsTr("Reset")
+        title: qsTr("Reset all settings?")
+        description: qsTr("Reset only the global settings, or also every game's own stream settings? Your account and My games stay.")
+        currentIndex: -1
+        options: root.resetChoices
+        chooseText: qsTr("Reset")
+        dismissText: qsTr("Keep my settings")
+        onChosen: index => root.chooseReset(index)
+        onDismissed: root.closeResetChoice()
+    }
+
     ConsoleWarningSheet {
         id: settingsWarning
         objectName: "consoleSettingsWarning"
         opened: root.warningOpen
         danger: root.presentedWarningKind !== "ten-bit"
-        eyebrow: root.presentedWarningKind === "ten-bit" ? qsTr("Saved · Color quality")
-            : root.presentedWarningKind === "sign-out" ? qsTr("Sign out") : qsTr("Reset")
-        title: root.presentedWarningKind === "ten-bit" ? qsTr("10-bit color")
-            : root.presentedWarningKind === "sign-out" ? qsTr("Sign out of NVIDIA?") : qsTr("Reset all settings?")
+        eyebrow: root.presentedWarningKind === "ten-bit" ? qsTr("Saved · Color quality") : qsTr("Sign out")
+        title: root.presentedWarningKind === "ten-bit" ? qsTr("10-bit color") : qsTr("Sign out of NVIDIA?")
         message: root.presentedWarningKind === "ten-bit"
             ? qsTr("10-bit color may cause stuttering on some systems. If you notice stuttering, switch back to 8-bit.")
-            : root.presentedWarningKind === "sign-out"
-            ? qsTr("OpenNOW removes the NVIDIA token from this PC. My games stay.")
-            : qsTr("Every setting on this PC returns to its default. Your account and My games stay.")
+            : qsTr("OpenNOW removes the NVIDIA token from this PC. My games stay.")
         detail: root.presentedWarningKind === "ten-bit" ? qsTr("Your choice is already saved. Closing this keeps it.") : ""
-        safeText: root.presentedWarningKind === "ten-bit" ? qsTr("Got it")
-            : root.presentedWarningKind === "sign-out" ? qsTr("Stay signed in") : qsTr("Keep my settings")
-        actionText: root.presentedWarningKind === "sign-out" ? qsTr("Sign out")
-            : root.presentedWarningKind === "reset" ? qsTr("Reset to defaults") : ""
+        safeText: root.presentedWarningKind === "ten-bit" ? qsTr("Got it") : qsTr("Stay signed in")
+        actionText: root.presentedWarningKind === "sign-out" ? qsTr("Sign out") : ""
         checkboxText: root.presentedWarningKind === "ten-bit" ? qsTr("Don't notify me again") : ""
         safeButtonObjectName: root.presentedWarningKind === "ten-bit" ? "tenBitWarningDismiss" : ""
         checkboxObjectName: root.presentedWarningKind === "ten-bit" ? "tenBitWarningDontNotify" : ""

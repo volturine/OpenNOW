@@ -15,14 +15,33 @@ FocusScope {
     visible: reveal.present
     enabled: opened
     focus: opened
-    onOpenedChanged: if (opened) Qt.callLater(() => { if (root.opened) primaryAction.forceActiveFocus() })
+    // The game's own stream settings, toggled by Tune and the "Stream settings" action.
+    property bool streamSettingsOpen: false
+    onOpenedChanged: if (opened) {
+        streamSettingsOpen = false
+        Qt.callLater(() => { if (root.opened) primaryAction.forceActiveFocus() })
+    }
+    onGameChanged: streamSettingsOpen = false
     MotionProgress { id: reveal; objectName: "gameDetailsMotion"; shown: root.opened }
 
     readonly property int gutter: DesktopTokens.px(32)
     readonly property int dialogWidth: Math.min(DesktopTokens.px(760), Math.max(0, width - gutter * 2))
     readonly property int maximumDialogHeight: Math.max(0, height - gutter * 2)
     readonly property int dialogHeight: Math.min(maximumDialogHeight, Math.ceil(detailsColumn.implicitHeight))
-    readonly property var streamSettings: ShellStore.settings || ({})
+    // What the next launch of this game requests: the global settings with its overrides on top.
+    readonly property var streamSettings: ShellStore.effectiveStreamSettings(root.game)
+    readonly property bool customStreamSettings: ShellStore.hasGameStreamOverride(root.game)
+    // Names exactly what this game overrides; codec and color stay global and are shown otherwise.
+    readonly property string customStreamText: {
+        if (!customStreamSettings)
+            return ""
+        const parts = []
+        if (ShellStore.hasGameStreamOverride(root.game, "resolution")) parts.push(qsTr("Resolution"))
+        if (ShellStore.hasGameStreamOverride(root.game, "fps")) parts.push(qsTr("Frame rate"))
+        if (ShellStore.hasGameStreamOverride(root.game, "maxBitrateMbps"))
+            parts.push(qsTr("%1 Mbps").arg(Number(streamSettings.maxBitrateMbps || 75)))
+        return qsTr("Custom · %1").arg(parts.join(" · "))
+    }
     readonly property var selectedVariant: {
         const game = root.game
         if (!game)
@@ -227,9 +246,25 @@ FocusScope {
         }
     }
 
-    function tune() { AppController.navigate("settings-streaming") }
+    function tune() { showStreamSettings(!root.streamSettingsOpen) }
+    // Scrolls the section into view once it has been laid out.
+    property bool streamSettingsRevealPending: false
+    function showStreamSettings(open) {
+        root.streamSettingsRevealPending = open && !root.streamSettingsOpen
+        root.streamSettingsOpen = open
+        if (open && !root.streamSettingsRevealPending)
+            revealStreamSettings()
+    }
+    function revealStreamSettings() {
+        root.streamSettingsRevealPending = false
+        if (!root.streamSettingsOpen) return
+        const top = gameStreamSettings.mapToItem(detailsFlick.contentItem, 0, 0).y
+        const maximumY = Math.max(0, detailsFlick.contentHeight - detailsFlick.height)
+        detailsFlick.contentY = Math.min(maximumY, Math.max(0, top - DesktopTokens.px(12)))
+    }
     readonly property var summaryCards: [
-        {glyph:"monitor", title:resolutionText + " · " + fpsText, detail:codecText + " · " + String(streamSettings.colorQuality || "8bit_420").replace("_", " ")},
+        {glyph:"monitor", title:resolutionText + " · " + fpsText, detail:customStreamText
+            || codecText + " · " + String(streamSettings.colorQuality || "8bit_420").replace("_", " ")},
         {glyph:"globe", title:regionLabel(), detail:qsTr("Region selected at launch")},
         {glyph:"clock", title:membershipText || qsTr("Membership"), detail:ShellStore.remainingPlaytimeHours !== null
             ? qsTr("%1 h remaining").arg(ShellStore.remainingPlaytimeHours.toFixed(1)) : qsTr("Entitlements checked at launch")}
@@ -269,7 +304,11 @@ FocusScope {
             clip: true; boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
             onHeightChanged: Qt.callLater(root.revealFocusedControl)
-            onContentHeightChanged: Qt.callLater(root.revealFocusedControl)
+            onContentHeightChanged: {
+                if (root.streamSettingsRevealPending && gameStreamSettings.item)
+                    root.revealStreamSettings()
+                Qt.callLater(root.revealFocusedControl)
+            }
             ScrollBar.vertical: ScrollBar {
                 policy: detailsFlick.contentHeight > detailsFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             }
@@ -513,7 +552,7 @@ FocusScope {
                                 onClicked: moreMenu.open()
                                 GameActionMenu {
                                     id: moreMenu
-                                    GameActionItem { text: qsTr("Stream settings"); onTriggered: root.tune() }
+                                    GameActionItem { text: qsTr("Stream settings"); onTriggered: root.showStreamSettings(true) }
                                     GameActionItem { text: qsTr("Close details"); onTriggered: root.closeRequested() }
                                 }
                             }
@@ -561,12 +600,34 @@ FocusScope {
                                 }
                             }
                             DesktopButton {
+                                id: tuneButton
                                 objectName: "gameDetailsTune"
                                 Layout.fillWidth: summaryGrid.columns === 2
                                 Layout.preferredWidth: Math.max(implicitWidth, DesktopTokens.px(68)); Layout.preferredHeight: DesktopTokens.px(68)
                                 font.pixelSize: DesktopTokens.captionSize
                                 text: qsTr("Tune"); themedGlyph: "sliders"; leftPadding: DesktopTokens.px(6); rightPadding: DesktopTokens.px(6)
+                                primary: root.streamSettingsOpen
+                                Accessible.name: qsTr("Stream settings for this game")
+                                Accessible.description: root.customStreamSettings ? qsTr("This game has its own stream settings")
+                                    : qsTr("This game uses the global stream settings")
                                 onClicked: root.tune()
+                            }
+                        }
+                        // Loaded by URL so the closed modal carries none of the section's bindings.
+                        Loader {
+                            id: gameStreamSettings
+                            width: parent.width
+                            active: root.streamSettingsOpen
+                            visible: active
+                            source: "DesktopGameStreamSettings.qml"
+                            // Return must not reach the modal, where it starts the game. The guard
+                            // sits on the Loader so it still applies when focus falls back to it.
+                            Keys.onReturnPressed: event => event.accepted = true
+                            Keys.onEnterPressed: event => event.accepted = true
+                            onLoaded: {
+                                item.game = Qt.binding(() => root.game)
+                                item.globalSettingsRequested.connect(() => AppController.navigate("settings-streaming"))
+                                item.focusHandoffRequested.connect(() => tuneButton.forceActiveFocus())
                             }
                         }
                     }

@@ -1078,6 +1078,113 @@ struct LaunchConflict: Identifiable, Equatable {
 
 private let appSettingsSessionReportDefaultVersion = 1
 
+/// A game's own stream settings, kept in `AppSettings.gameStreamOverrides` by
+/// `catalogStableGameKey`. A field left nil follows the global stream settings. Aspect ratio and
+/// resolution are one choice, set and cleared together, because a resolution is only valid for
+/// its aspect ratio. Everything else (codec, colour, HDR, region, presets) stays global.
+struct GameStreamOverride: Codable, Equatable {
+    var aspectRatio: String?
+    var resolution: String?
+    var fps: Int?
+    /// 0 is Auto, which sizes the bitrate from the global Quality.
+    var maxBitrateMbps: Int?
+
+    /// Games that can have their own settings at once; a new one past this is not saved.
+    static let maxGames = 500
+    var isEmpty: Bool { aspectRatio == nil && resolution == nil && fps == nil && maxBitrateMbps == nil }
+
+    /// Only values the global settings could hold, normalized as the global settings are. A half
+    /// resolution choice (aspect without resolution, or the reverse) is dropped whole.
+    func sanitized() -> GameStreamOverride {
+        var result = GameStreamOverride()
+        if let aspectRatio, let resolution, StreamSettingsResolver.aspectRatioOptions.contains(aspectRatio) {
+            result.aspectRatio = aspectRatio
+            result.resolution = StreamSettingsResolver.normalizedResolution(resolution, aspectRatio: aspectRatio)
+        }
+        if let fps, SettingsStreamQualityOptions.allFrameRates.contains(fps) { result.fps = fps }
+        if let maxBitrateMbps, maxBitrateMbps >= 0 {
+            result.maxBitrateMbps = StreamSettingsResolver.normalizedBitratePreset(maxBitrateMbps)
+        }
+        return result
+    }
+
+    /// `sanitized`, then limited to what the Settings controls offer on `membershipTier`: its frame
+    /// rates, and a resolution the plan can request (otherwise Auto, as Settings enforces).
+    func validated(membershipTier: String?) -> GameStreamOverride {
+        var result = sanitized()
+        if let fps = result.fps, !SettingsStreamQualityOptions.frameRates(membershipTier: membershipTier).contains(fps) {
+            result.fps = nil
+        }
+        if let aspect = result.aspectRatio, let resolution = result.resolution, resolution != "Auto" {
+            let available = StreamSettingsResolver.resolutionChoice(value: resolution, aspectRatio: aspect)
+                .map { StreamSettingsResolver.isResolutionAvailable($0, membershipTier: membershipTier) } ?? false
+            if !available { result.resolution = "Auto" }
+        }
+        return result
+    }
+
+    /// `validated` for the fields that differ from `saved`; the rest only `sanitized`. Changing one
+    /// field never drops another the plan no longer offers: a launch caps that (`profile`).
+    func validated(membershipTier: String?, changedFrom saved: GameStreamOverride?) -> GameStreamOverride {
+        let saved = (saved ?? GameStreamOverride()).sanitized()
+        let checked = validated(membershipTier: membershipTier)
+        var result = sanitized()
+        if result.fps != saved.fps { result.fps = checked.fps }
+        if result.aspectRatio != saved.aspectRatio || result.resolution != saved.resolution {
+            result.aspectRatio = checked.aspectRatio
+            result.resolution = checked.resolution
+        }
+        return result
+    }
+
+    static func isValidGameKey(_ key: String) -> Bool {
+        !key.isEmpty && key.count <= 256
+    }
+}
+
+/// The stream fields a launch link asks for (`?codec=`, `?resolution=`, `?fps=`). They go on top
+/// of the game's own settings, so a link's choice wins over both those and the global settings.
+struct DeepLinkStreamOverride: Equatable {
+    var codec: String?
+    /// A known resolution choice, with its aspect ratio.
+    var resolution: StreamSettingsResolver.StreamResolutionChoice?
+    var fps: Int?
+
+    /// Nil when the link asks for nothing this understands.
+    init?(query: [String: String]) {
+        if let rawCodec = query["codec"] ?? query["videoCodec"],
+           let codec = NativeStreamVideoCodec.normalized(rawCodec) {
+            self.codec = codec.rawValue
+        }
+        if let rawResolution = query["resolution"] {
+            let trimmed = rawResolution.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolution = StreamSettingsResolver.resolutionChoices.first {
+                $0.value.caseInsensitiveCompare(trimmed) == .orderedSame
+            }
+        }
+        if let rawFPS = query["fps"], let fps = Int(rawFPS), [30, 60, 120].contains(fps) {
+            self.fps = fps
+        }
+        guard codec != nil || resolution != nil || fps != nil else { return nil }
+    }
+
+    func applied(to settings: AppSettings) -> AppSettings {
+        var updated = settings
+        if let codec { updated.preferredCodec = codec }
+        if let resolution {
+            updated.streamPreset = .custom
+            updated.preferredAspectRatio = resolution.aspectRatio
+            updated.preferredResolution = resolution.value
+        }
+        if let fps {
+            updated.streamPreset = .custom
+            updated.preferredFPS = fps
+        }
+        updated.normalizeStreamDefaults()
+        return updated
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var preferredRegion: String
     var preferredAspectRatio: String = "16:9"
@@ -1143,6 +1250,9 @@ struct AppSettings: Codable, Equatable {
     var homeTileSizes: [String: String] = [:]
     var dismissedContinuePlaying: [String: String] = [:]
     var defaultGameVariantIds: [String: String] = [:]
+    /// Stream settings that apply to one game only, by `catalogStableGameKey`
+    /// (`applyingGameStreamOverride(forGameKey:)`).
+    var gameStreamOverrides: [String: GameStreamOverride] = [:]
 
     // MARK: Parity fields
     //
@@ -1307,6 +1417,7 @@ struct AppSettings: Codable, Equatable {
         case homeTileSizes
         case dismissedContinuePlaying
         case defaultGameVariantIds
+        case gameStreamOverrides
         case appTheme
         case themePack
         case themeAccent
@@ -1455,6 +1566,9 @@ struct AppSettings: Codable, Equatable {
         homeTileSizes = (try? container.decodeIfPresent([String: String].self, forKey: .homeTileSizes)) ?? [:]
         dismissedContinuePlaying = try container.decodeIfPresent([String: String].self, forKey: .dismissedContinuePlaying) ?? [:]
         defaultGameVariantIds = try container.decodeIfPresent([String: String].self, forKey: .defaultGameVariantIds) ?? [:]
+        // Lenient: an unreadable map loses the per-game settings, never the rest of Settings.
+        gameStreamOverrides = Self.sanitizedGameStreamOverrides(
+            (try? container.decodeIfPresent([String: GameStreamOverride].self, forKey: .gameStreamOverrides)) ?? [:])
 
         let legacy = try decoder.container(keyedBy: LegacyKeys.self)
         appTheme = (try? container.decodeIfPresent(AppThemeMode.self, forKey: .appTheme)) ?? .auto
@@ -1595,6 +1709,51 @@ struct AppSettings: Codable, Equatable {
             for entry in oldest { dismissedContinuePlaying.removeValue(forKey: entry.key) }
         }
         dismissedContinuePlaying[key] = lastPlayed
+    }
+
+    // MARK: Per-game stream settings
+
+    /// The settings a launch of the game with `key` streams with: these, with the game's own
+    /// resolution, frame rate and bitrate on top. Nil, or a game without its own settings, is
+    /// these settings unchanged. The plan's caps still apply after this (`profile`).
+    func applyingGameStreamOverride(forGameKey key: String?) -> AppSettings {
+        guard let key, let override = gameStreamOverrides[key]?.sanitized(), !override.isEmpty else { return self }
+        var merged = self
+        if let aspectRatio = override.aspectRatio, let resolution = override.resolution {
+            merged.preferredAspectRatio = aspectRatio
+            merged.preferredResolution = resolution
+        }
+        if let fps = override.fps { merged.preferredFPS = fps }
+        if let maxBitrateMbps = override.maxBitrateMbps { merged.maxBitrateMbps = maxBitrateMbps }
+        merged.streamPreset = .custom
+        return merged
+    }
+
+    /// Saves `override` for the game with `key`; an empty one removes the game's entry. Returns
+    /// false, saving nothing, for an unusable key or a new game past `GameStreamOverride.maxGames`.
+    @discardableResult
+    mutating func setGameStreamOverride(_ override: GameStreamOverride, forGameKey key: String) -> Bool {
+        guard GameStreamOverride.isValidGameKey(key) else { return false }
+        let sanitized = override.sanitized()
+        guard !sanitized.isEmpty else {
+            gameStreamOverrides.removeValue(forKey: key)
+            return true
+        }
+        guard gameStreamOverrides[key] != nil || gameStreamOverrides.count < GameStreamOverride.maxGames else {
+            return false
+        }
+        gameStreamOverrides[key] = sanitized
+        return true
+    }
+
+    static func sanitizedGameStreamOverrides(_ stored: [String: GameStreamOverride]) -> [String: GameStreamOverride] {
+        var result: [String: GameStreamOverride] = [:]
+        for key in stored.keys.sorted() where GameStreamOverride.isValidGameKey(key) {
+            guard result.count < GameStreamOverride.maxGames else { break }
+            guard let override = stored[key]?.sanitized(), !override.isEmpty else { continue }
+            result[key] = override
+        }
+        return result
     }
 
     func touchLayout(for profile: String) -> TouchControlLayout {
@@ -6724,7 +6883,14 @@ final class OpenNOWStore: ObservableObject {
     @Published private(set) var catalogError: String?
     @Published private(set) var sessionError: String?
     @Published var isBootstrapping: Bool = true
-    @Published private(set) var activeStreamSettings: AppSettings?
+    @Published private(set) var activeStreamSettings: AppSettings? {
+        didSet { if activeStreamSettings == nil { activeStreamBitrateIsSessionOnly = false } }
+    }
+    /// The active stream was launched with its game's own bitrate, so an in-stream bitrate change
+    /// is for this session only and never saved (neither to Settings nor to the game's own
+    /// settings). Captured at launch and resume, so editing or resetting the game's settings while
+    /// the session runs cannot send the session's bitrate to Settings.
+    private(set) var activeStreamBitrateIsSessionOnly = false
 
     /// Set once a stream ends and cleared when the report sheet is dismissed. Nil the rest of the
     /// time, which is what the presentation binding keys off.
@@ -6799,6 +6965,7 @@ final class OpenNOWStore: ObservableObject {
     private let authSessionKey = "OpenNOW.iOS.authSession"
     private let activeSessionSnapshotKey = "OpenNOW.iOS.activeSession"
     private let activeStreamSettingsKey = "OpenNOW.iOS.activeStreamSettings"
+    private let activeStreamBitrateIsSessionOnlyKey = "OpenNOW.iOS.activeStreamBitrateIsSessionOnly"
     private let deviceIdKey = "OpenNOW.iOS.deviceId"
     private let catalogCacheKeyPrefix = "OpenNOW.iOS.catalog"
     private let accountCacheKeyPrefix = "OpenNOW.iOS.accountSnapshot"
@@ -6839,15 +7006,19 @@ final class OpenNOWStore: ObservableObject {
             activeSession = nil
             defaults.removeObject(forKey: activeSessionSnapshotKey)
             defaults.removeObject(forKey: activeStreamSettingsKey)
+            defaults.removeObject(forKey: activeStreamBitrateIsSessionOnlyKey)
         }
         #if DEBUG
         if activeSession?.id == "debug-queue-preview" || activeSession?.id == Self.debugActiveSessionPreviewID {
             activeSession = nil
             defaults.removeObject(forKey: activeSessionSnapshotKey)
             defaults.removeObject(forKey: activeStreamSettingsKey)
+            defaults.removeObject(forKey: activeStreamBitrateIsSessionOnlyKey)
         }
         #endif
         activeStreamSettings = activeSession == nil ? nil : Self.loadActiveStreamSettings(from: defaults)
+        activeStreamBitrateIsSessionOnly = activeStreamSettings != nil
+            && defaults.bool(forKey: activeStreamBitrateIsSessionOnlyKey)
         user = authSession?.user
         if let authSession {
             scheduleCatalogHydration(for: authSession)
@@ -6902,6 +7073,15 @@ final class OpenNOWStore: ObservableObject {
             )
         }
         return resolved.settings
+    }
+
+    /// What a launch of `game` asks for: the global stream settings with the game's own on top,
+    /// then a launch link's choices, normalized and resolved for this device.
+    func launchStreamSettings(for game: CloudGame, streamOverride: DeepLinkStreamOverride? = nil) -> AppSettings {
+        var launchSettings = settings.applyingGameStreamOverride(forGameKey: catalogStableGameKey(game))
+        if let streamOverride { launchSettings = streamOverride.applied(to: launchSettings) }
+        launchSettings.normalizeStreamDefaults()
+        return nativeLaunchSettings(for: launchSettings, context: "launch")
     }
     var cloudStorageManagementURL: URL { GFNConstants.storageManagementURL }
     var cloudStorageResetURL: URL { GFNConstants.storageResetURL }
@@ -7236,6 +7416,7 @@ final class OpenNOWStore: ObservableObject {
         queueOverlayVisible = true
         defaults.removeObject(forKey: activeSessionSnapshotKey)
         defaults.removeObject(forKey: activeStreamSettingsKey)
+        defaults.removeObject(forKey: activeStreamBitrateIsSessionOnlyKey)
         Task {
             await QueueLiveActivityManager.shared.sync(
                 sessionId: "debug-queue-preview",
@@ -7294,8 +7475,26 @@ final class OpenNOWStore: ObservableObject {
         if ProcessInfo.processInfo.arguments.contains("--opennow-zoom-qa-grid") {
             searchText = "New"
         }
+        installDebugGameStreamOverridePreview()
         isLoadingGames = false
         isBootstrapping = false
+    }
+
+    /// A running stream of `game`, as a launch records it, without a session.
+    func installDebugActiveStream(for game: CloudGame) {
+        activeStreamSettings = launchStreamSettings(for: game)
+        activeStreamBitrateIsSessionOnly = streamBitrateIsSessionOnly(for: game)
+    }
+
+    /// `--opennow-custom-stream-preview`: the first preview game has its own 1080p, 30 FPS and
+    /// 50 Mbps stream settings, so Details shows its Custom markers. Set in memory only, but the
+    /// next settings save in that run (any edit or reset) stores it with everything else; "Reset
+    /// Stream Settings for This Game" removes it again.
+    func installDebugGameStreamOverridePreview() {
+        guard ProcessInfo.processInfo.arguments.contains("--opennow-custom-stream-preview"),
+              let game = Self.debugStorePreviewGames.first else { return }
+        settings.gameStreamOverrides[catalogStableGameKey(game)] = GameStreamOverride(
+            aspectRatio: "16:9", resolution: "1920x1080", fps: 30, maxBitrateMbps: 50)
     }
 
     /// Made-up readings for a session that was left half way through and came back with raised
@@ -7953,7 +8152,7 @@ final class OpenNOWStore: ObservableObject {
         game: CloudGame,
         zoneUrl: String? = nil,
         launchOption: GameLaunchOption? = nil,
-        settingsOverride: AppSettings? = nil
+        streamOverride: DeepLinkStreamOverride? = nil
     ) async {
         guard !isEndingSession, !isLaunchingSession else { return }
         sessionError = nil
@@ -7962,9 +8161,8 @@ final class OpenNOWStore: ObservableObject {
             sessionError = lastError
             return
         }
-        var launchSettings = settingsOverride ?? settings
-        launchSettings.normalizeStreamDefaults()
-        launchSettings = nativeLaunchSettings(for: launchSettings, context: "launch")
+        let launchSettings = launchStreamSettings(for: game, streamOverride: streamOverride)
+        let launchBitrateIsSessionOnly = streamBitrateIsSessionOnly(for: game)
         guard let session = authSession else {
             lastError = "Sign in first."
             sessionError = lastError
@@ -8133,6 +8331,7 @@ final class OpenNOWStore: ObservableObject {
             guard generation == authGeneration, operation == sessionOperationGeneration else { throw CancellationError() }
             activeSession = started
             activeStreamSettings = launchSettings
+            activeStreamBitrateIsSessionOnly = launchBitrateIsSessionOnly
             adReportStateById = [:]
             adStartedAtById = [:]
                 startSessionTasks()
@@ -8320,7 +8519,7 @@ final class OpenNOWStore: ObservableObject {
             scheduleDeepLinkLaunch(
                 appId: appId,
                 storefront: query["store"] ?? query["launcher"],
-                settingsOverride: deepLinkSettingsOverride(from: query),
+                streamOverride: DeepLinkStreamOverride(query: query),
                 importURL: url
             )
         case "add", "import":
@@ -8348,13 +8547,13 @@ final class OpenNOWStore: ObservableObject {
                 scheduleDeepLinkLaunch(
                     appId: appId,
                     storefront: query["store"] ?? query["launcher"],
-                    settingsOverride: deepLinkSettingsOverride(from: query)
+                    streamOverride: DeepLinkStreamOverride(query: query)
                 )
             }
         }
     }
 
-    private func scheduleDeepLinkLaunch(appId: String, storefront: String?, settingsOverride: AppSettings?, importURL: URL? = nil) {
+    private func scheduleDeepLinkLaunch(appId: String, storefront: String?, streamOverride: DeepLinkStreamOverride?, importURL: URL? = nil) {
         launchTask?.cancel()
         launchTask = Task { [weak self] in
             guard let self else { return }
@@ -8383,42 +8582,9 @@ final class OpenNOWStore: ObservableObject {
                 game: target.game,
                 zoneUrl: nil,
                 launchOption: target.launchOption,
-                settingsOverride: settingsOverride
+                streamOverride: streamOverride
             )
         }
-    }
-
-    private func deepLinkSettingsOverride(from query: [String: String]) -> AppSettings? {
-        var override = settings
-        var hasOverride = false
-
-        if let rawCodec = query["codec"] ?? query["videoCodec"],
-           let codec = NativeStreamVideoCodec.normalized(rawCodec) {
-            override.preferredCodec = codec.rawValue
-            hasOverride = true
-        }
-
-        if let rawResolution = query["resolution"],
-           let choice = StreamSettingsResolver.resolutionChoices.first(where: {
-               $0.value.caseInsensitiveCompare(rawResolution.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
-           }) {
-            override.streamPreset = .custom
-            override.preferredAspectRatio = choice.aspectRatio
-            override.preferredResolution = choice.value
-            hasOverride = true
-        }
-
-        if let rawFPS = query["fps"],
-           let fps = Int(rawFPS),
-           [30, 60, 120].contains(fps) {
-            override.streamPreset = .custom
-            override.preferredFPS = fps
-            hasOverride = true
-        }
-
-        guard hasOverride else { return nil }
-        override.normalizeStreamDefaults()
-        return override
     }
 
     private func deepLinkLaunchTarget(appId: String, storefront: String?) -> (game: CloudGame, launchOption: GameLaunchOption?)? {
@@ -8574,7 +8740,9 @@ final class OpenNOWStore: ObservableObject {
             guard generation == authGeneration, operation == sessionOperationGeneration else { return }
             authSession = refreshed
             persistAuthSession(refreshed)
-            let requestedSettings = nativeLaunchSettings(for: settings, context: "resumeSession")
+            let requestedSettings = nativeLaunchSettings(for: resumeStreamSettings(for: candidate),
+                                                         context: "resumeSession")
+            let resumeBitrateIsSessionOnly = streamBitrateIsSessionOnly(for: exactGameForRemoteSession(candidate))
             let streamSettings = streamSettingsByAdoptingRemoteProfile(
                 candidate,
                 base: requestedSettings,
@@ -8600,6 +8768,7 @@ final class OpenNOWStore: ObservableObject {
             guard generation == authGeneration, operation == sessionOperationGeneration else { return }
             activeSession = claimed
             activeStreamSettings = streamSettings
+            activeStreamBitrateIsSessionOnly = resumeBitrateIsSessionOnly
             adReportStateById = [:]
             adStartedAtById = [:]
                 startSessionTasks()
@@ -9145,7 +9314,17 @@ final class OpenNOWStore: ObservableObject {
     /// Only the fields the control panel can actually reach are copied across. Taking the whole
     /// object would let a stale snapshot — the streamer holds one from when the session started —
     /// silently revert anything changed in Settings while the game was running.
-    private var streamQualityRollback: (maxBitrateMbps: Int, preferredCodec: String)?
+    private var streamQualityRollback: StreamQualityRollback?
+
+    /// The session's bitrate and codec before an in-stream change, and which of them that change
+    /// saved to Settings: a bitrate the game has its own value for is for this session only.
+    private struct StreamQualityRollback {
+        let maxBitrateMbps: Int
+        let preferredCodec: String
+        var bitrateSaved = false
+        var codecSaved = false
+    }
+
     /// A resolution and frame rate picked in the stream panel, asked for on the next reopen of
     /// that session only. Saved Settings are left alone: this is an experiment, not a new default.
     /// Later reopens follow whatever GeForce NOW then has on record for the session.
@@ -9178,16 +9357,28 @@ final class OpenNOWStore: ObservableObject {
         next.mouseAcceleration = updated.mouseAcceleration
         next.showAntiAfkIndicator = updated.showAntiAfkIndicator
         next.clipboardPasteEnabled = updated.clipboardPasteEnabled
-        // Bitrate and codec are copied only when the in-stream panel moved them away from the
-        // session's own snapshot, so an unrelated in-stream change cannot revert Settings.
+        // Bitrate and codec are each copied only when the in-stream panel moved that one away
+        // from the session's own snapshot, so an unrelated in-stream change cannot revert
+        // Settings or carry a game's own bitrate into them. A bitrate the game had its own value
+        // for at launch changes this session only.
         let snapshot = currentStreamerSettings
-        if snapshot.maxBitrateMbps != updated.maxBitrateMbps || snapshot.preferredCodec != updated.preferredCodec {
+        let bitrateChanged = snapshot.maxBitrateMbps != updated.maxBitrateMbps
+        let codecChanged = snapshot.preferredCodec != updated.preferredCodec
+        if bitrateChanged || codecChanged {
             if streamQualityRollback == nil {
-                streamQualityRollback = (snapshot.maxBitrateMbps, snapshot.preferredCodec)
+                streamQualityRollback = StreamQualityRollback(
+                    maxBitrateMbps: snapshot.maxBitrateMbps, preferredCodec: snapshot.preferredCodec)
             }
-            next.maxBitrateMbps = updated.maxBitrateMbps
-            next.preferredCodec = updated.preferredCodec
-            next.streamPreset = .custom
+            if bitrateChanged && !activeStreamBitrateIsSessionOnly {
+                streamQualityRollback?.bitrateSaved = true
+                next.maxBitrateMbps = updated.maxBitrateMbps
+                next.streamPreset = .custom
+            }
+            if codecChanged {
+                streamQualityRollback?.codecSaved = true
+                next.preferredCodec = updated.preferredCodec
+                next.streamPreset = .custom
+            }
             activeStreamSettings?.maxBitrateMbps = updated.maxBitrateMbps
             activeStreamSettings?.preferredCodec = updated.preferredCodec
             activeStreamSettings?.streamPreset = .custom
@@ -9216,10 +9407,12 @@ final class OpenNOWStore: ObservableObject {
         streamQualityRollback = nil
         activeStreamSettings?.maxBitrateMbps = previous.maxBitrateMbps
         activeStreamSettings?.preferredCodec = previous.preferredCodec
-        guard settings.maxBitrateMbps != previous.maxBitrateMbps
-            || settings.preferredCodec != previous.preferredCodec else { return }
-        settings.maxBitrateMbps = previous.maxBitrateMbps
-        settings.preferredCodec = previous.preferredCodec
+        // Only what the change saved goes back, so a session-only bitrate never reaches Settings.
+        var restored = settings
+        if previous.bitrateSaved { restored.maxBitrateMbps = previous.maxBitrateMbps }
+        if previous.codecSaved { restored.preferredCodec = previous.preferredCodec }
+        guard restored != settings else { return }
+        settings = restored
         persistSettings()
     }
 
@@ -9552,6 +9745,49 @@ final class OpenNOWStore: ObservableObject {
         persistSettings()
     }
 
+    // MARK: Per-game stream settings
+
+    /// The plan the stream settings' choices are offered for.
+    var streamMembershipTier: String? { subscription?.membershipTier ?? user?.membershipTier }
+
+    func gameStreamOverride(for game: CloudGame) -> GameStreamOverride? {
+        settings.gameStreamOverrides[catalogStableGameKey(game)]
+    }
+
+    /// A stream of `game` launched now uses the game's own bitrate, so in-stream bitrate changes
+    /// are for that session only. Read once, when the stream's settings are.
+    private func streamBitrateIsSessionOnly(for game: CloudGame?) -> Bool {
+        game.flatMap(gameStreamOverride(for:))?.maxBitrateMbps != nil
+    }
+
+    func hasGameStreamOverride(for game: CloudGame) -> Bool {
+        gameStreamOverride(for: game).map { !$0.isEmpty } ?? false
+    }
+
+    /// The settings the game's next launch asks for, before a launch link's choices.
+    func streamSettings(for game: CloudGame) -> AppSettings {
+        settings.applyingGameStreamOverride(forGameKey: catalogStableGameKey(game))
+    }
+
+    /// Saves the game's own stream settings, a changed field limited to what Settings offers on
+    /// the current plan; an empty override goes back to the global settings.
+    func setGameStreamOverride(_ override: GameStreamOverride, for game: CloudGame) {
+        var updated = settings
+        let checked = override.validated(membershipTier: streamMembershipTier, changedFrom: gameStreamOverride(for: game))
+        guard updated.setGameStreamOverride(checked, forGameKey: catalogStableGameKey(game)) else {
+            logger.notice("Per-game stream settings not saved game=\(game.title, privacy: .public)")
+            return
+        }
+        guard updated != settings else { return }
+        settings = updated
+        persistSettings()
+    }
+
+    func resetGameStreamOverride(for game: CloudGame) {
+        guard settings.gameStreamOverrides.removeValue(forKey: catalogStableGameKey(game)) != nil else { return }
+        persistSettings()
+    }
+
     func launchRestrictionMessage(for game: CloudGame) -> String? {
         guard membershipTierRequiresPaid(game.membershipTierLabel), isFreeTierUser else {
             return nil
@@ -9582,8 +9818,12 @@ final class OpenNOWStore: ObservableObject {
         persistSettings()
     }
 
-    func resetSettings() {
+    /// Settings back to their defaults. Games' own stream settings are kept unless
+    /// `includingGameStreamOverrides`; Reset App clears everything.
+    func resetSettings(includingGameStreamOverrides: Bool) {
+        let gameStreamOverrides = settings.gameStreamOverrides
         settings = .default
+        if !includingGameStreamOverrides { settings.gameStreamOverrides = gameStreamOverrides }
         settings.normalizeStreamDefaults()
         persistSettings()
         CatalogWallpaperStorage.pruneManagedWallpapers(keeping: nil)
@@ -9603,6 +9843,7 @@ final class OpenNOWStore: ObservableObject {
         defaults.removeObject(forKey: authSessionKey)
         defaults.removeObject(forKey: activeSessionSnapshotKey)
         defaults.removeObject(forKey: activeStreamSettingsKey)
+        defaults.removeObject(forKey: activeStreamBitrateIsSessionOnlyKey)
         defaults.removeObject(forKey: deviceIdKey)
         removeAllCachedCatalog()
         removeAllCachedAccounts()
@@ -10607,15 +10848,22 @@ final class OpenNOWStore: ObservableObject {
     }
 
     private func resolveGameForRemoteSession(_ candidate: RemoteSessionCandidate) -> CloudGame? {
-        if let appId = candidate.appId {
-            if let fromAll = allGames.first(where: { $0.launchAppId == appId || $0.launchOptions.contains(where: { $0.appId == appId }) }) {
-                return fromAll
-            }
-            if let fromLibrary = libraryGames.first(where: { $0.launchAppId == appId || $0.launchOptions.contains(where: { $0.appId == appId }) }) {
-                return fromLibrary
-            }
-        }
-        return featuredGames.first ?? allGames.first ?? libraryGames.first
+        exactGameForRemoteSession(candidate) ?? featuredGames.first ?? allGames.first ?? libraryGames.first
+    }
+
+    /// The game whose launch app ID is the session's, without `resolveGameForRemoteSession`'s
+    /// fallback to an unrelated game.
+    private func exactGameForRemoteSession(_ candidate: RemoteSessionCandidate) -> CloudGame? {
+        guard let appId = candidate.appId else { return nil }
+        let matches: (CloudGame) -> Bool = { $0.launchAppId == appId || $0.launchOptions.contains(where: { $0.appId == appId }) }
+        return allGames.first(where: matches) ?? libraryGames.first(where: matches)
+            ?? importedGames.first(where: matches)
+    }
+
+    /// What resuming `candidate` asks for before the session's own profile is adopted: the global
+    /// stream settings, with the game's own on top only when the session's game is known exactly.
+    func resumeStreamSettings(for candidate: RemoteSessionCandidate) -> AppSettings {
+        settings.applyingGameStreamOverride(forGameKey: exactGameForRemoteSession(candidate).map(catalogStableGameKey))
     }
 
     /// Resolved catalog entry for a remote session (for Jump back in, Session list, etc.).
@@ -10945,11 +11193,13 @@ final class OpenNOWStore: ObservableObject {
     private func persistActiveStreamSettings(_ settings: AppSettings?) {
         guard let settings else {
             defaults.removeObject(forKey: activeStreamSettingsKey)
+            defaults.removeObject(forKey: activeStreamBitrateIsSessionOnlyKey)
             return
         }
         if let encoded = try? JSONEncoder().encode(settings) {
             defaults.set(encoded, forKey: activeStreamSettingsKey)
         }
+        defaults.set(activeStreamBitrateIsSessionOnly, forKey: activeStreamBitrateIsSessionOnlyKey)
     }
 
     private func persistentDeviceId() -> String {

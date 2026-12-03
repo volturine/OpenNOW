@@ -30,7 +30,8 @@ FocusScope {
         const current = session || ({})
         if (current.gpuType) rows.push({label: qsTr("GPU"), value: String(current.gpuType)})
         if (current.serverLocation || current.zone) rows.push({label: qsTr("Zone"), value: String(current.serverLocation || current.zone)})
-        const settings = ShellStore.settings || ({})
+        const launch = ShellStore.pendingLaunchParams || ({})
+        const settings = ShellStore.effectiveStreamSettings(String(current.catalogAppId || launch.catalogAppId || ""))
         const requested = [settings.resolution ? String(settings.resolution) : "",
             settings.fps ? qsTr("%1 FPS").arg(settings.fps) : ""].filter(part => part !== "").join(" · ")
         if (requested !== "") rows.push({label: qsTr("Requested"), value: requested})

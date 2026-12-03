@@ -1528,10 +1528,12 @@ struct GameDetailsFacts: Equatable {
 }
 
 /// The NEXT LAUNCH REQUESTS rows (`GameDetailScreen.qml:511-576`): what the next launch asks
-/// for, from the stream settings. The rig decides the final stream.
+/// for, from the stream settings (`OpenNOWStore.streamSettings(for:)`, with the game's own on
+/// top). The rig decides the final stream.
 struct GameDetailsLaunchRequests: Equatable {
     let picture: String
     let codec: String
+    let bitrate: String
     let region: String
 
     init(settings: AppSettings, membershipTier: String?, regions: [StreamRegion]) {
@@ -1543,6 +1545,7 @@ struct GameDetailsLaunchRequests: Equatable {
         codec = [codecName.isEmpty ? "AUTO" : codecName,
                  quality.bitDepth == 10 ? "10-bit" : "8-bit",
                  quality.chromaFormat == 2 ? "4:4:4" : "4:2:0"].joined(separator: " · ")
+        bitrate = SettingsStreamQualityOptions.bitrateLabel(settings.maxBitrateMbps)
         region = StreamRegion.displayName(preferred: settings.preferredRegion, in: regions)
     }
 }
@@ -1583,6 +1586,7 @@ struct GameLaunchDetailsSheet: View {
     @State private var selectedOption: GameLaunchOption?
     @State private var launchAlertMessage: String?
     @State private var showingRemoveConfirmation = false
+    @State private var showingStreamSettings = false
 
     private var launcherOptions: [GameLaunchOption] { store.launchOptions(for: game) }
     private var savedDefault: GameLaunchOption? { store.defaultLaunchOption(for: game) }
@@ -1641,6 +1645,11 @@ struct GameLaunchDetailsSheet: View {
         } message: {
             Text("Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
         }
+        // Its own sheet: dismissing it leaves this one, and its pending launch, alone.
+        .sheet(isPresented: $showingStreamSettings) {
+            GameStreamSettingsSheet(game: game)
+                .environmentObject(store)
+        }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .modifier(GameDetailsPageSizing())
@@ -1648,6 +1657,12 @@ struct GameLaunchDetailsSheet: View {
             selectedOption = savedDefault ?? launcherOptions.first(where: \.isOwned) ?? launcherOptions.first
         }
         #if DEBUG
+        .task {
+            if ProcessInfo.processInfo.arguments.contains("--opennow-details-stream-settings") {
+                try? await Task.sleep(for: .milliseconds(600))
+                showingStreamSettings = true
+            }
+        }
         .task {
             guard ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("--opennow-zoom-qa-") }) else { return }
             guard !ProcessInfo.processInfo.arguments.contains("--opennow-zoom-qa-hold") else { return }
@@ -1790,6 +1805,11 @@ struct GameLaunchDetailsSheet: View {
                     Haptics.light()
                 }
             }
+            if store.hasGameStreamOverride(for: game) {
+                Button(role: .destructive) { store.resetGameStreamOverride(for: game) } label: {
+                    Label("Reset Stream Settings for This Game", systemImage: "arrow.counterclockwise")
+                }
+            }
             if importedGame != nil {
                 Button(role: .destructive) { showingRemoveConfirmation = true } label: {
                     Label("Remove from Added Games", systemImage: "minus.circle")
@@ -1888,10 +1908,13 @@ struct GameLaunchDetailsSheet: View {
 
     private var requestsPanel: some View {
         let requests = GameDetailsLaunchRequests(
-            settings: store.settings,
-            membershipTier: store.subscription?.membershipTier ?? store.user?.membershipTier,
+            settings: store.streamSettings(for: game),
+            membershipTier: store.streamMembershipTier,
             regions: store.availableRegions
         )
+        let override = store.gameStreamOverride(for: game)
+        let customPicture = GameStreamSettingsField.resolution.isSet(in: override)
+            || GameStreamSettingsField.frameRate.isSet(in: override)
         return OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 ViewThatFits(in: .horizontal) {
@@ -1907,9 +1930,12 @@ struct GameLaunchDetailsSheet: View {
                 }
                 // The link keeps its 44 pt height without pushing the title away from the edge.
                 .padding(.vertical, -10)
-                requestRow("Picture", requests.picture)
-                requestRow("Codec", requests.codec)
-                requestRow("Region", requests.region, showsDot: true)
+                editStreamSettingsButton
+                requestRow(String(localized: "Picture"), requests.picture, isCustom: customPicture)
+                requestRow(String(localized: "Codec"), requests.codec)
+                requestRow(String(localized: "Max Bitrate"), requests.bitrate,
+                           isCustom: GameStreamSettingsField.maxBitrate.isSet(in: override))
+                requestRow(String(localized: "Region"), requests.region, showsDot: true)
                 Text("The rig decides the final stream. These are requests, shown before launch only.")
                     .font(.openNow.caption)
                     .foregroundStyle(theme.textMuted)
@@ -1921,11 +1947,36 @@ struct GameLaunchDetailsSheet: View {
 
     private var requestsTitle: some View {
         // Allowed to wrap: at accessibility sizes the heading is wider than the panel.
-        Text("NEXT LAUNCH REQUESTS")
-            .openNowOverline(lineLimit: nil)
-            .foregroundStyle(theme.textMuted)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+            Text("NEXT LAUNCH REQUESTS")
+                .openNowOverline(lineLimit: nil)
+                .foregroundStyle(theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if store.hasGameStreamOverride(for: game) {
+                GameStreamCustomBadge()
+            }
+        }
+    }
+
+    /// Opens this game's own stream settings over the details.
+    private var editStreamSettingsButton: some View {
+        Button { showingStreamSettings = true } label: {
+            Label {
+                Text("Edit for This Game")
+            } icon: {
+                Image(systemName: "slider.horizontal.3")
+            }
+            .font(OpenNOWFont.nunito(14, .extraBold, relativeTo: .subheadline))
+            .foregroundStyle(theme.focus)
+            .frame(minHeight: OpenNOWSpacing.hitTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Trimmed below only: above, the header's link already reaches 10 pt past its row, and
+        // the two 44 pt targets must not overlap when the header stacks.
+        .padding(.bottom, -6)
+        .accessibilityLabel("Edit stream settings for this game")
     }
 
     /// Settings → Streaming: closes the sheet and asks the shell for Settings › Stream.
@@ -1944,14 +1995,21 @@ struct GameLaunchDetailsSheet: View {
         .accessibilityLabel("Open streaming settings")
     }
 
-    private func requestRow(_ label: String, _ value: String, showsDot: Bool = false) -> some View {
+    /// `isCustom`: the game's own value, marked with a `focus` dot and "Custom".
+    private func requestRow(_ label: String, _ value: String, showsDot: Bool = false,
+                            isCustom: Bool = false) -> some View {
         let valueText = HStack(spacing: 6) {
-            if showsDot {
-                Circle().fill(theme.mint).frame(width: 7, height: 7)
+            if showsDot || isCustom {
+                Circle().fill(isCustom ? theme.focus : theme.mint).frame(width: 7, height: 7)
             }
             Text(value)
                 .font(OpenNOWFont.nunito(15, .extraBold, relativeTo: .subheadline))
                 .foregroundStyle(theme.label)
+            if isCustom {
+                Text("Custom")
+                    .font(OpenNOWFont.nunito(13, .extraBold, relativeTo: .footnote))
+                    .foregroundStyle(theme.focus)
+            }
         }
         let labelText = Text(label)
             .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
@@ -1969,7 +2027,7 @@ struct GameLaunchDetailsSheet: View {
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label), \(value)")
+        .accessibilityLabel(isCustom ? String(localized: "\(label), \(value), custom for this game") : "\(label), \(value)")
     }
 
     private var descriptionSection: some View {

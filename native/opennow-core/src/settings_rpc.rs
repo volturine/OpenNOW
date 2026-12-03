@@ -97,8 +97,18 @@ fn apply(settings: &mut SettingsStore, method: &str, params: &Value) -> Dispatch
             ))
         }
         "settings.reset" => {
+            let keep_game_stream_overrides = match params.get("keepGameStreamOverrides") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(keep)) => *keep,
+                Some(_) => {
+                    return Err((
+                        "invalid_params".to_owned(),
+                        "keepGameStreamOverrides must be a boolean".to_owned(),
+                    ));
+                }
+            };
             let values = settings
-                .reset()
+                .reset_with(keep_game_stream_overrides)
                 .map_err(|message| ("settings_write_failed".to_owned(), message))?;
             Ok((
                 json!({"settings":values}),
@@ -249,5 +259,53 @@ mod tests {
             assert_eq!(response["error"]["code"], code);
             assert!(messages.try_recv().is_err());
         }
+    }
+
+    #[test]
+    fn reset_keeps_game_stream_overrides_only_when_asked() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = Mutex::new(SettingsStore::load(Some(directory.path().to_owned())).unwrap());
+        let overrides = json!({"game-one":{"fps":120}});
+        let set = |key: &str, value: Value| {
+            dispatch(
+                &settings,
+                "settings.set",
+                &json!({"key":key,"value":value}),
+                |_| {},
+            )
+            .unwrap();
+        };
+        let reset = |params: Value| {
+            let (result, event) = dispatch(&settings, "settings.reset", &params, |_| {}).unwrap();
+            assert_eq!(event.unwrap(), ("settings.reset", json!({})));
+            result["settings"].clone()
+        };
+        for (params, kept) in [
+            (json!({}), false),
+            (json!({"keepGameStreamOverrides":null}), false),
+            (json!({"keepGameStreamOverrides":false}), false),
+            (json!({"keepGameStreamOverrides":true}), true),
+        ] {
+            set("gameStreamOverrides", overrides.clone());
+            set("fps", json!(144));
+            let values = reset(params.clone());
+            assert_eq!(values["fps"], json!(60), "{params}");
+            assert_eq!(
+                values["gameStreamOverrides"],
+                if kept { overrides.clone() } else { json!({}) },
+                "{params}"
+            );
+            assert_eq!(settings.lock().unwrap().all(), values);
+        }
+        set("gameStreamOverrides", overrides.clone());
+        let before = settings.lock().unwrap().all();
+        let refused = dispatch(
+            &settings,
+            "settings.reset",
+            &json!({"keepGameStreamOverrides":"yes"}),
+            |_| panic!("refused reset published"),
+        );
+        assert_eq!(refused.unwrap_err().0, "invalid_params");
+        assert_eq!(settings.lock().unwrap().all(), before);
     }
 }

@@ -43,7 +43,7 @@ Item {
         : connectionUnstable ? qsTr("Connection unstable") : decoderLimited ? qsTr("Decoder can't keep up")
         : healthKnown ? qsTr("Stream healthy") : qsTr("Stream statistics")
     readonly property real allocatedBitrateMbps: Math.max(0, numeric(ShellStore.runtimeStreamProfile.maxBitrateMbps)
-        || numeric(profile.maxBitrateMbps) || numeric(ShellStore.settings.maxBitrateMbps) || 0)
+        || numeric(profile.maxBitrateMbps) || numeric(ShellStore.streamBitrateMbps()) || 0)
     readonly property real bitrateUsage: allocatedBitrateMbps > 0 && read("bitrateMbps") !== null
         ? Math.max(0, Math.min(1, read("bitrateMbps") / allocatedBitrateMbps)) : 0
     readonly property string toggleShortcut: String(ShellStore.settings.shortcutToggleStats ?? "Ctrl+N")

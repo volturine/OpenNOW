@@ -500,7 +500,7 @@ fn dispatch(
                 ));
             }
             Ok((
-                json!({"protocolVersion":PROTOCOL_VERSION, "coreVersion":version::APPLICATION_VERSION, "capabilities":["settings", "gfn.deviceAuth", "gfn.providers", "gfn.publicCatalog", "catalog.storePages.v1", "catalog.libraryPages.v1", "catalog.metadata.v1", "account.syncObservation.v1", "account.mutations.scoped.v1", "account.pushInvalidation.v1", "catalog.languages.v1", "queue.servers.v1", "auth.accountPicker.v1", "catalog.storeLocal.v2", "session.adReportIdentity.v1", "gfn.accountLibrary", "gfn.regions", "gfn.subscription", "gfn.cloudmatch", "sessionProxy", "session.terminalCleanup.v1", "session.allocationSettlement.v1", "catalogArtworkCache.v1", "nativeStreamer.v7", "nativeStreamer.ownedNvstNegotiation", "nativeStreamer.dynamicSurface", "nativeStreamer.acceptanceEvidence", "liveAcceptance.v1", "osCredentialStore", "electronAccountMigration", "redactedDiagnostics", "mediaLibrary", "githubUpdateDiscovery", "discordRpc", "feedback", "bugReports", "automaticBugReports.v2", "social.capabilitySurface"]}),
+                json!({"protocolVersion":PROTOCOL_VERSION, "coreVersion":version::APPLICATION_VERSION, "capabilities":["settings", "settings.gameStreamOverrides.v1", "gfn.deviceAuth", "gfn.providers", "gfn.publicCatalog", "catalog.storePages.v1", "catalog.libraryPages.v1", "catalog.metadata.v1", "account.syncObservation.v1", "account.mutations.scoped.v1", "account.pushInvalidation.v1", "catalog.languages.v1", "queue.servers.v1", "auth.accountPicker.v1", "catalog.storeLocal.v2", "session.adReportIdentity.v1", "gfn.accountLibrary", "gfn.regions", "gfn.subscription", "gfn.cloudmatch", "sessionProxy", "session.terminalCleanup.v1", "session.allocationSettlement.v1", "catalogArtworkCache.v1", "nativeStreamer.v7", "nativeStreamer.ownedNvstNegotiation", "nativeStreamer.dynamicSurface", "nativeStreamer.acceptanceEvidence", "liveAcceptance.v1", "osCredentialStore", "electronAccountMigration", "redactedDiagnostics", "mediaLibrary", "githubUpdateDiscovery", "discordRpc", "feedback", "bugReports", "automaticBugReports.v2", "social.capabilitySurface"]}),
                 None,
             ))
         }
@@ -526,6 +526,8 @@ fn dispatch(
                 "codecs":streamer::StreamerService::codec_choices(
                 &settings, &params["runtimeCapabilities"]),
                 "frameRates":frame_rate::frame_rate_choices(
+                &settings, &params["runtimeCapabilities"]),
+                "frameRatesByResolution":frame_rate::frame_rate_choices_by_resolution_class(
                 &settings, &params["runtimeCapabilities"])}),
                 None,
             ))
@@ -815,7 +817,10 @@ fn dispatch(
             .map(|value| (value, None))
             .map_err(gfn_error),
         "session.create" => {
-            let settings = core.settings.lock().expect("settings poisoned").all();
+            let settings = settings::effective_stream_settings(
+                &core.settings.lock().expect("settings poisoned").all(),
+                params["catalogAppId"].as_str(),
+            );
             let (auth, _) = core
                 .gfn
                 .authenticated_snapshot(gfn::TokenPurpose::ServiceId, false)
@@ -920,6 +925,12 @@ fn dispatch(
             }
             core.gfn
                 .prepare_owned_stream(params, |owned| {
+                    let settings = settings::prepared_stream_settings(&settings, owned).map_err(
+                        |message| gfn::ServiceError {
+                            code: "invalid_params",
+                            message,
+                        },
+                    )?;
                     core.streamer
                         .prepare_embedded(owned, &settings)
                         .map_err(|error| gfn::ServiceError {

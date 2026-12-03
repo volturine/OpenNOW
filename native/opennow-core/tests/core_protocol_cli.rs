@@ -85,6 +85,7 @@ fn protocol_six_shells_receive_allocation_settlement_capability() {
         "session.allocationSettlement.v1",
         "session.adReportIdentity.v1",
         "account.mutations.scoped.v1",
+        "settings.gameStreamOverrides.v1",
     ] {
         assert!(capabilities.contains(&json!(capability)));
     }

@@ -236,8 +236,80 @@ OwnershipAcceptance {
             phase = 7
             return 0
         }
+        if (phase === 7) {
+            check(!modal.streamSettingsOpen && !find(modal, "gameStreamSettings"),
+                "the game's stream settings start expanded")
+            find(modal, "gameDetailsTune").clicked()
+            phase = 8
+            return 0
+        }
+        if (phase === 8) {
+            const section = find(modal, "gameStreamSettings")
+            check(modal.streamSettingsOpen && section && section.visible, "Tune did not open the game's stream settings")
+            check(AppController.route === "game-detail", "Tune left the details for the global settings")
+            const body = find(modal, "gameDetailsBody")
+            const summary = find(modal, "gameDetailsSummary")
+            inside(section, body)
+            check(section.mapToItem(body, 0, 0).y - summary.mapToItem(body, 0, 0).y - summary.height
+                >= DesktopTokens.px(20) - 1, "the stream settings lost the section spacing")
+            for (const name of ["gameStreamResolution", "gameStreamFrameRateRow", "gameStreamBitrateRow"])
+                inside(find(section, name), section)
+            const bottom = section.mapToItem(scroll.contentItem, 0, section.height).y
+            check(Math.abs(scroll.contentHeight - bottom - DesktopTokens.px(24)) <= 1,
+                "bottom padding is missing below the stream settings")
+            const sectionControls = buttons(section)
+            check(sectionControls.length > 0
+                && sectionControls[sectionControls.length - 1].objectName === "gameStreamGlobalSettings",
+                "the global stream settings link is not the section's last stop")
+            check(!find(section, "gameStreamSettingsReset").enabled && !ShellStore.hasGameStreamOverride(modal.game),
+                "a game without overrides offers a reset")
+            find(section, "gameStreamFps-120").clicked()
+            const write = client.requests[client.requests.length - 1]
+            check(write.method === "settings.set" && write.params.key === "gameStreamOverrides"
+                && JSON.stringify(write.params.value) === JSON.stringify({"fixture-parent": {fps: 120}}),
+                "the frame rate was not saved as this game's override: " + JSON.stringify(write))
+            check(ShellStore.settings.fps === 60
+                && !client.requests.some(item => item.method === "settings.set" && item.params.key === "fps"),
+                "the game's frame rate changed the global setting")
+            client.responseReceived(write.id, {key: write.params.key, value: write.params.value})
+            phase = 9
+            return 0
+        }
+        if (phase === 9) {
+            const section = find(modal, "gameStreamSettings")
+            const reset = find(section, "gameStreamSettingsReset")
+            check(ShellStore.hasGameStreamOverride(modal.game, "fps") && modal.customStreamSettings
+                && reset.enabled && find(section, "gameStreamFrameRateDefault").visible,
+                "the overridden frame rate is not marked custom")
+            // Space on the focused reset disables it; focus must land on a visible control.
+            reset.forceActiveFocus()
+            key = Qt.Key_Space
+            phase = 10
+            return 0
+        }
+        if (phase === 10) {
+            const section = find(modal, "gameStreamSettings")
+            const write = client.requests[client.requests.length - 1]
+            check(write.method === "settings.set" && write.params.key === "gameStreamOverrides"
+                && JSON.stringify(write.params.value) === "{}", "reset did not remove the game's overrides")
+            client.responseReceived(write.id, {key: write.params.key, value: write.params.value})
+            check(find(modal, "gameDetailsTune").activeFocus, "reset left focus on a disabled control")
+            inspections = count("catalog.launch.inspect")
+            find(section, "gameStreamBitrate").control.forceActiveFocus()
+            key = Qt.Key_Return
+            phase = 11
+            return 0
+        }
+        if (phase === 11) {
+            check(!ShellStore.hasGameStreamOverride(modal.game) && !modal.customStreamSettings,
+                "the game kept overrides after reset")
+            check(count("catalog.launch.inspect") === inspections && ShellStore.launchInspectRequestId === "",
+                "Return in the stream settings started the game")
+            return 1
+        }
         return 1
     }
+    property int inspections: 0
 
     function advanceReportFocus() {
         if (settling) {

@@ -4231,6 +4231,39 @@ mod tests {
     }
 
     #[test]
+    fn embedded_prepare_announces_the_owned_games_bitrate_or_the_session_value() {
+        let service = StreamerService::new();
+        let saved = json!({"codec":"auto", "transportMode":"nvst", "resolution":"1920x1080",
+            "maxBitrateMbps":75, "gameStreamOverrides":{"game":{"maxBitrateMbps":30}}});
+        for (catalog_app_id, session_bitrate, expected) in [
+            (json!("game"), Value::Null, json!(30)),
+            (json!("game"), json!(12), json!(12)),
+            (json!("other"), Value::Null, json!(75)),
+            (Value::Null, Value::Null, json!(75)),
+        ] {
+            let params = json!({
+                "session": {
+                    "sessionId": "session-one",
+                    "catalogAppId": catalog_app_id,
+                    "status": 2,
+                    "signalingUrl": "wss://server.nvidiagrid.net/nvst/",
+                    "negotiatedStreamProfile": {"codec": "H264"}
+                },
+                "sessionMaxBitrateMbps": session_bitrate
+            });
+            let settings = crate::settings::prepared_stream_settings(&saved, &params).unwrap();
+            let prepared = service
+                .prepare_embedded(&params, &settings)
+                .expect("embedded context");
+            assert_eq!(
+                prepared["context"]["settings"]["maxBitrateMbps"], expected,
+                "{params}"
+            );
+            assert!(prepared["context"]["settings"]["gameStreamOverrides"].is_null());
+        }
+    }
+
+    #[test]
     fn embedded_prepare_preserves_replay_opt_in_and_capture_bindings() {
         for enabled in [false, true] {
             for (recording, clip) in [("F12", "Alt+F9"), ("", "")] {

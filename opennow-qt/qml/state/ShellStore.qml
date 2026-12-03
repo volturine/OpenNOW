@@ -63,6 +63,7 @@ QtObject {
         providerCode: root.authSession && root.authSession.provider ? String(root.authSession.provider.code || "") : ""
         nativeRuntimeReady: root.nativeRuntimeReady
         nativeRuntimeCapabilities: root.nativeRuntimeCapabilities
+        streamingGameId: root.activeSession ? String(root.activeSession.catalogAppId || "").trim() : ""
         refreshAccountServices: root.refreshAccountServices
         refreshStreamerDetection: root.refreshStreamerDetection
         syncDiscordPresence: root.syncDiscordPresence
@@ -404,6 +405,7 @@ QtObject {
     property string pinTargetName: qsTr("Profile")
     property string pinMessage: ""
     property var activeSession: null
+    property var sessionStreamBitrate: null
     property var streamIdleWarning: null
     property string colorFormatSessionId: ""
     property string pendingRequestedColorQuality: ""
@@ -429,6 +431,8 @@ QtObject {
             streamRecordingIntentSessionId = ""
         if (streamIdleWarning && streamIdleWarning.sessionId !== sessionId)
             streamIdleWarning = null
+        if (sessionStreamBitrate && sessionStreamBitrate.sessionId !== sessionId)
+            sessionStreamBitrate = null
         if (sessionId !== mediaRecordingTargetSessionId)
             cancelRecordingTarget()
         if (streamRecordingAttempt && sessionId !== streamRecordingAttempt.sessionId) {
@@ -1280,6 +1284,10 @@ QtObject {
         return settingsOwner.canonicalFpsValues()
     }
 
+    function bitrateChoiceValues() {
+        return settingsOwner.bitrateChoiceValues()
+    }
+
     function presetFpsForResolution(width, height) {
         return settingsOwner.presetFpsForResolution(width, height)
     }
@@ -1312,8 +1320,8 @@ QtObject {
         return settingsOwner.maxEntitledFps(resolution)
     }
 
-    function lockedFpsReason() {
-        return settingsOwner.lockedFpsReason()
+    function lockedFpsReason(resolution) {
+        return settingsOwner.lockedFpsReason(resolution)
     }
 
     function resolveEntitledFps(resolution, requested) {
@@ -2175,10 +2183,12 @@ QtObject {
         streamState = "requesting"
         launchRequestedAtMs = Date.now()
         pendingRequestedColorQuality = String(settings.colorQuality || "8bit_420")
+        // The core merges the game's overrides by catalogAppId; entitlement follows that resolution.
+        const launchSettings = settingsOwner.effectiveStreamSettings(String(pendingLaunchParams.catalogAppId || ""))
         streamCreateRequestId = CoreClient.request("session.create",
             Object.assign({}, pendingLaunchParams, {
                 runtimeCapabilities: nativeRuntimeCapabilities,
-                maxEntitledFps: settingsOwner.maxEntitledFps(String(settings.resolution || "")),
+                maxEntitledFps: settingsOwner.maxEntitledFps(String(launchSettings.resolution || "")),
                 // Active display physical DPI (auto per screen / OS).
                 screenDpi: AppController.screenDpi(),
                 devicePixelRatio: Screen.devicePixelRatio
@@ -2189,16 +2199,37 @@ QtObject {
         }
     }
 
+    // The catalog game a session plays, from the launch that found it or the loaded catalog;
+    // "" when unknown. It names the game whose stream overrides the claimed session keeps.
+    function catalogAppIdForSession(session) {
+        const appId = String(session && session.appId || "")
+        if (appId === "")
+            return ""
+        const launch = pendingLaunchParams
+        if (launch && String(launch.variantId || launch.appId || "") === appId)
+            return String(launch.catalogAppId || "")
+        const games = catalogGames || []
+        for (let index = 0; index < games.length; ++index) {
+            if ((games[index].variants || []).some(variant => String(variant.id) === appId))
+                return String(games[index].id)
+        }
+        return ""
+    }
+
     function claimConflictingSession(progressMessage) {
         streamState = "resuming"
         streamMessage = progressMessage
         sessionClaimIsRecovery = false
-        sessionClaimRequestId = CoreClient.request("session.claim", {
+        const params = {
             sessionId: conflictSession.sessionId,
             streamingBaseUrl: conflictSession.streamingBaseUrl,
             appId: String(conflictSession.appId || "0"),
             recoveryMode: true
-        }, 35000)
+        }
+        const catalogAppId = catalogAppIdForSession(conflictSession)
+        if (catalogAppId !== "")
+            params.catalogAppId = catalogAppId
+        sessionClaimRequestId = CoreClient.request("session.claim", params, 35000)
         if (sessionClaimRequestId === "") showConflictClaimFailure("")
     }
 
@@ -2604,10 +2635,11 @@ QtObject {
             ensureNativeRuntimeReady()
             return
         }
-        streamerPrepareRequestId = CoreClient.request("streamer.prepare", {
-            session: activeSession,
-            runtimeCapabilities: nativeRuntimeCapabilities
-        }, 15000)
+        const prepareParams = {session: activeSession, runtimeCapabilities: nativeRuntimeCapabilities}
+        if (sessionStreamBitrate && sessionStreamBitrate.sessionId === String(activeSession.sessionId)
+                && streamBitrateIsSessionOnly())
+            prepareParams.sessionMaxBitrateMbps = sessionStreamBitrate.maxBitrateMbps
+        streamerPrepareRequestId = CoreClient.request("streamer.prepare", prepareParams, 15000)
         if (streamerPrepareRequestId === "")
             acceptStreamerSnapshot(Object.assign({}, streamer, {
                 status: "error",
@@ -2802,13 +2834,17 @@ QtObject {
             return
         }
         sessionClaimIsRecovery = true
-        sessionClaimRequestId = CoreClient.request("session.claim", {
+        const params = {
             sessionId: recoverySessionId,
             streamingBaseUrl: existing.streamingBaseUrl || activeSession.streamingBaseUrl,
             appId: String(activeSession.appId || "0"),
             signalingReconnect: true,
             recoveryMode: true
-        }, 35000)
+        }
+        // A core that restarted lost the session's game; the claim restores it.
+        if (String(activeSession.catalogAppId || "") !== "")
+            params.catalogAppId = String(activeSession.catalogAppId)
+        sessionClaimRequestId = CoreClient.request("session.claim", params, 35000)
         if (sessionClaimRequestId === "") scheduleSessionRecovery(qsTr("Waiting to resume the session…"))
     }
 
@@ -3782,8 +3818,44 @@ QtObject {
         return settingsOwner.setSetting(key, value, source)
     }
 
-    function resetSettings() {
-        return settingsOwner.resetSettings()
+    function resetSettings(keepGameStreamOverrides) {
+        return settingsOwner.resetSettings(keepGameStreamOverrides)
+    }
+
+    function gameStreamOverrideKey(game) { return settingsOwner.gameStreamOverrideKey(game) }
+    function gameStreamOverride(game) { return settingsOwner.gameStreamOverride(game) }
+    function hasGameStreamOverride(game, field) { return settingsOwner.hasGameStreamOverride(game, field) }
+    function gameStreamDefaultFpsLocked(game) { return settingsOwner.gameStreamDefaultFpsLocked(game) }
+    function effectiveStreamSettings(game) { return settingsOwner.effectiveStreamSettings(game) }
+    function setGameStreamOverrideField(game, field, value) {
+        return settingsOwner.setGameStreamOverrideField(game, field, value)
+    }
+    function resetGameStreamOverride(game) { return settingsOwner.resetGameStreamOverride(game) }
+
+    // In-stream bitrate. While the active session's game overrides its bitrate, a change applies
+    // to this session only (sent with the next streamer.prepare) and is never saved; otherwise it
+    // saves the global bitrate as before.
+    function streamBitrateIsSessionOnly() {
+        return Boolean(activeSession)
+            && settingsOwner.hasGameStreamOverride(String(activeSession.catalogAppId || ""), "maxBitrateMbps")
+    }
+
+    // 0 when no bitrate is known.
+    function streamBitrateMbps() {
+        const sessionId = String(activeSession && activeSession.sessionId || "")
+        if (sessionStreamBitrate && sessionId !== "" && sessionStreamBitrate.sessionId === sessionId
+                && streamBitrateIsSessionOnly())
+            return Number(sessionStreamBitrate.maxBitrateMbps)
+        const effective = activeSession
+            ? settingsOwner.effectiveStreamSettings(String(activeSession.catalogAppId || "")) : (settings || ({}))
+        return Number(effective.maxBitrateMbps || 0)
+    }
+
+    function setStreamBitrateMbps(value) {
+        if (!streamBitrateIsSessionOnly())
+            return setSetting("maxBitrateMbps", value)
+        sessionStreamBitrate = {sessionId:String(activeSession.sessionId || ""), maxBitrateMbps:Number(value)}
+        return ""
     }
 
     function updateShortcuts(bindings) {

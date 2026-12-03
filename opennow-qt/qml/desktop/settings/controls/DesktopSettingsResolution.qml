@@ -11,7 +11,13 @@ Item {
     property string value: "1920x1080"
     property bool expanded: false
     property bool fitsMonitor: false
+    // Optional per-game context: a title pill, a suffix for the collapsed description and
+    // extra controls under it.
+    property alias badge: header.badge
+    property string note: ""
+    property alias notes: header.notes
     signal selected(string value)
+    function focusStepper() { stepper.focusSelector() }
     readonly property var choices: items.filter(item => item.kind !== "heading")
     readonly property var available: choices.filter(item => !item.disabled)
     readonly property var current: choices.find(item => item.value === value)
@@ -62,7 +68,8 @@ Item {
         width: parent.width; paperStyle: true; glyph: "monitor"; expanded: root.expanded
         title: qsTr("Resolution")
         description: root.expanded ? qsTr("%1 available · Esc closes").arg(root.available.length)
-            : root.current ? root.current.detail : root.value.replace("x", "×")
+            : (root.current ? root.current.detail : root.value.replace("x", "×"))
+                + (root.note !== "" ? " · " + root.note : "")
         showDivider: !root.expanded; expandable: true
         onExpansionRequested: root.expanded = !root.expanded
         DesktopSettingsStepper {

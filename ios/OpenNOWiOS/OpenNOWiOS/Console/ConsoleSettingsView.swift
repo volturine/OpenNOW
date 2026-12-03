@@ -18,6 +18,7 @@ final class ConsoleSettingsModel: ObservableObject {
     static let backFocusID = "settings.row.back"
     static let confirmCancelFocusID = "settings.confirm.cancel"
     static let confirmActionFocusID = "settings.confirm.action"
+    static let confirmSecondaryActionFocusID = "settings.confirm.secondary"
 
     /// The sections pane, in the touch landing's order: Account (its card there), then the
     /// landing's categories (§5.6).
@@ -78,6 +79,9 @@ final class ConsoleSettingsModel: ObservableObject {
         let actionTitle: String
         var isDestructive = true
         let action: () -> Void
+        /// A second way to go ahead, listed after the first (Reset Settings' "and per-game").
+        var secondaryActionTitle: String? = nil
+        var secondaryAction: (() -> Void)? = nil
     }
 
     enum Sheet {
@@ -207,10 +211,10 @@ final class ConsoleSettingsModel: ObservableObject {
     }
 
     /// The confirmation's action, then the sheet closes.
-    func confirm() {
+    func confirm(secondary: Bool = false) {
         guard case .confirm(let confirmation) = sheet else { return }
         sheet = nil
-        confirmation.action()
+        if secondary { confirmation.secondaryAction?() } else { confirmation.action() }
     }
 
     func closeSheet() {
@@ -543,6 +547,12 @@ struct ConsoleSettingsSheet: View {
                     row(ConsoleSettingsModel.confirmActionFocusID, confirmation.actionTitle,
                         systemImage: confirmation.isDestructive ? "exclamationmark.triangle" : "checkmark") {
                         model.confirm()
+                    }
+                    if let secondaryTitle = confirmation.secondaryActionTitle {
+                        row(ConsoleSettingsModel.confirmSecondaryActionFocusID, secondaryTitle,
+                            systemImage: confirmation.isDestructive ? "exclamationmark.triangle" : "checkmark") {
+                            model.confirm(secondary: true)
+                        }
                     }
                 }
             case nil:

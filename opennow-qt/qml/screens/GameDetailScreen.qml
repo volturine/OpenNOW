@@ -4,6 +4,7 @@ import OpenNOW
 
 FocusScope {
     id: root
+    objectName: "consoleGameDetailScreen"
     property var previewGame: null
     property bool initialPlatformOpen: false
     property bool libraryOptionsOpen: false
@@ -23,7 +24,15 @@ FocusScope {
     readonly property var chipEntries: inlineVariants
         ? variants.map((variant, index) => ({variant: variant, index: index}))
         : (selectedVariant ? [{variant: selectedVariant, index: selectedVariantIndex}] : [])
-    readonly property bool sheetOpen: libraryOptionsOpen || platformSheetOpen || ownershipSheet.opened
+    property bool streamSettingsOpen: false
+    // "" lists the fields; a field name lists that field's choices.
+    property string streamSettingsField: ""
+    readonly property bool sheetOpen: libraryOptionsOpen || platformSheetOpen || ownershipSheet.opened || streamSettingsOpen
+    // What the next launch of this game requests: the global settings with its overrides on top.
+    readonly property var streamSettings: ShellStore.effectiveStreamSettings(root.game)
+    readonly property var streamOverride: ShellStore.gameStreamOverride(root.game)
+    readonly property bool streamSettingsEditable: ShellStore.gameStreamOverrideKey(root.game) !== ""
+    readonly property var streamSettingsFields: ["resolution", "fps", "maxBitrateMbps"]
     onVariantsChanged: Qt.callLater(root.restoreChipFocus)
     readonly property var libraryOptions: {
         const busy = ShellStore.cloudMutationBusy
@@ -51,6 +60,9 @@ FocusScope {
         if (event.key === Qt.Key_Y) {
             if (!event.isAutoRepeat)
                 ShellStore.toggleFavorite(root.game)
+        } else if (event.key === Qt.Key_X) {
+            if (!event.isAutoRepeat && streamSettingsButton.enabled)
+                root.openStreamSettings()
         } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
             if (!event.isAutoRepeat && play.enabled)
                 play.click()
@@ -62,14 +74,18 @@ FocusScope {
     }
 
     function streamQualityLabel() {
-        const resolution = String(ShellStore.settings.resolution || "")
+        const resolution = String(root.streamSettings.resolution || "")
         if (!resolution)
             return "—"
         const parts = resolution.split("x")
         const height = parts.length === 2 ? Number(parts[1]) : 1440
         const named = height >= 2160 ? "4K" : height + "p"
-        const fps = Number(ShellStore.settings.fps || 0)
+        const fps = Number(root.streamSettings.fps || 0)
         return fps > 0 ? qsTr("%1 · %2 FPS").arg(named).arg(fps) : named
+    }
+
+    function bitrateLabel(value) {
+        return qsTr("%1 Mbps").arg(Number(value || 75))
     }
 
     function codecLabel() {
@@ -143,6 +159,103 @@ FocusScope {
             root.selectVariant(index)
     }
 
+    function streamFieldTitle(field) {
+        return field === "resolution" ? qsTr("Resolution") : field === "fps" ? qsTr("Frame rate") : qsTr("Bitrate")
+    }
+
+    function streamFieldText(field, value) {
+        if (field === "resolution") {
+            const resolution = String(value || "1920x1080")
+            const item = ShellStore.resolutionItems().find(entry => entry.kind === "choice" && entry.value === resolution)
+            return item ? item.label + " · " + item.detail : resolution.replace("x", "×")
+        }
+        return field === "fps" ? qsTr("%1 FPS").arg(Number(value || 60)) : root.bitrateLabel(value)
+    }
+
+    readonly property var streamSettingsOptions: {
+        const options = root.streamSettingsFields.map(field => {
+            const custom = root.streamOverride[field] !== undefined
+            const value = root.streamFieldText(field, root.streamSettings[field])
+            return {value: field, label: root.streamFieldTitle(field),
+                detail: custom ? qsTr("Custom · %1").arg(value) : qsTr("Default · %1").arg(value)}
+        })
+        options.push({value: "reset", label: qsTr("Reset to defaults"),
+            detail: qsTr("Use the global stream settings for this game"),
+            disabled: Object.keys(root.streamOverride).length === 0})
+        return options
+    }
+
+    // The field sheet starts with the global value; picking it removes the game's own value.
+    readonly property var streamFieldOptions: {
+        const field = root.streamSettingsField
+        if (field === "")
+            return []
+        const globals = ShellStore.settings || ({})
+        // The global frame rate can be one this game's resolution is not entitled to.
+        const defaultLocked = field === "fps" && ShellStore.gameStreamDefaultFpsLocked(root.game)
+        const options = [{value: undefined, label: qsTr("Use default · %1").arg(root.streamFieldText(field, globals[field])),
+            detail: defaultLocked ? qsTr("Not available at this resolution") : "", disabled: defaultLocked}]
+        if (field === "resolution") {
+            let group = ""
+            for (const item of ShellStore.resolutionItems()) {
+                if (item.kind === "heading") group = item.label
+                else options.push({value: item.value, label: item.label, detail: item.detail, group: group,
+                    disabled: item.disabled === true})
+            }
+        } else if (field === "fps") {
+            const locked = ShellStore.lockedFpsValues(String(root.streamSettings.resolution || ""))
+            for (const value of ShellStore.canonicalFpsValues())
+                options.push({value: value, label: root.streamFieldText(field, value), disabled: locked.indexOf(value) >= 0})
+        } else {
+            // A value set with the desktop slider stays listed so it can be seen and kept.
+            const canonical = ShellStore.bitrateChoiceValues()
+            const custom = root.streamOverride.maxBitrateMbps
+            const values = custom === undefined || canonical.indexOf(Number(custom)) >= 0
+                ? canonical : canonical.concat([Number(custom)]).sort((left, right) => left - right)
+            for (const value of values)
+                options.push({value: value, label: root.bitrateLabel(value)})
+        }
+        return options
+    }
+
+    readonly property int streamFieldCurrentIndex: {
+        const value = root.streamOverride[root.streamSettingsField]
+        if (value === undefined)
+            return 0
+        return root.streamFieldOptions.findIndex((option, index) => index > 0 && String(option.value) === String(value))
+    }
+
+    function openStreamSettings() {
+        if (!root.streamSettingsEditable)
+            return
+        root.focusOrigin = streamSettingsButton
+        root.streamSettingsField = ""
+        root.streamSettingsOpen = true
+    }
+
+    function chooseStreamSetting(index) {
+        const value = root.streamSettingsOptions[index].value
+        if (value === "reset")
+            ShellStore.resetGameStreamOverride(root.game)
+        else
+            root.streamSettingsField = value
+    }
+
+    function chooseStreamFieldValue(index) {
+        ShellStore.setGameStreamOverrideField(root.game, root.streamSettingsField, root.streamFieldOptions[index].value)
+        root.closeStreamField()
+    }
+
+    // Back on the field list, focus returns to the field just edited.
+    function closeStreamField() {
+        const index = root.streamSettingsFields.indexOf(root.streamSettingsField)
+        root.streamSettingsField = ""
+        if (index >= 0 && streamSettingsSheet.opened) {
+            streamSettingsSheet.focusedIndex = index
+            streamSettingsSheet.reveal(index)
+        }
+    }
+
     function openLibraryOptions() {
         root.focusOrigin = optionsButton
         root.libraryOptionsOpen = true
@@ -151,6 +264,8 @@ FocusScope {
     function closeSheets() {
         root.libraryOptionsOpen = false
         root.platformSheetOpen = false
+        root.streamSettingsOpen = false
+        root.streamSettingsField = ""
         const origin = root.focusOrigin
         Qt.callLater(() => { if (origin && !root.sheetOpen) origin.forceActiveFocus() })
     }
@@ -471,8 +586,28 @@ FocusScope {
                 contentSpacing: 12
                 currentItem: root.libraryOptionsOpen
                 KeyNavigation.left: favoriteButton
+                KeyNavigation.right: streamSettingsButton
                 Keys.onUpPressed: root.focusChips()
                 onClicked: root.openLibraryOptions()
+            }
+            ConsoleActionButton {
+                id: streamSettingsButton
+                objectName: "consoleStreamSettingsButton"
+                text: qsTr("Stream settings")
+                glyph: "X"
+                cornerRadius: height / 2
+                rightPadding: 28
+                labelSize: 20
+                labelWeight: Font.ExtraBold
+                glyphSize: 30
+                contentSpacing: 12
+                enabled: root.streamSettingsEditable
+                currentItem: root.streamSettingsOpen
+                Accessible.description: Object.keys(root.streamOverride).length
+                    ? qsTr("This game has its own stream settings") : qsTr("This game uses the global stream settings")
+                KeyNavigation.left: optionsButton
+                Keys.onUpPressed: root.focusChips()
+                onClicked: root.openStreamSettings()
             }
         }
         Text {
@@ -533,9 +668,12 @@ FocusScope {
                 spacing: 10
                 Repeater {
                     model: [
-                        {label: qsTr("Picture"), value: root.streamQualityLabel(), region: false},
-                        {label: qsTr("Codec"), value: root.codecLabel(), region: false},
-                        {label: qsTr("Region"), value: root.regionLabel(), region: true}
+                        {label: qsTr("Picture"), value: root.streamQualityLabel(), region: false,
+                            custom: root.streamOverride.resolution !== undefined || root.streamOverride.fps !== undefined},
+                        {label: qsTr("Bitrate"), value: root.bitrateLabel(root.streamSettings.maxBitrateMbps), region: false,
+                            custom: root.streamOverride.maxBitrateMbps !== undefined},
+                        {label: qsTr("Codec"), value: root.codecLabel(), region: false, custom: false},
+                        {label: qsTr("Region"), value: root.regionLabel(), region: true, custom: false}
                     ]
                     Item {
                         required property var modelData
@@ -543,6 +681,7 @@ FocusScope {
                         height: 24
                         Accessible.role: Accessible.StaticText
                         Accessible.name: modelData.label + ": " + modelData.value
+                            + (modelData.custom ? " · " + qsTr("Custom for this game") : "")
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.label
@@ -559,6 +698,25 @@ FocusScope {
                                 visible: modelData.region
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 9; height: 9; radius: 4.5; color: Theme.mint
+                            }
+                            Rectangle {
+                                objectName: "consoleRequestCustomTag"
+                                visible: modelData.custom
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: customTag.implicitWidth + 16; height: 22; radius: 11
+                                color: Qt.rgba(Theme.focus.r, Theme.focus.g, Theme.focus.b, 0.14)
+                                border.width: 1
+                                border.color: Qt.rgba(Theme.focus.r, Theme.focus.g, Theme.focus.b, 0.5)
+                                Text {
+                                    id: customTag
+                                    anchors.centerIn: parent
+                                    text: qsTr("CUSTOM")
+                                    color: Theme.lightMode ? Theme.label : Theme.focus
+                                    font.family: Theme.monoFont
+                                    font.pixelSize: 12
+                                    font.weight: Font.Bold
+                                    font.letterSpacing: 1.2
+                                }
                             }
                             Text {
                                 text: modelData.value
@@ -590,7 +748,7 @@ FocusScope {
         currentRoute: "home"
         navVisible: false
         leftHints: [{glyph: "B", label: qsTr("Back")}]
-        rightHints: [{glyph: "Y", label: favoriteButton.text}, {glyph: "A", label: play.text}]
+        rightHints: [{glyph: "X", label: streamSettingsButton.text}, {glyph: "Y", label: favoriteButton.text}, {glyph: "A", label: play.text}]
         onRouteRequested: route => AppController.navigate(route)
     }
 
@@ -622,6 +780,37 @@ FocusScope {
             root.closeSheets()
         }
         onDismissed: root.closeSheets()
+    }
+
+    ConsoleChoiceSheet {
+        id: streamSettingsSheet
+        objectName: "consoleGameStreamSettingsSheet"
+        anchors.fill: parent
+        opened: root.streamSettingsOpen && root.streamSettingsField === ""
+        eyebrow: qsTr("STREAM SETTINGS FOR THIS GAME")
+        title: String(root.game.title || "")
+        description: Object.keys(root.streamOverride).length
+            ? qsTr("Custom for this game. Codec, color, HDR and region follow the global settings.")
+            : qsTr("Using the global settings. Changes here apply to this game only.")
+        currentIndex: -1
+        options: root.streamSettingsOptions
+        chooseText: qsTr("Change")
+        dismissText: qsTr("Close")
+        onChosen: index => root.chooseStreamSetting(index)
+        onDismissed: root.closeSheets()
+    }
+
+    ConsoleChoiceSheet {
+        objectName: "consoleGameStreamFieldSheet"
+        anchors.fill: parent
+        opened: root.streamSettingsOpen && root.streamSettingsField !== ""
+        eyebrow: qsTr("STREAM SETTINGS FOR THIS GAME")
+        title: root.streamSettingsField !== "" ? root.streamFieldTitle(root.streamSettingsField) : ""
+        description: String(root.game.title || "")
+        currentIndex: root.streamFieldCurrentIndex
+        options: root.streamFieldOptions
+        onChosen: index => root.chooseStreamFieldValue(index)
+        onDismissed: root.closeStreamField()
     }
 
     ConsoleWarningSheet {

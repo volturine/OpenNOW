@@ -99,6 +99,7 @@ void AcceptanceSession::configureContext()
     m_engine.rootContext()->setContextProperty(
         u"SmokeTestGame"_s,
         m_smokeTest ? QVariantMap{
+            {u"id"_s, u"smoke-test-game"_s},
             {u"title"_s, u"Smoke Test Game"_s},
             {u"isAvailable"_s, true},
             {u"isInLibrary"_s, true},

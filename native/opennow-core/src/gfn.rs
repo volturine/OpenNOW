@@ -2171,6 +2171,14 @@ impl GfnService {
         if !active.is_null() && params["signalingReconnect"] == true {
             owned["signalingReconnect"] = json!(true);
         }
+        // A resume started from a game's page names that game, so its stream overrides apply.
+        if owned["catalogAppId"].is_null()
+            && let Some(game) = params["catalogAppId"]
+                .as_str()
+                .and_then(crate::settings::game_stream_override_key)
+        {
+            owned["catalogAppId"] = json!(game);
+        }
         let result = scoped_result(
             self.cloudmatch
                 .claim(&owned, settings, &session, &self.device_id)?,

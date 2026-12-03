@@ -80,10 +80,34 @@ Column {
         width: parent.width; paperStyle: true
         DesktopSettingsRow {
             width: parent.width; paperStyle: true; glyph: "sliders"; title: qsTr("Reset all settings")
-            description: page.confirmReset ? qsTr("This resets all OpenNOW preferences. Continue?") : qsTr("Restore OpenNOW preferences to their defaults")
+            description: page.confirmReset
+                ? qsTr("Reset only the global settings, or also every game's own stream settings?")
+                : qsTr("Restore OpenNOW preferences to their defaults")
             showDivider: false
-            DesktopSettingsButton { visible: page.confirmReset; text: qsTr("Cancel"); onClicked: page.confirmReset = false }
-            DesktopSettingsButton { text: page.confirmReset ? qsTr("Confirm reset") : qsTr("Reset"); danger: true; onClicked: { if (page.confirmReset) { ShellStore.resetSettings(); page.confirmReset = false } else page.confirmReset = true } }
+            // Cancel takes Reset's place and focus, so a repeated click or key press on Reset
+            // cannot pick a reset the player has not read.
+            DesktopSettingsButton {
+                objectName: "resetGlobalAndGameSettings"
+                visible: page.confirmReset; danger: true; text: qsTr("Reset global and per-game settings")
+                onClicked: { page.confirmReset = false; resetButton.forceActiveFocus(); ShellStore.resetSettings(false) }
+            }
+            DesktopSettingsButton {
+                objectName: "resetGlobalSettingsOnly"
+                visible: page.confirmReset; danger: true; text: qsTr("Reset global settings only")
+                onClicked: { page.confirmReset = false; resetButton.forceActiveFocus(); ShellStore.resetSettings(true) }
+            }
+            DesktopSettingsButton {
+                id: resetCancel
+                objectName: "resetSettingsCancel"
+                visible: page.confirmReset; text: qsTr("Cancel")
+                onClicked: { page.confirmReset = false; resetButton.forceActiveFocus() }
+            }
+            DesktopSettingsButton {
+                id: resetButton
+                objectName: "resetSettings"
+                visible: !page.confirmReset; danger: true; text: qsTr("Reset")
+                onClicked: { page.confirmReset = true; resetCancel.forceActiveFocus() }
+            }
         }
     }
 

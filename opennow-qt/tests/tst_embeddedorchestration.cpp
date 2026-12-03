@@ -26,7 +26,7 @@ bool prepareLaunchGuards(QJSEngine &engine)
         var pendingSessionEnd=null, sessionEndRequestId='';
         var queueSelector={opened:false,begin:function(title){return false}};
         var bugReports={observeTelemetry:function(){},observeFrameDrops:function(){},reportStreamError:function(){}};
-        var launchRequestedAtMs=0;
+        var launchRequestedAtMs=0, catalogGames=[];
         var overlayRequestGeneration=0, screenshotRequestGeneration=0;
         var recordingToggleRequestGeneration=0, shortcutActionGeneration=0;
         function reportSessionStart() {}
@@ -34,7 +34,7 @@ bool prepareLaunchGuards(QJSEngine &engine)
     )JS")).isError()) return false;
     const auto shell = source(QStringLiteral("qml/state/ShellStore.qml"));
     for (const auto &name : {"launchIntentCurrent", "inspectLaunch", "invalidateLaunchInspection",
-             "continueInspectedLaunch", "discoverPendingLaunch"}) {
+             "continueInspectedLaunch", "discoverPendingLaunch", "catalogAppIdForSession"}) {
         const auto match = QRegularExpression(QStringLiteral(
             "    function %1\\([^\\n]*\\) \\{.*?\\n    \\}").arg(QString::fromLatin1(name)),
             QRegularExpression::DotMatchesEverythingOption).match(shell);
@@ -172,7 +172,7 @@ private slots:
         QJSEngine engine;
         engine.globalObject().setProperty(QStringLiteral("gpuAvailable"), gpuAvailable);
         QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
-            var root = this, settings = {}, confirmedSettings = {}, settingWrites = {};
+            var root = this, settings = {}, confirmedSettings = {}, settingWrites = {}, streamingGameId = '';
             var consoleSurfaceRequestId = '', frameGenerationGpu = '', gpuNameCalls = 0;
             var appController = {}, i18n = {setLocale:function() {}};
             var FrameGenerationBenchmark = {gpuName:function() {gpuNameCalls++;return gpuAvailable ? 'test-gpu' : '';}};
@@ -182,7 +182,7 @@ private slots:
             }};
         )JS")).isError());
         for (const auto &name : {"acceptSettings", "ensureFrameGenerationGpu", "frameGenerationResolution",
-                                 "frameGenerationProfileKey", "frameGenerationProfile"})
+                                 "frameGenerationStreamSetting", "frameGenerationProfileKey", "frameGenerationProfile"})
             QVERIFY(loadSettingsFunction(engine, QString::fromLatin1(name)));
         QVERIFY(!engine.evaluate(QStringLiteral("acceptSettings({settings:{}})")).isError());
         QCOMPARE(engine.evaluate(QStringLiteral("gpuNameCalls")).toInt(), 0);
@@ -209,6 +209,7 @@ private slots:
         QJSEngine engine;
         QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
             var root = this, settings = {resolution:'3840x2160',frameGenerationProfiles:{}}, frameGenerationGpu = '';
+            var streamingGameId = '';
             var FrameGenerationBenchmark = {evaluate:function() {return {allowed:[2]}}};
             function frameGenerationSourceFps() {return 60;}
             function frameGenerationDisplayHz() {return 240;}
@@ -224,7 +225,7 @@ private slots:
             )JS")).isError());
         }
         const auto settings = source(QStringLiteral("qml/state/settings/SettingsState.qml"));
-        for (const auto &name : {"frameGenerationResolution", "frameGenerationProfileKey"})
+        for (const auto &name : {"frameGenerationResolution", "frameGenerationStreamSetting", "frameGenerationProfileKey"})
             QVERIFY(loadSettingsFunction(engine, QString::fromLatin1(name)));
         const auto handler = QRegularExpression(QStringLiteral(
             "        function onFinished\\(result\\) \\{.*?\\n        \\}"),
@@ -1037,6 +1038,8 @@ private slots:
             QCOMPARE(engine.evaluate(QStringLiteral("requests[0].params.sessionId")).toString(), QStringLiteral("same"));
             QCOMPARE(engine.evaluate(QStringLiteral("requests[0].params.streamingBaseUrl")).toString(), QStringLiteral("https://region"));
             QVERIFY(engine.evaluate(QStringLiteral("requests[0].params.recoveryMode")).toBool());
+            // The resumed session keeps the launched game, so its stream overrides still apply.
+            QCOMPARE(engine.evaluate(QStringLiteral("requests[0].params.catalogAppId")).toString(), QStringLiteral("parent"));
             QVERIFY(!engine.evaluate(QStringLiteral("streamBusy = true; resolveSessionConflict('resume')")).isError());
             QCOMPARE(engine.evaluate(QStringLiteral("requests.length")).toInt(), 1);
         } else if (expectedState == QStringLiteral("conflict")) {
@@ -1057,10 +1060,10 @@ private slots:
         QJSEngine engine;
         engine.installExtensions(QJSEngine::TranslationExtension);
         for (const auto &name : {"resolveSessionConflict", "claimConflictingSession", "showConflictClaimFailure",
-                                 "stopConflictingSession", "showSessionStopFailure"})
+                                 "stopConflictingSession", "showSessionStopFailure", "catalogAppIdForSession"})
             QVERIFY(loadShellFunction(engine, QString::fromLatin1(name)));
         const auto result = engine.evaluate(QStringLiteral(R"JS(
-            var ready = true, signedIn = true, streamBusy = false;
+            var ready = true, signedIn = true, streamBusy = false, catalogGames = [];
             var conflictSession = {sessionId:'browser-session', streamingBaseUrl:'https://region'};
             var pendingLaunchParams = null, streamStopRequestId = '', sessionClaimRequestId = '';
             var forceNewAfterStop = false, refuseRequest = false, requests = [];
@@ -1098,7 +1101,8 @@ private slots:
             var pendingLaunchParams = {appId:'123'}, settings = {}, nativeRuntimeCapabilities = {};
             var streamState = 'checking', streamMessage = '', streamCreateRequestId = '';
             var pendingRequestedColorQuality = '', launchRequestedAtMs = 0;
-            var settingsOwner = {maxEntitledFps:function(){return 60;}};
+            var settingsOwner = {maxEntitledFps:function(){return 60;},
+                effectiveStreamSettings:function(){return settings;}};
             var AppController = {screenDpi:function(){return 96;}};
             var Screen = {devicePixelRatio:1};
             var streamPollTimer = {stop:function(){}};
@@ -1330,6 +1334,194 @@ private slots:
         QVERIFY2(!result.isError(), qPrintable(result.toString()));
         QCOMPARE(engine.evaluate(QStringLiteral("streamerPrepareRequestId")).toString(), QString());
         QCOMPARE(engine.evaluate(QStringLiteral("prepares")).toInt(), 0);
+    }
+
+    void overriddenGameBitrateChangesInStreamStaySessionOnly()
+    {
+        QJSEngine engine;
+        QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
+            var ready = true, activeSession = {sessionId:'seat', catalogAppId:'game'}, sessionRecoveryPending = false;
+            var sessionRecoveryAwaitingAuth = false, coreSessionRestoreId = '', sessionStopIntentId = '';
+            var streamStopRequestId = '', streamerStopRequestId = '', streamerStartRequestId = '';
+            var streamerPrepareRequestId = '', sessionClaimRequestId = '', streamerRecoveryExhausted = false;
+            var streamerRestartTimer = {running:false}, streamer = null, nativeRuntimeReady = true;
+            var nativeRuntimeCapabilities = {}, sessionStreamBitrate = null, settings = {maxBitrateMbps:75};
+            var streamIdleWarning = null, streamColorFormat = null, microphoneRequestId = '';
+            var sessionMicrophoneMode = 'disabled', streamInputStateKnown = false, streamerStopExpected = false;
+            var overlayRequestGeneration = 0, screenshotRequestGeneration = 0, recordingToggleRequestGeneration = 0;
+            var shortcutActionGeneration = 0, overrides = {game:{maxBitrateMbps:30}}, writes = [], prepares = [];
+            var settingsOwner = {
+                hasGameStreamOverride:function(game, field) {return Boolean(overrides[game] && overrides[game][field] !== undefined);},
+                effectiveStreamSettings:function(game) {return Object.assign({}, settings, overrides[game] || {});}
+            };
+            function setSetting(key, value) {writes.push(key);}
+            function qsTr(text) {return text;}
+            var CoreClient = {request:function(method, params){prepares.push(params); return 'prepare';}};
+        )JS")).isError());
+        for (const auto &name : {"streamBitrateIsSessionOnly", "streamBitrateMbps", "setStreamBitrateMbps",
+                 "startNativeStreamer"})
+            QVERIFY(loadShellFunction(engine, QString::fromLatin1(name)));
+        const auto check = [&](const QString &script) {
+            const auto result = engine.evaluate(script);
+            QVERIFY2(!result.isError(), qPrintable(result.toString()));
+            QVERIFY2(result.toBool(), qPrintable(script));
+        };
+        check(QStringLiteral("streamBitrateIsSessionOnly() && streamBitrateMbps() === 30"));
+        check(QStringLiteral(R"JS(
+            setStreamBitrateMbps(50);
+            writes.length === 0 && streamBitrateMbps() === 50 && settings.maxBitrateMbps === 75;
+        )JS"));
+        check(QStringLiteral(R"JS(
+            startNativeStreamer();
+            prepares.length === 1 && prepares[0].sessionMaxBitrateMbps === 50 && prepares[0].session === activeSession;
+        )JS"));
+        // A later seat or a game without a bitrate override never receives the session value,
+        // and the in-stream change saves the global bitrate as before.
+        check(QStringLiteral(R"JS(
+            streamerPrepareRequestId = ''; streamer = null;
+            activeSession = {sessionId:'next', catalogAppId:'game'};
+            startNativeStreamer();
+            prepares.length === 2 && prepares[1].sessionMaxBitrateMbps === undefined;
+        )JS"));
+        check(QStringLiteral(R"JS(
+            activeSession = {sessionId:'other', catalogAppId:'plain'};
+            setStreamBitrateMbps(100);
+            !streamBitrateIsSessionOnly() && writes.length === 1 && writes[0] === 'maxBitrateMbps';
+        )JS"));
+    }
+
+    void launchEntitlementFollowsTheGamesResolution()
+    {
+        QJSEngine engine;
+        engine.installExtensions(QJSEngine::TranslationExtension);
+        QVERIFY(loadShellFunction(engine, QStringLiteral("requestNewSession")));
+        QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
+            var gameStreamOverrideFields = ['resolution', 'fps', 'maxBitrateMbps'];
+            var settings = {resolution:'1920x1080', fps:60,
+                gameStreamOverrides:{game:{resolution:'2560x1440', fps:120}}};
+        )JS")).isError());
+        for (const auto &name : {"gameStreamOverrideKey", "gameStreamOverride", "effectiveStreamSettings"})
+            QVERIFY(loadSettingsFunction(engine, QString::fromLatin1(name)));
+        const auto result = engine.evaluate(QStringLiteral(R"JS(
+            var nativeRuntimeCapabilities = {}, streamState = '', streamCreateRequestId = '';
+            var pendingRequestedColorQuality = '', launchRequestedAtMs = 0, asked = [], creates = [];
+            var settingsOwner = {
+                maxEntitledFps:function(resolution) {asked.push(resolution); return resolution === '2560x1440' ? 120 : 360;},
+                effectiveStreamSettings:effectiveStreamSettings
+            };
+            var AppController = {screenDpi:function(){return 96;}};
+            var Screen = {devicePixelRatio:1};
+            var CoreClient = {request:function(method, params) {creates.push(params); return 'create';}};
+            var pendingLaunchParams = {appId:'1', catalogAppId:'game'};
+            requestNewSession();
+            pendingLaunchParams = {appId:'2', catalogAppId:'plain'};
+            requestNewSession();
+            asked.join() === '2560x1440,1920x1080' && creates[0].maxEntitledFps === 120
+                && creates[1].maxEntitledFps === 360 && creates[0].catalogAppId === 'game';
+        )JS"));
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QVERIFY(result.toBool());
+    }
+
+    void gameStreamFrameRateFollowsTheGamesResolution()
+    {
+        QJSEngine engine;
+        engine.installExtensions(QJSEngine::TranslationExtension);
+        QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
+            var gameStreamOverrideFields = ['resolution', 'fps', 'maxBitrateMbps'];
+            var capabilityGatedFpsValues = [360], writes = [];
+            var settings = {resolution:'2560x1440', fps:240, gameStreamOverrides:{}};
+            var subscription = {entitledResolutions:[
+                {width:1920,height:1080,fps:360}, {width:2560,height:1440,fps:240}, {width:3840,height:2160,fps:120}]};
+            var full = [{value:240,disabled:false,reason:null}, {value:360,disabled:false,reason:null}];
+            var other = [{value:240,disabled:false,reason:null}, {value:360,disabled:true,reason:'360 FPS is offered at full HD only.'}];
+            var frameRateDescriptors = other, frameRateDescriptorsByResolution = {fullHd:full, other:other};
+            function setSetting(key, value) {writes.push([key, value]); settings[key] = value; return 'write';}
+        )JS")).isError());
+        for (const auto &name : {"canonicalFpsValues", "presetFpsForResolution", "frameRateDescriptorsFor",
+                 "frameRateDescriptor", "frameRateGated", "frameRateEligible", "frameRateReason",
+                 "isFpsCoveredByEntitlement", "entitledFpsForResolution", "unentitledFpsValues",
+                 "knownLockedFpsValues", "lockedFpsValues", "lockedFpsReason", "resolveEntitledFps",
+                 "gameStreamOverrideKey", "gameStreamOverride", "writeGameStreamOverride",
+                 "entitledGameStreamOverride", "gameStreamDefaultFpsLocked", "setGameStreamOverrideField",
+                 "clampGameStreamFpsToEntitlement"})
+            QVERIFY2(loadSettingsFunction(engine, QString::fromLatin1(name)), name);
+        const auto check = [&](const QString &script) {
+            const auto result = engine.evaluate(script);
+            QVERIFY2(!result.isError(), qPrintable(result.toString()));
+            QVERIFY2(result.toBool(), qPrintable(script));
+        };
+        // The global 1440p resolution locks 360; a game at full HD does not inherit that lock.
+        check(QStringLiteral("lockedFpsValues('2560x1440').indexOf(360) >= 0 && lockedFpsReason('2560x1440') !== ''"));
+        check(QStringLiteral("lockedFpsValues('1920x1080').indexOf(360) < 0 && lockedFpsReason('1920x1080') === ''"));
+        // A 4K game stores the nearest entitled rate; returning its rate to the 240 default is locked.
+        check(QStringLiteral(R"JS(
+            setGameStreamOverrideField({id:'game'}, 'resolution', '3840x2160');
+            settings.gameStreamOverrides.game.fps === 120 && gameStreamDefaultFpsLocked('game');
+        )JS"));
+        check(QStringLiteral(R"JS(
+            setGameStreamOverrideField('game', 'fps', undefined);
+            settings.gameStreamOverrides.game.fps === 120;
+        )JS"));
+        check(QStringLiteral(R"JS(
+            setGameStreamOverrideField('game', 'resolution', undefined);
+            settings.gameStreamOverrides.game.resolution === undefined && !gameStreamDefaultFpsLocked('game');
+        )JS"));
+        // A bitrate-only game keeps the global pair, and a later membership change corrects
+        // every game in one write.
+        check(QStringLiteral(R"JS(
+            writes = [];
+            settings.gameStreamOverrides = {game:{fps:240, resolution:'3840x2160'}, bitrate:{maxBitrateMbps:30}};
+            clampGameStreamFpsToEntitlement();
+            writes.length === 1 && settings.gameStreamOverrides.game.fps === 120
+                && settings.gameStreamOverrides.bitrate.fps === undefined;
+        )JS"));
+        check(QStringLiteral("writes = []; clampGameStreamFpsToEntitlement() === '' && writes.length === 0"));
+    }
+
+    void frameGenerationFollowsTheStreamingGamesSettings()
+    {
+        QJSEngine engine;
+        QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
+            var streamingGameId = '';
+            var settings = {resolution:'1920x1080', fps:60,
+                gameStreamOverrides:{game:{resolution:'2560x1440', fps:120}}};
+            function selectableFpsValues() {return [30, 60];}
+        )JS")).isError());
+        for (const auto &name : {"frameGenerationStreamSetting", "frameGenerationResolution", "frameGenerationSourceFps"})
+            QVERIFY(loadSettingsFunction(engine, QString::fromLatin1(name)));
+        QVERIFY(engine.evaluate(QStringLiteral(
+            "frameGenerationSourceFps() === 60 && frameGenerationResolution().text === '1920x1080'")).toBool());
+        QVERIFY(engine.evaluate(QStringLiteral(
+            "streamingGameId = 'game'; frameGenerationSourceFps() === 120 && frameGenerationResolution().width === 2560")).toBool());
+        QVERIFY(engine.evaluate(QStringLiteral(
+            "streamingGameId = 'plain'; frameGenerationSourceFps() === 60")).toBool());
+    }
+
+    void settingsResetSendsTheChosenOverrideScope()
+    {
+        QJSEngine engine;
+        engine.installExtensions(QJSEngine::TranslationExtension);
+        for (const auto &name : {"resetSettings", "continueSettingsReset"})
+            QVERIFY(loadSettingsFunction(engine, QString::fromLatin1(name)));
+        const auto result = engine.evaluate(QStringLiteral(R"JS(
+            var ready = true, resetting = false, resetKeepsGameStreamOverrides = false, resetRequestId = '';
+            var settingsRequestId = '', settingWrites = {}, consoleSurfaceRequestId = '', shortcutUpdateRequestId = '';
+            var consoleSurfaceDesiredValue = false, consoleSurfaceConfirmedValue = false, consoleSurfaceRequestValue = false;
+            var resets = [];
+            function resetStarted() {}
+            function cancelOwnedRequest() {}
+            var coreClient = {request:function(method, params) {resets.push([method, params]); return 'reset';}};
+            resetSettings(true);
+            resetting = false; resetRequestId = '';
+            resetSettings(false);
+            resetting = false; resetRequestId = '';
+            resetSettings();
+            JSON.stringify(resets);
+        )JS"));
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QCOMPARE(result.toString(), QStringLiteral(
+            R"([["settings.reset",{"keepGameStreamOverrides":true}],["settings.reset",{}],["settings.reset",{}]])"));
     }
 
     void invalidPreparedMediaStillReportsFailure()
@@ -2562,7 +2754,7 @@ private slots:
             var streamStartedAtMs = 0, streamState = '', streamMessage = '', runtimeStreamProfile = {};
             var sessionSetupProgress = {title:'Preparing',detail:'Waiting for a seat'};
             var streamPollRequestId = '', streamStopRequestId = '', streamerStopRequestId = '';
-            var streamerStartRequestId = '', sessionClaimRequestId = '', streamerPrepareRequestId = '';
+            var streamerStartRequestId = '', sessionClaimRequestId = '', streamerPrepareRequestId = '', sessionStreamBitrate = null;
             var streamerRestartAttempts = 0, sessionReconnectAttempts = 0, streamPollFailureAttempts = 0;
             var sessionRecoveryPending = false, sessionRecoveryAwaitingAuth = false;
             var streamerRecoveryExhausted = false, streamerStopExpected = false, streamRecordingActive = false;
@@ -2744,7 +2936,7 @@ private slots:
             var streamerRecoveryExhausted = false, streamerRestartRecoveryCount = 0, sessionRecoveryCount = 0;
             var streamerStopExpected = false, streamInputStateKnown = false, streamRecordingActive = false;
             var streamStartedAtMs = 1, desiredStreamInputPaused = false, sessionClaimRequestId = '';
-            var sessionClaimIsRecovery = false, streamerStartRequestId = '', streamerPrepareRequestId = '';
+            var sessionClaimIsRecovery = false, streamerStartRequestId = '', streamerPrepareRequestId = '', sessionStreamBitrate = null;
             var sessionRecoveryPending = false, sessionRecoveryAwaitingAuth = false, recoveryDiscoveryRequestId = '', recoverySessionId = '';
             var streamerStopRequestId = '', streamStopRequestId = '', streamPollRequestId = '';
             var NativeStreamRuntime = {running: false}, nativeRuntimeCapabilities = {};

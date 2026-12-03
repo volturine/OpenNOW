@@ -154,13 +154,36 @@ enum SettingsStreamQualityOptions {
     static let aspectRatios = StreamSettingsResolver.aspectRatioOptions
     static let bitrates = StreamSettingsResolver.bitrateOptionsMbps
 
+    /// Every frame rate some plan streams at.
+    static let allFrameRates = [30, 60, 90, 120]
+
     /// Ultimate streams at up to 120 fps; every other plan at 30 or 60.
     static func frameRates(membershipTier: String?) -> [Int] {
-        StreamSettingsResolver.plan(for: membershipTier) >= .ultimate ? [30, 60, 90, 120] : [30, 60]
+        StreamSettingsResolver.plan(for: membershipTier) >= .ultimate ? allFrameRates : allFrameRates.filter { $0 <= 60 }
     }
 
     static func bitrateLabel(_ value: Int) -> String {
         value == 0 ? "Auto" : "\(value) Mbps"
+    }
+
+    /// "Auto", then every resolution for the aspect ratio; ones above the plan stay listed,
+    /// disabled, labelled by `label` (the choice and whether the plan has it).
+    static func resolutionOptions(
+        aspectRatio: String,
+        membershipTier: String?,
+        label: (StreamSettingsResolver.StreamResolutionChoice, Bool) -> String = SettingsStreamQualityOptions.resolutionLabel(_:available:)
+    ) -> [OpenNOWOption<String>] {
+        [OpenNOWOption(value: "Auto", label: "Auto")]
+            + StreamSettingsResolver.choices(forAspectRatio: aspectRatio).map { choice in
+                let available = StreamSettingsResolver.isResolutionAvailable(choice, membershipTier: membershipTier)
+                return OpenNOWOption(value: choice.value, label: label(choice, available), isEnabled: available)
+            }
+    }
+
+    /// A resolution, with the plan it needs when the account's plan does not have it.
+    static func resolutionLabel(_ choice: StreamSettingsResolver.StreamResolutionChoice, available: Bool) -> String {
+        guard !available, let plan = choice.requiredPlan.label else { return choice.label }
+        return "\(choice.label) · \(plan)"
     }
 }
 
@@ -269,10 +292,15 @@ struct SettingsView: View {
             focusPendingSearch(attemptsLeft: Self.searchFocusAttempts)
         }
         .confirmationDialog("Reset settings?", isPresented: $showingResetConfirmation, titleVisibility: .visible) {
-            Button("Reset Settings", role: .destructive) {
-                store.resetSettings()
+            Button("Reset Global Settings Only", role: .destructive) {
+                store.resetSettings(includingGameStreamOverrides: false)
+            }
+            Button("Reset Global and Per-Game Settings", role: .destructive) {
+                store.resetSettings(includingGameStreamOverrides: true)
             }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Games with their own stream settings keep them unless you also reset per-game settings.")
         }
         .confirmationDialog("Reset app?", isPresented: $showingResetAppConfirmation, titleVisibility: .visible) {
             Button("Reset App", role: .destructive) {
@@ -476,7 +504,12 @@ struct SettingsView: View {
         let question: ConsoleSettingsModel.Confirmation
         switch confirmation {
         case .resetSettings:
-            question = .init(title: "Reset settings?", actionTitle: "Reset Settings") { store.resetSettings() }
+            question = .init(title: String(localized: "Reset settings?"),
+                             message: String(localized: "Games with their own stream settings keep them unless you also reset per-game settings."),
+                             actionTitle: String(localized: "Reset Global Settings Only"),
+                             action: { store.resetSettings(includingGameStreamOverrides: false) },
+                             secondaryActionTitle: String(localized: "Reset Global and Per-Game Settings"),
+                             secondaryAction: { store.resetSettings(includingGameStreamOverrides: true) })
         case .resetApp:
             question = .init(title: "Reset app?",
                              message: "This clears local settings, saved accounts, launch choices, favorites, session state, and cached images on this device.",
@@ -1224,12 +1257,10 @@ struct SettingsView: View {
     /// "Auto", then every resolution for the aspect ratio; ones above the plan stay listed,
     /// disabled, with the plan they need, and the stepper's chevrons skip them.
     private var resolutionOptions: [OpenNOWOption<String>] {
-        [OpenNOWOption(value: "Auto", label: "Auto")]
-            + StreamSettingsResolver.choices(forAspectRatio: store.settings.preferredAspectRatio).map { choice in
-                let available = resolutionAvailable(choice)
-                return OpenNOWOption(value: choice.value, label: resolutionLabel(for: choice, available: available),
-                                     isEnabled: available)
-            }
+        SettingsStreamQualityOptions.resolutionOptions(aspectRatio: store.settings.preferredAspectRatio,
+                                                       membershipTier: currentMembershipTier) { choice, available in
+            resolutionLabel(for: choice, available: available)
+        }
     }
 
     private var maxBitrateBinding: Binding<Double> {
@@ -2563,8 +2594,7 @@ struct SettingsView: View {
         for choice: StreamSettingsResolver.StreamResolutionChoice,
         available: Bool
     ) -> String {
-        var label = choice.label
-        if !available, let plan = choice.requiredPlan.label { label += " · \(plan)" }
+        var label = SettingsStreamQualityOptions.resolutionLabel(choice, available: available)
         if store.settings.metalFXUpscalingEnabled {
             let source = StreamSettingsResolver.pixelSize(choice.value)
             let target = NativeStreamVideoEffectsPolicy.presentationSize(source: source,

@@ -36,6 +36,12 @@ const MAXIMUM_CONTROLLER_PROFILE_MAPPING_CHARS: usize = 40;
 /// A profile's per-game Steam Input layout choices, keyed by the game's trimmed, lowercased title.
 const MAXIMUM_CONTROLLER_GAME_LAYOUTS: usize = 64;
 const MAXIMUM_CONTROLLER_GAME_KEY_CHARS: usize = 120;
+/// Per-game stream overrides, keyed by the session's `catalogAppId`. Each entry holds only the
+/// fields the player changed for that game; every other stream setting comes from the globals.
+pub const GAME_STREAM_OVERRIDES: &str = "gameStreamOverrides";
+const GAME_STREAM_OVERRIDE_FIELDS: [&str; 3] = ["resolution", "fps", "maxBitrateMbps"];
+const MAXIMUM_GAME_STREAM_OVERRIDES: usize = 1000;
+const MAXIMUM_GAME_STREAM_OVERRIDE_KEY_CHARS: usize = 128;
 /// The player's scaling of imported Steam Input layouts: percentages, then the flick-stick turn.
 const STEAM_INPUT_TUNING: [(&str, i64, i64, i64); 5] = [
     ("steamInputTrackpadMouse", 10, 500, 100),
@@ -317,13 +323,26 @@ impl SettingsStore {
         Ok(self.values.get(key).cloned().unwrap_or(Value::Null))
     }
 
+    #[cfg(test)]
     pub fn reset(&mut self) -> Result<Value, String> {
+        self.reset_with(false)
+    }
+
+    /// Restores the defaults. `keep_game_stream_overrides` resets only the global settings and
+    /// leaves every game's stream overrides in place.
+    pub fn reset_with(&mut self, keep_game_stream_overrides: bool) -> Result<Value, String> {
         let previous_values = self.values.clone();
         self.values = defaults();
         self.values.insert(
             "onboardingCompleted".to_owned(),
             previous_values["onboardingCompleted"].clone(),
         );
+        if keep_game_stream_overrides {
+            self.values.insert(
+                GAME_STREAM_OVERRIDES.to_owned(),
+                previous_values[GAME_STREAM_OVERRIDES].clone(),
+            );
+        }
         self.normalize();
         if let Err(error) = self.save() {
             self.values = previous_values;
@@ -951,8 +970,8 @@ fn normalize_game_collections(mut value: Value) -> Result<Value, String> {
     Ok(value)
 }
 
-fn normalize_resolution(values: &mut Map<String, Value>) {
-    let valid = values["resolution"]
+fn is_valid_resolution(value: &Value) -> bool {
+    value
         .as_str()
         .and_then(|value| value.split_once('x'))
         .and_then(|(width, height)| Some((width.parse::<u32>().ok()?, height.parse::<u32>().ok()?)))
@@ -961,8 +980,11 @@ fn normalize_resolution(values: &mut Map<String, Value>) {
                 && (480..=4320).contains(&height)
                 && width % 2 == 0
                 && height % 2 == 0
-        });
-    if !valid {
+        })
+}
+
+fn normalize_resolution(values: &mut Map<String, Value>) {
+    if !is_valid_resolution(&values["resolution"]) {
         values.insert("resolution".to_owned(), json!("1920x1080"));
     }
 }
@@ -1013,22 +1035,107 @@ fn clamp_integer(
 }
 
 fn clamp_bitrate_mbps(values: &mut Map<String, Value>) {
+    let stored = bitrate_mbps(values.get("maxBitrateMbps")).unwrap_or_else(|| Value::from(75));
+    values.insert("maxBitrateMbps".to_owned(), stored);
+}
+
+/// A finite bitrate clamped like the saved `maxBitrateMbps`, or `None` for anything else.
+pub fn bitrate_mbps(value: Option<&Value>) -> Option<Value> {
     // 0.22 Mbps is 220 kbps. Whole numbers stay integers so existing settings
     // and the 10–200 Mbps slider keep their previous JSON shape.
-    let raw = values
-        .get("maxBitrateMbps")
+    let raw = value
         .and_then(Value::as_f64)
-        .filter(|value| value.is_finite())
-        .unwrap_or(75.0);
+        .filter(|value| value.is_finite())?;
     let value = (raw.clamp(0.22, 200.0) * 100.0).round() / 100.0;
-    let stored = if (value - value.round()).abs() < 1e-9 {
+    Some(if (value - value.round()).abs() < 1e-9 {
         Value::from(value.round() as i64)
     } else {
         serde_json::Number::from_f64(value)
             .map(Value::Number)
             .unwrap_or_else(|| Value::from(75))
-    };
-    values.insert("maxBitrateMbps".to_owned(), stored);
+    })
+}
+
+/// Game ID to the stream fields that game overrides. Each field passes the same checks as its
+/// global setting, except that an invalid field is dropped instead of reset to a default, so the
+/// game falls back to the global value. Unknown fields, empty entries and keys that are blank or
+/// too long are dropped; at most `MAXIMUM_GAME_STREAM_OVERRIDES` entries are kept, in key order.
+fn normalize_game_stream_overrides(value: &Value) -> Map<String, Value> {
+    let mut normalized = Map::new();
+    for (key, entry) in value.as_object().into_iter().flatten() {
+        if normalized.len() >= MAXIMUM_GAME_STREAM_OVERRIDES {
+            break;
+        }
+        let Some(key) = game_stream_override_key(key).filter(|key| !normalized.contains_key(*key))
+        else {
+            continue;
+        };
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        let mut fields = Map::new();
+        if let Some(resolution) = entry
+            .get("resolution")
+            .filter(|value| is_valid_resolution(value))
+        {
+            fields.insert("resolution".to_owned(), resolution.clone());
+        }
+        if let Some(fps) = entry.get("fps").and_then(Value::as_i64) {
+            fields.insert("fps".to_owned(), json!(fps.clamp(30, 360)));
+        }
+        if let Some(bitrate) = bitrate_mbps(entry.get("maxBitrateMbps")) {
+            fields.insert("maxBitrateMbps".to_owned(), bitrate);
+        }
+        if !fields.is_empty() {
+            normalized.insert(key.to_owned(), Value::Object(fields));
+        }
+    }
+    normalized
+}
+
+/// The trimmed game ID a per-game stream override is stored under, or `None` when it is blank or
+/// too long to be one.
+pub fn game_stream_override_key(catalog_app_id: &str) -> Option<&str> {
+    let key = catalog_app_id.trim();
+    (!key.is_empty() && key.chars().count() <= MAXIMUM_GAME_STREAM_OVERRIDE_KEY_CHARS)
+        .then_some(key)
+}
+
+/// The stream settings a launch of `catalog_app_id` uses: the global settings with that game's
+/// overrides on top. Sessions without a known game use the global settings. The override map
+/// itself is left out because nothing downstream of a launch reads it.
+pub fn effective_stream_settings(settings: &Value, catalog_app_id: Option<&str>) -> Value {
+    let mut effective = settings.clone();
+    let overrides = effective
+        .as_object_mut()
+        .and_then(|values| values.remove(GAME_STREAM_OVERRIDES));
+    let entry = catalog_app_id
+        .and_then(game_stream_override_key)
+        .and_then(|key| overrides.as_ref()?.get(key)?.as_object());
+    if let (Some(entry), Some(values)) = (entry, effective.as_object_mut()) {
+        for field in GAME_STREAM_OVERRIDE_FIELDS {
+            if let Some(value) = entry.get(field) {
+                values.insert(field.to_owned(), value.clone());
+            }
+        }
+    }
+    effective
+}
+
+/// The settings `streamer.prepare` uses: the owned session's game overrides, then the optional
+/// session-only `sessionMaxBitrateMbps`, which is never saved. A present value that is not a
+/// finite number is refused.
+pub fn prepared_stream_settings(settings: &Value, params: &Value) -> Result<Value, String> {
+    let mut effective =
+        effective_stream_settings(settings, params["session"]["catalogAppId"].as_str());
+    match params.get("sessionMaxBitrateMbps") {
+        None | Some(Value::Null) => {}
+        Some(value) => {
+            effective["maxBitrateMbps"] = bitrate_mbps(Some(value))
+                .ok_or_else(|| "sessionMaxBitrateMbps must be a number".to_owned())?;
+        }
+    }
+    Ok(effective)
 }
 
 fn clamp_number(
@@ -1189,6 +1296,13 @@ fn normalize_bounded_strings(values: &mut Map<String, Value>) {
         .take(500)
         .collect();
     values.insert("homeTileSizes".to_owned(), Value::Object(tile_sizes));
+
+    values.insert(
+        GAME_STREAM_OVERRIDES.to_owned(),
+        Value::Object(normalize_game_stream_overrides(
+            &values[GAME_STREAM_OVERRIDES],
+        )),
+    );
 
     values.insert(
         "controllerProfiles".to_owned(),
@@ -1536,7 +1650,7 @@ fn defaults() -> Map<String, Value> {
         "desktopRailCollapsed":true, "desktopSidebarHover":true, "desktopBackground":"art",
         "desktopBackgroundImage":"", "desktopBackgroundOpacity":30,
         "switchToConsoleOnPad":false, "leaveConsoleOnPointer":true,
-        "autoFullScreen":true, "favoriteGameIds":[], "hiddenGameIds":[], "hdrNoticeShownGameIds":[], "gameCollections":[], "homeTileSizes":{}, "sessionCounterEnabled":false,
+        "autoFullScreen":true, "favoriteGameIds":[], "hiddenGameIds":[], "hdrNoticeShownGameIds":[], "gameCollections":[], "homeTileSizes":{}, "gameStreamOverrides":{}, "sessionCounterEnabled":false,
         "showSessionReport":true, "showSessionTimeRemainingInStatsOverlay":false,
         "sessionClockShowEveryMinutes":60, "sessionClockShowDurationSeconds":30,
         "windowX":null, "windowY":null, "windowWidth":1400, "windowHeight":900, "keyboardLayout":"en-US",
@@ -4307,5 +4421,187 @@ mod tests {
         assert_eq!(store.all()["codec"], json!("h264"));
         assert_eq!(store.all()["fallbackCodec"], json!("h264"));
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn game_stream_overrides_default_to_empty_and_keep_valid_fields() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        assert_eq!(store.all()[GAME_STREAM_OVERRIDES], json!({}));
+        let saved = json!({
+            "game-one":{"resolution":"2560x1440","fps":120,"maxBitrateMbps":45.5},
+            "game-two":{"maxBitrateMbps":0}
+        });
+        assert_eq!(
+            store.set(GAME_STREAM_OVERRIDES, saved).unwrap(),
+            json!({
+                "game-one":{"resolution":"2560x1440","fps":120,"maxBitrateMbps":45.5},
+                "game-two":{"maxBitrateMbps":0.22}
+            })
+        );
+        let reloaded = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        assert_eq!(
+            reloaded.all()[GAME_STREAM_OVERRIDES],
+            store.all()[GAME_STREAM_OVERRIDES]
+        );
+        assert_eq!(
+            store.set(GAME_STREAM_OVERRIDES, json!([])).unwrap(),
+            json!({})
+        );
+    }
+
+    #[test]
+    fn game_stream_overrides_drop_invalid_fields_and_empty_entries() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        let long_key = "g".repeat(MAXIMUM_GAME_STREAM_OVERRIDE_KEY_CHARS + 1);
+        let mut overrides = json!({
+            " padded ":{"fps":500, "codec":"h264", "resolution":"641x480"},
+            "clamped":{"fps":10, "maxBitrateMbps":999},
+            "invalid":{"resolution":"1920x1080x2", "fps":60.5, "maxBitrateMbps":"fast"},
+            "unknown-only":{"codec":"h265", "enableHdr":true},
+            "not-an-object":"2560x1440",
+            "":{"fps":60},
+            "   ":{"fps":60}
+        });
+        overrides[long_key] = json!({"fps":60});
+        assert_eq!(
+            store.set(GAME_STREAM_OVERRIDES, overrides).unwrap(),
+            json!({
+                "padded":{"fps":360},
+                "clamped":{"fps":30, "maxBitrateMbps":200}
+            })
+        );
+        // The global fps is unchanged by an override value and stays on its own default.
+        assert_eq!(store.all()["fps"], json!(60));
+    }
+
+    #[test]
+    fn game_stream_overrides_are_bounded_in_key_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        let overrides: Map<String, Value> = (0..MAXIMUM_GAME_STREAM_OVERRIDES + 5)
+            .map(|index| (format!("game-{index:05}"), json!({"fps":120})))
+            .collect();
+        let applied = store
+            .set(GAME_STREAM_OVERRIDES, Value::Object(overrides))
+            .unwrap();
+        let applied = applied.as_object().unwrap();
+        assert_eq!(applied.len(), MAXIMUM_GAME_STREAM_OVERRIDES);
+        assert!(applied.contains_key("game-00000"));
+        assert!(applied.contains_key(&format!("game-{:05}", MAXIMUM_GAME_STREAM_OVERRIDES - 1)));
+        assert!(!applied.contains_key(&format!("game-{:05}", MAXIMUM_GAME_STREAM_OVERRIDES)));
+    }
+
+    #[test]
+    fn settings_saved_before_game_stream_overrides_load_unchanged_without_a_rewrite() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let saved = br#"{"onboardingCompleted":true,"qtConsoleModePolicyVersion":1,"resolution":"2560x1440","fps":120,"maxBitrateMbps":50}"#;
+        fs::write(&path, saved).unwrap();
+        let store = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        assert_eq!(store.all()["resolution"], json!("2560x1440"));
+        assert_eq!(store.all()["fps"], json!(120));
+        assert_eq!(store.all()["maxBitrateMbps"], json!(50));
+        assert_eq!(store.all()[GAME_STREAM_OVERRIDES], json!({}));
+        assert_eq!(fs::read(&path).unwrap(), saved.to_vec());
+        assert!(!directory.path().join("settings.json.bak").exists());
+
+        // An override written by a newer build survives a malformed entry next to it.
+        fs::write(
+            &path,
+            br#"{"onboardingCompleted":true,"qtConsoleModePolicyVersion":1,"gameStreamOverrides":{"game":{"fps":90},"broken":7}}"#,
+        )
+        .unwrap();
+        let store = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        assert_eq!(
+            store.all()[GAME_STREAM_OVERRIDES],
+            json!({"game":{"fps":90}})
+        );
+    }
+
+    #[test]
+    fn reset_clears_game_stream_overrides_unless_kept() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        let overrides = json!({"game":{"resolution":"3840x2160"}});
+        store.set(GAME_STREAM_OVERRIDES, overrides.clone()).unwrap();
+        store.set("resolution", json!("2560x1440")).unwrap();
+        let reset = store.reset_with(true).unwrap();
+        assert_eq!(reset["resolution"], json!("1920x1080"));
+        assert_eq!(reset[GAME_STREAM_OVERRIDES], overrides);
+        assert_eq!(store.reset().unwrap()[GAME_STREAM_OVERRIDES], json!({}));
+        let reloaded = SettingsStore::load(Some(directory.path().to_owned())).unwrap();
+        assert_eq!(reloaded.all()[GAME_STREAM_OVERRIDES], json!({}));
+    }
+
+    #[test]
+    fn effective_stream_settings_overlay_only_the_games_own_fields() {
+        let global = json!({
+            "resolution":"1920x1080", "fps":60, "maxBitrateMbps":75, "codec":"h265",
+            "gameStreamOverrides":{
+                "game":{"resolution":"2560x1440", "fps":120},
+                "other":{"maxBitrateMbps":20}
+            }
+        });
+        let game = effective_stream_settings(&global, Some(" game "));
+        assert_eq!(
+            game,
+            json!({"resolution":"2560x1440", "fps":120, "maxBitrateMbps":75, "codec":"h265"})
+        );
+        let other = effective_stream_settings(&global, Some("other"));
+        assert_eq!(other["maxBitrateMbps"], json!(20));
+        assert_eq!(other["resolution"], json!("1920x1080"));
+        let defaults =
+            json!({"resolution":"1920x1080", "fps":60, "maxBitrateMbps":75, "codec":"h265"});
+        for id in [None, Some(""), Some("unknown")] {
+            assert_eq!(effective_stream_settings(&global, id), defaults, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn prepared_stream_settings_use_the_owned_games_overrides_then_the_session_bitrate() {
+        let global = json!({
+            "maxBitrateMbps":75, "fps":60,
+            "gameStreamOverrides":{"game":{"maxBitrateMbps":30}}
+        });
+        let owned = |extra: Value| {
+            let mut params = json!({"session":{"sessionId":"seat","catalogAppId":"game"}});
+            if let Some(extra) = extra.as_object() {
+                for (key, value) in extra {
+                    params[key] = value.clone();
+                }
+            }
+            params
+        };
+        assert_eq!(
+            prepared_stream_settings(&global, &owned(json!({}))).unwrap()["maxBitrateMbps"],
+            json!(30)
+        );
+        assert_eq!(
+            prepared_stream_settings(&global, &owned(json!({"sessionMaxBitrateMbps":null})))
+                .unwrap()["maxBitrateMbps"],
+            json!(30)
+        );
+        assert_eq!(
+            prepared_stream_settings(&global, &owned(json!({"sessionMaxBitrateMbps":12.345})))
+                .unwrap()["maxBitrateMbps"],
+            json!(12.35)
+        );
+        assert_eq!(
+            prepared_stream_settings(&global, &owned(json!({"sessionMaxBitrateMbps":900})))
+                .unwrap()["maxBitrateMbps"],
+            json!(200)
+        );
+        assert!(
+            prepared_stream_settings(&global, &owned(json!({"sessionMaxBitrateMbps":"fast"})))
+                .is_err()
+        );
+        // A session the core did not create carries no catalogAppId and uses the globals.
+        let unowned = json!({"session":{"sessionId":"seat","catalogAppId":null}});
+        assert_eq!(
+            prepared_stream_settings(&global, &unowned).unwrap()["maxBitrateMbps"],
+            json!(75)
+        );
     }
 }

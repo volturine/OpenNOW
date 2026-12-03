@@ -1654,6 +1654,41 @@ whose key is listed, that value is used instead of `layout`. Keys that collide a
 normalization keep the first, at most 64 entries are kept, and anything else is dropped; an
 object left empty is removed, and one with entries counts as a tuning field.
 
+`gameStreamOverrides` defaults to `{}` and holds per-game stream settings keyed by the
+session's `catalogAppId` (Qt sends `String(game.id)`), for example
+`{"<catalogAppId>":{"resolution":"2560x1440","fps":120,"maxBitrateMbps":45}}`. Only
+`resolution`, `fps` and `maxBitrateMbps` can be overridden; every other stream setting
+(codec, color, HDR, region, L4S, presets and rendering) stays global. Each field is optional
+and a missing field means the global setting applies. `settings.set` replaces the whole map
+and normalizes it rather than rejecting it: keys are trimmed and must hold 1–128 characters;
+`resolution` keeps only a valid global resolution value (`WxH`, even, 640–7680 by 480–4320);
+`fps` keeps integers clamped to 30–360; `maxBitrateMbps` keeps finite numbers clamped to
+0.22–200 like the global value. An invalid field is dropped rather than reset to a default,
+so the game falls back to the global value. Unknown fields, entries that are not objects or
+keep no field, and keys that collide after trimming are dropped, and at most 1000 entries
+are kept in key order. Settings saved before this key existed load with `{}` and are not
+rewritten by loading; an older core keeps the key as an unknown value and writes it back
+unchanged.
+
+`session.create` merges the entry named by its `catalogAppId` param over the global
+settings before the WebRTC, HDR, decoder and entitlement rules run, so those rules still
+constrain the overridden values. `streamer.prepare` merges the entry of the owned session's
+`catalogAppId`. `session.claim` accepts an optional `catalogAppId` string (trimmed, 1–128
+characters) and stores it on the claimed session when that session does not already carry
+one; Qt sends it when it resumes a session whose `appId` matches a known game, so the
+resumed stream keeps that game's overrides. A session with no known game carries no
+`catalogAppId` and uses the global settings. `streamer.prepare` also accepts an optional `sessionMaxBitrateMbps` number,
+normalized like `maxBitrateMbps`, that replaces the bitrate for that preparation only and is
+never saved; Qt sends it while a game that overrides its bitrate is streaming and the player
+changed the bitrate in the stream. A non-numeric value fails with `invalid_params`. The
+override map is not copied into the prepared stream context.
+
+`settings.reset` accepts an optional `keepGameStreamOverrides` boolean. `false` or absent
+keeps the existing behavior and clears every preference including `gameStreamOverrides`;
+`true` resets only the global settings and keeps every game's overrides. Any other value
+fails with `invalid_params` and changes nothing. The core advertises this contract as the
+additive `settings.gameStreamOverrides.v1` capability; the protocol version is unchanged.
+
 `steamInputTrackpadMouse`, `steamInputStickMouse`, `steamInputGyro` and
 `steamInputScroll` (integers 10–500, default 100) scale the trackpad pointer, stick
 pointer, gyro and scroll output of whichever imported layout a pad runs, and
@@ -2056,7 +2091,9 @@ The conditional top tier reports a reason for each unconfirmed condition: a reso
 full HD, an unreported capability probe, or a reported probe without a hardware decoder for the
 selected codec. Missing or unreported capabilities never imply support, and only rates at or
 below 240 FPS are unconditional. The entitlement limit stays a Qt-side decision because the
-core holds no subscription data.
+core holds no subscription data. `frameRatesByResolution` repeats the same descriptors for the
+two resolution classes the top tier depends on, `fullHd` (1920x1080 or 1920x1200) and `other`,
+with every other setting unchanged; Qt uses them for a game's own resolution.
 
 `settings.choices.get({runtimeCapabilities})` returns `colorQualities` for the current
 persisted settings and embedded streamer capability snapshot. Each of the four

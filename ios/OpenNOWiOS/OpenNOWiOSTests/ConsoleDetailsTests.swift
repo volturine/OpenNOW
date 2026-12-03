@@ -97,7 +97,8 @@ final class ConsoleDetailsTests: XCTestCase {
     // MARK: Controller map
 
     func testHintsFollowDesktopsDetailsMap() {
-        XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: true).left, [OpenNOWHint(.b, "Back")])
+        XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: true).left,
+                       [OpenNOWHint(.b, "Back"), OpenNOWHint(.x, "Stream settings")])
         XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: true).right,
                        [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Play")])
         XCTAssertEqual(ConsolePage.detailsHints(pinned: true, canPlay: true).right,

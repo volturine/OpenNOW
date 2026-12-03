@@ -17,6 +17,9 @@ public:
     Q_INVOKABLE bool isCloudFavorite(const QVariant &) const { return false; }
     Q_INVOKABLE bool gameLockedByMembership(const QVariant &) const { return false; }
     Q_INVOKABLE QString selectedGameActionLabel() const { return QStringLiteral("Play"); }
+    Q_INVOKABLE QVariantMap effectiveStreamSettings(const QVariant &) const { return value("settings").toMap(); }
+    Q_INVOKABLE bool hasGameStreamOverride(const QVariant &) const { return false; }
+    Q_INVOKABLE bool hasGameStreamOverride(const QVariant &, const QString &) const { return false; }
     Q_INVOKABLE QString readinessNotice(const QVariant &) const { return {}; }
     Q_INVOKABLE QString source(const QString &text, int) const { return text; }
     Q_INVOKABLE bool streamOverlayBlocksGameplayInput(const QString &overlay) const { return !overlay.isEmpty(); }

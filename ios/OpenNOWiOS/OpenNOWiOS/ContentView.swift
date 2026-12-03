@@ -26,6 +26,13 @@ import UIKit
 ///
 /// `--opennow-login-preview` shows the sign-in screen signed out; `=code` shows it waiting on a
 /// device code, and `=failed` after a failed attempt.
+///
+/// Per-game stream settings: `--opennow-details-preview` shows the touch details sheet for the
+/// first preview game; add `--opennow-details-stream-settings` to open its Edit for This Game
+/// sheet. `--opennow-console-page=details --opennow-console-details-state=stream-settings` (or
+/// `=stream-setting` for the Resolution choices) shows console Details' Stream settings sheet.
+/// `--opennow-custom-stream-preview` gives that game its own settings in memory, so the Custom
+/// markers show; any settings save in that run stores them too (Reset for the game removes them).
 enum OpenNOWDebugLaunchOptions {
     static let appearance: AppThemeMode? = value(for: "--opennow-appearance").flatMap(AppThemeMode.init(rawValue:))
 
@@ -130,6 +137,7 @@ struct ContentView: View {
                 PrintedWasteQueueView(game: OpenNOWStore.debugStorePreviewGames[0]) { _ in }
             } else if ProcessInfo.processInfo.arguments.contains("--opennow-details-preview") {
                 GameLaunchDetailsSheet(game: OpenNOWStore.debugStorePreviewGames[0]) { _ in }
+                    .task { store.installDebugGameStreamOverridePreview() }
             } else {
                 standardContent
             }
@@ -1039,8 +1047,13 @@ struct MainTabView: View {
         case .press(.a):
             consoleNavigator.activate()
         case .press(.x):
-            // Home: Edit tile. Library: details, as A (`LibraryScreen.qml:168-170`).
-            consoleNavigator.context()
+            // Home: Edit tile. Library: details, as A (`LibraryScreen.qml:168-170`). Details: the
+            // game's own stream settings, wherever focus is.
+            if consolePage == .details {
+                consoleDetails.openStreamSettings(navigator: consoleNavigator)
+            } else {
+                consoleNavigator.context()
+            }
         case .press(.menu):
             // Menu has a page action only where desktop gives one (§5.5): Edit tile on Home,
             // Library options on Details.

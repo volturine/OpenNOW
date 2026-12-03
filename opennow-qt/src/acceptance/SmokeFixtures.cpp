@@ -427,6 +427,23 @@ int AcceptanceSession::prepareWindow()
                     stats->setProperty("metricsOpen", true);
             });
         }
+        if (m_arguments.contains(u"--smoke-game-stream-settings"_s)) {
+            // Give the smoke game its own resolution and frame rate, then expand its stream
+            // settings in the desktop details modal or open the console sheet.
+            auto *store = m_engine.singletonInstance<QObject *>(u"OpenNOW"_s, u"ShellStore"_s);
+            if (!store) return EXIT_FAILURE;
+            const QVariantMap overrides{{u"smoke-test-game"_s, QVariantMap{
+                {u"resolution"_s, u"2560x1440"_s}, {u"fps"_s, 120}}}};
+            if (!QMetaObject::invokeMethod(store, "applySetting", Q_ARG(QVariant, QVariant(u"gameStreamOverrides"_s)),
+                    Q_ARG(QVariant, QVariant(overrides)))) return EXIT_FAILURE;
+            QTimer::singleShot(150, this, [window] {
+                if (!window) return;
+                if (auto *modal = window->findChild<QObject *>(u"desktopGameModal"_s))
+                    QMetaObject::invokeMethod(modal, "showStreamSettings", Q_ARG(QVariant, true));
+                if (auto *detail = window->findChild<QObject *>(u"consoleGameDetailScreen"_s))
+                    QMetaObject::invokeMethod(detail, "openStreamSettings");
+            });
+        }
         if (m_arguments.contains(u"--smoke-frame-generation-dialog"_s)) {
             // Seed a measurement under the key the shell computes, so the capability dialog
             // shows a decided table (2 ms per generated frame on a 240 Hz display), then open it.

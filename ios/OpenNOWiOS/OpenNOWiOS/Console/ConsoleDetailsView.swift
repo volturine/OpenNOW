@@ -20,6 +20,11 @@ final class ConsoleDetailsModel: ObservableObject {
         case options
         /// Remove from Added Games?, a level under Library options.
         case confirmRemove
+        /// Stream settings (X): the game's own resolution, frame rate and bitrate, each row
+        /// showing its value or the global one it follows, and Reset to defaults.
+        case streamSettings
+        /// One of those settings' choices, a level under Stream settings.
+        case streamSetting(GameStreamSettingsField)
     }
 
     /// One Library options row. Only actions the touch details sheet already offers (§5.5).
@@ -29,6 +34,7 @@ final class ConsoleDetailsModel: ObservableObject {
         case clearDefaultLauncher
         case viewOnStore(name: String, url: URL)
         case copyAppID(String)
+        case resetStreamSettings
         case removeAddedGame
 
         var id: String {
@@ -38,6 +44,7 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "default.clear"
             case .viewOnStore(let name, let url): return "store.\(name).\(url.absoluteString)"
             case .copyAppID: return "appid"
+            case .resetStreamSettings: return "stream.reset"
             case .removeAddedGame: return "remove"
             }
         }
@@ -49,6 +56,7 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "Clear Default Launcher"
             case .viewOnStore(let name, _): return "View on \(name)"
             case .copyAppID: return "Copy App ID"
+            case .resetStreamSettings: return String(localized: "Reset Stream Settings for This Game")
             case .removeAddedGame: return "Remove from Added Games"
             }
         }
@@ -60,6 +68,7 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "Play asks which store to use again"
             case .viewOnStore: return "Opens the store page"
             case .copyAppID(let id): return id
+            case .resetStreamSettings: return String(localized: "Streams follow Settings → Streaming again")
             case .removeAddedGame: return "Takes it off this account’s added games"
             }
         }
@@ -71,6 +80,7 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "pin.slash"
             case .viewOnStore: return "arrow.up.right.square"
             case .copyAppID: return "doc.on.doc"
+            case .resetStreamSettings: return "arrow.counterclockwise"
             case .removeAddedGame: return "minus.circle"
             }
         }
@@ -81,6 +91,8 @@ final class ConsoleDetailsModel: ObservableObject {
     static let playFocusID = "details.play"
     static let pinFocusID = "details.pin"
     static let optionsFocusID = "details.options"
+    static let streamSettingsFocusID = "details.streamSettings"
+    static let streamResetFocusID = "details.stream.reset"
     static let moreStoresFocusID = "details.stores"
     static let removeCancelFocusID = "details.remove.cancel"
     static let removeConfirmFocusID = "details.remove.confirm"
@@ -90,6 +102,10 @@ final class ConsoleDetailsModel: ObservableObject {
     static func chipFocusID(_ option: GameLaunchOption) -> String { "details.chip.\(option.id)" }
 
     static func storeChoiceFocusID(_ option: GameLaunchOption) -> String { "details.store.\(option.id)" }
+
+    static func streamFieldFocusID(_ field: GameStreamSettingsField) -> String { "details.stream.\(field.rawValue)" }
+
+    static func streamChoiceFocusID(_ choice: GameStreamSettingsChoice) -> String { "details.stream.choice.\(choice.id)" }
 
     @Published private(set) var game: CloudGame?
     /// The primary page B goes back to.
@@ -209,17 +225,52 @@ final class ConsoleDetailsModel: ObservableObject {
         }
     }
 
+    /// X, or the Stream settings button: the game's own stream settings, focus on the first.
+    func openStreamSettings(navigator: ConsoleFocusNavigator) {
+        guard game != nil, sheet == nil else { return }
+        navigator.requestFocus(Self.streamSettingsFocusID)
+        sheet = .streamSettings
+        navigator.requestSheetFocus(Self.streamFieldFocusID(GameStreamSettingsField.allCases[0]))
+    }
+
+    /// A on a stream setting: its choices, a level down, focus on the current one.
+    func openStreamSetting(_ field: GameStreamSettingsField, store: OpenNOWStore, navigator: ConsoleFocusNavigator) {
+        guard let game, sheet == .streamSettings else { return }
+        sheet = .streamSetting(field)
+        let current = field.choices(override: store.gameStreamOverride(for: game), global: store.settings,
+                                    membershipTier: store.streamMembershipTier).first(where: \.isCurrent)
+        if let current { navigator.requestSheetFocus(Self.streamChoiceFocusID(current)) }
+    }
+
+    /// A on a choice: saved as the game's own, back to the settings with focus on the field.
+    func chooseStreamSetting(_ choice: GameStreamSettingsChoice, field: GameStreamSettingsField,
+                             store: OpenNOWStore, navigator: ConsoleFocusNavigator) {
+        guard let game, choice.isEnabled else { return }
+        store.setGameStreamOverride(choice.result, for: game)
+        sheet = .streamSettings
+        navigator.requestSheetFocus(Self.streamFieldFocusID(field))
+    }
+
     func closeSheet() {
         sheet = nil
     }
 
-    /// B or the escape gesture: from the removal check back to Library options. Returns false
-    /// at a sheet's top level, where it closes.
+    /// B or the escape gesture: from the removal check back to Library options, and from a stream
+    /// setting's choices back to Stream settings. Returns false at a sheet's top level, where it
+    /// closes.
     func back(navigator: ConsoleFocusNavigator) -> Bool {
-        guard sheet == .confirmRemove else { return false }
-        sheet = .options
-        navigator.requestSheetFocus(LibraryOption.removeAddedGame.focusID)
-        return true
+        switch sheet {
+        case .confirmRemove:
+            sheet = .options
+            navigator.requestSheetFocus(LibraryOption.removeAddedGame.focusID)
+            return true
+        case .streamSetting(let field):
+            sheet = .streamSettings
+            navigator.requestSheetFocus(Self.streamFieldFocusID(field))
+            return true
+        default:
+            return false
+        }
     }
 
     /// Choose a store: it becomes the one Play uses, and the sheet closes.
@@ -257,6 +308,9 @@ final class ConsoleDetailsModel: ObservableObject {
         if let appID = game.launchAppId ?? game.uuid {
             result.append(.copyAppID(appID))
         }
+        if store.hasGameStreamOverride(for: game) {
+            result.append(.resetStreamSettings)
+        }
         if importedGame(store: store) != nil {
             result.append(.removeAddedGame)
         }
@@ -289,6 +343,8 @@ final class ConsoleDetailsModel: ObservableObject {
             #endif
             Haptics.light()
             finish("App ID copied")
+        case .resetStreamSettings:
+            resetStreamSettings(store: store)
         case .removeAddedGame:
             sheet = .confirmRemove
             navigator.requestSheetFocus(Self.removeCancelFocusID)
@@ -304,6 +360,13 @@ final class ConsoleDetailsModel: ObservableObject {
         store.removeImportedGame(imported)
         Self.announce("Removed from Added Games")
         return true
+    }
+
+    /// Library options' or Stream settings' reset: the game follows the global settings again.
+    func resetStreamSettings(store: OpenNOWStore) {
+        guard let game else { return }
+        store.resetGameStreamOverride(for: game)
+        finish(String(localized: "Stream settings reset"))
     }
 
     private func finish(_ message: String) {
@@ -402,7 +465,8 @@ struct ConsoleDetailsView: View {
     }
 
     private static let revealedIDs = [ConsoleDetailsModel.playFocusID, ConsoleDetailsModel.pinFocusID,
-                                       ConsoleDetailsModel.optionsFocusID, ConsoleDetailsModel.moreStoresFocusID]
+                                       ConsoleDetailsModel.optionsFocusID, ConsoleDetailsModel.moreStoresFocusID,
+                                       ConsoleDetailsModel.streamSettingsFocusID]
 
     /// The scroll target around a focusable chip or button: its frame plus the focus ring's reach.
     fileprivate static func revealID(_ focusID: String) -> String { "details.reveal.\(focusID)" }
@@ -559,6 +623,13 @@ struct ConsoleDetailsView: View {
         let play = { details.play(store: store) }
         let pin = { details.togglePin(store: store) }
         let options = { details.openOptions(navigator: navigator) }
+        let streamSettings = { details.openStreamSettings(navigator: navigator) }
+        let streamSettingsOpen: Bool = {
+            switch details.sheet {
+            case .streamSettings, .streamSetting: return true
+            default: return false
+            }
+        }()
         return OpenNOWWrapLayout(spacing: metrics.isPad ? 14 : 10, rowPitch: chipHeight + (metrics.isPad ? 14 : 10)) {
             ConsoleDetailsActionButton(title: canPlay ? "Play" : "Play Unavailable", button: .a, icon: .lucide(.play),
                                        primary: true, showsControllerGlyph: controllerConnected,
@@ -587,17 +658,30 @@ struct ConsoleDetailsView: View {
                                        action: options)
             .consoleFocusable(id: ConsoleDetailsModel.optionsFocusID, onActivate: options)
             .detailsRevealTarget(ConsoleDetailsModel.optionsFocusID)
+
+            ConsoleDetailsActionButton(title: String(localized: "Stream settings"), button: .x,
+                                       icon: .symbol("slider.horizontal.3"),
+                                       showsControllerGlyph: controllerConnected,
+                                       focus: streamSettingsOpen
+                                           ? .parked : navigator.focus(of: ConsoleDetailsModel.streamSettingsFocusID),
+                                       action: streamSettings)
+            .consoleFocusable(id: ConsoleDetailsModel.streamSettingsFocusID, onActivate: streamSettings)
+            .detailsRevealTarget(ConsoleDetailsModel.streamSettingsFocusID)
         }
     }
 
     // MARK: NEXT LAUNCH REQUESTS
 
     private var requestsPanel: some View {
+        let game = details.game
         let requests = GameDetailsLaunchRequests(
-            settings: store.settings,
-            membershipTier: store.subscription?.membershipTier ?? store.user?.membershipTier,
+            settings: game.map(store.streamSettings(for:)) ?? store.settings,
+            membershipTier: store.streamMembershipTier,
             regions: store.availableRegions
         )
+        let override = game.flatMap(store.gameStreamOverride(for:))
+        let customPicture = GameStreamSettingsField.resolution.isSet(in: override)
+            || GameStreamSettingsField.frameRate.isSet(in: override)
         let padding = (29 * scale).rounded()
         return VStack(alignment: .leading, spacing: metrics.isPad ? 11 : 8) {
             ViewThatFits(in: .horizontal) {
@@ -613,9 +697,11 @@ struct ConsoleDetailsView: View {
             }
             // The link keeps its 44 pt height without pushing the title away from the edge.
             .padding(.vertical, -10)
-            requestRow("Picture", requests.picture)
-            requestRow("Codec", requests.codec)
-            requestRow("Region", requests.region, showsDot: true)
+            requestRow(String(localized: "Picture"), requests.picture, isCustom: customPicture)
+            requestRow(String(localized: "Codec"), requests.codec)
+            requestRow(String(localized: "Max Bitrate"), requests.bitrate,
+                       isCustom: GameStreamSettingsField.maxBitrate.isSet(in: override))
+            requestRow(String(localized: "Region"), requests.region, showsDot: true)
             Text("The rig decides the final stream. These are requests, shown before launch only.")
                 .font(OpenNOWFont.nunito(metrics.isPad ? 12 : 11, .semiBold, relativeTo: .caption))
                 .foregroundStyle(theme.textMuted)
@@ -629,11 +715,16 @@ struct ConsoleDetailsView: View {
     }
 
     private var requestsTitle: some View {
-        Text("NEXT LAUNCH REQUESTS")
-            .openNowOverline(11, lineLimit: nil)
-            .foregroundStyle(theme.textMuted)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 8) {
+            Text("NEXT LAUNCH REQUESTS")
+                .openNowOverline(11, lineLimit: nil)
+                .foregroundStyle(theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            if let game = details.game, store.hasGameStreamOverride(for: game) {
+                GameStreamCustomBadge()
+            }
+        }
     }
 
     /// Settings → Streaming (`GameDetailScreen.qml:520-529`): a link for touch, as desktop's is
@@ -651,19 +742,27 @@ struct ConsoleDetailsView: View {
         .accessibilityLabel("Open streaming settings")
     }
 
-    private func requestRow(_ label: String, _ value: String, showsDot: Bool = false) -> some View {
+    /// `isCustom`: the game's own value, marked with a `focus` dot and "Custom".
+    private func requestRow(_ label: String, _ value: String, showsDot: Bool = false,
+                            isCustom: Bool = false) -> some View {
         let size: CGFloat = metrics.isPad ? 14 : 12
         let labelText = Text(label)
             .font(OpenNOWFont.nunito(size, .bold, relativeTo: .subheadline))
             .foregroundStyle(theme.textMuted)
         let valueText = HStack(spacing: 6) {
-            if showsDot {
-                Circle().fill(theme.mint).frame(width: 7, height: 7)
+            if showsDot || isCustom {
+                Circle().fill(isCustom ? theme.focus : theme.mint).frame(width: 7, height: 7)
             }
             Text(value)
                 .font(OpenNOWFont.nunito(size, .extraBold, relativeTo: .subheadline))
                 .foregroundStyle(theme.label)
                 .lineLimit(1)
+            if isCustom {
+                Text("Custom")
+                    .font(OpenNOWFont.nunito(size - 1, .extraBold, relativeTo: .footnote))
+                    .foregroundStyle(theme.focus)
+                    .lineLimit(1)
+            }
         }
         return ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline) {
@@ -678,7 +777,7 @@ struct ConsoleDetailsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(label), \(value)")
+        .accessibilityLabel(isCustom ? String(localized: "\(label), \(value), custom for this game") : "\(label), \(value)")
     }
 
     private var emptyNotice: some View {
@@ -910,6 +1009,14 @@ struct ConsoleDetailsSheet: View {
                         eyebrow: "LIBRARY", title: "Remove Added Game?",
                         subtitle: "Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
                     rows { removeRows }
+                case .streamSettings:
+                    OpenNOWSideSheetHeader(eyebrow: String(localized: "THIS GAME"), title: String(localized: "Stream settings"),
+                                           subtitle: game.title)
+                    rows { streamSettingRows(game) }
+                case .streamSetting(let field):
+                    OpenNOWSideSheetHeader(eyebrow: String(localized: "STREAM SETTINGS"), title: field.title,
+                                           subtitle: game.title)
+                    rows { streamChoiceRows(game, field: field) }
                 }
             }
         }
@@ -948,6 +1055,47 @@ struct ConsoleDetailsSheet: View {
         }
         row(ConsoleDetailsModel.removeConfirmFocusID, "Remove from Added Games", systemImage: "minus.circle") {
             if details.confirmRemove(store: store) { onRemoved() }
+        }
+    }
+
+    /// A row per setting with the game's value, or "Default · " the global one; then Reset.
+    @ViewBuilder
+    private func streamSettingRows(_ game: CloudGame) -> some View {
+        let override = store.gameStreamOverride(for: game)
+        let merged = store.streamSettings(for: game)
+        ForEach(GameStreamSettingsField.allCases) { field in
+            let value = field.valueLabel(merged)
+            let isSet = field.isSet(in: override)
+            row(ConsoleDetailsModel.streamFieldFocusID(field), field.title,
+                summary: isSet ? String(localized: "Custom for this game") : nil,
+                accessory: .value(isSet ? value : String(localized: "Default · \(value)"))) {
+                details.openStreamSetting(field, store: store, navigator: navigator)
+            }
+        }
+        if store.hasGameStreamOverride(for: game) {
+            row(ConsoleDetailsModel.streamResetFocusID, String(localized: "Reset to defaults"),
+                summary: String(localized: "Streams follow Settings → Streaming again"),
+                systemImage: "arrow.counterclockwise") {
+                details.resetStreamSettings(store: store)
+            }
+        }
+    }
+
+    /// The setting's choices, "Use default · " the global value first, the current one marked.
+    @ViewBuilder
+    private func streamChoiceRows(_ game: CloudGame, field: GameStreamSettingsField) -> some View {
+        let choices = field.choices(override: store.gameStreamOverride(for: game), global: store.settings,
+                                    membershipTier: store.streamMembershipTier)
+        ForEach(choices) { choice in
+            let id = ConsoleDetailsModel.streamChoiceFocusID(choice)
+            let choose = { details.chooseStreamSetting(choice, field: field, store: store, navigator: navigator) }
+            OpenNOWListRow(title: choice.isDefault ? String(localized: "Use default · \(choice.label)") : choice.label,
+                           summary: choice.isEnabled ? nil : String(localized: "Unavailable"),
+                           accessory: choice.isCurrent ? .value(String(localized: "Current")) : .none,
+                           isSelected: choice.isCurrent, iconTint: .neutral, consoleFocus: navigator.focus(of: id),
+                           action: choose)
+                .disabled(!choice.isEnabled)
+                .consoleFocusable(id: id, region: .sheet, enabled: choice.isEnabled, onActivate: choose)
         }
     }
 

@@ -50,6 +50,7 @@ QtObject {
     property string settingsRequestId: ""
     property var settingsReadProtected: ({})
     property bool resetting: false
+    property bool resetKeepsGameStreamOverrides: false
     property string resetRequestId: ""
     property var deferredSettingWrites: ({})
     property var deferredShortcuts: null
@@ -72,6 +73,11 @@ QtObject {
     property var codecDescriptors: []
     property string colorRequestId: ""
     property var frameRateDescriptors: []
+    // The catalogAppId of the game the active session plays; its overrides set the resolution
+    // and frame rate frame generation works against.
+    property string streamingGameId: ""
+    // {fullHd, other}: the same descriptors for a resolution other than the saved one.
+    property var frameRateDescriptorsByResolution: ({})
     property string cancellingRequestId: ""
     property var settingWrites: ({})
     property double settingWriteSequence: 0
@@ -233,6 +239,7 @@ QtObject {
         colorDescriptors = []
         codecDescriptors = []
         frameRateDescriptors = []
+        frameRateDescriptorsByResolution = ({})
         cancelOwnedRequest(request)
         if (capabilitiesActive) colorRefresh.restart()
     }
@@ -408,6 +415,7 @@ QtObject {
             colorDescriptors = result.colorQualities || []
             codecDescriptors = result.codecs || []
             frameRateDescriptors = result.frameRates || []
+            frameRateDescriptorsByResolution = result.frameRatesByResolution || ({})
             clampFpsToEntitlement()
             return true
         }
@@ -450,6 +458,7 @@ QtObject {
             colorDescriptors = []
             codecDescriptors = []
             frameRateDescriptors = []
+            frameRateDescriptorsByResolution = ({})
             return true
         }
         return finishSettingWrite(id, null, message)
@@ -546,6 +555,105 @@ QtObject {
         setSetting("hdrNoticeShownGameIds", (settings.hdrNoticeShownGameIds || []).concat([gameId]).slice(-200))
     }
 
+    // Per-game stream overrides, keyed by the catalogAppId a launch sends (String(game.id)).
+    // Only these fields can differ per game; a missing field falls back to the global value.
+    readonly property var gameStreamOverrideFields: ["resolution", "fps", "maxBitrateMbps"]
+
+    function gameStreamOverrideKey(game) {
+        const id = typeof game === "string" ? game
+            : game && game.id !== undefined && game.id !== null ? String(game.id) : ""
+        return id.trim()
+    }
+
+    function gameStreamOverride(game) {
+        const key = gameStreamOverrideKey(game)
+        const entry = key !== "" ? (settings.gameStreamOverrides || ({}))[key] : undefined
+        const override = {}
+        for (const field of gameStreamOverrideFields) {
+            if (entry && entry[field] !== undefined && entry[field] !== null)
+                override[field] = entry[field]
+        }
+        return override
+    }
+
+    function hasGameStreamOverride(game, field) {
+        const override = gameStreamOverride(game)
+        return field ? override[field] !== undefined : Object.keys(override).length > 0
+    }
+
+    // Display only: the core merges the same way at launch.
+    function effectiveStreamSettings(game) {
+        return Object.assign({}, settings, gameStreamOverride(game))
+    }
+
+    function writeGameStreamOverride(key, override) {
+        const overrides = Object.assign({}, settings.gameStreamOverrides || ({}))
+        if (Object.keys(override).length)
+            overrides[key] = override
+        else if (overrides[key] !== undefined)
+            delete overrides[key]
+        else
+            return ""
+        return setSetting("gameStreamOverrides", overrides)
+    }
+
+    // Stores the nearest entitled frame rate when the game's effective resolution and frame
+    // rate are not entitled together, as the global editor does for the global pair. A game
+    // that overrides neither keeps the global pair, which the global clamp owns.
+    function entitledGameStreamOverride(override) {
+        if (override.resolution === undefined && override.fps === undefined)
+            return override
+        const resolution = String(override.resolution !== undefined ? override.resolution : settings.resolution || "")
+        const requested = Number(override.fps !== undefined ? override.fps : settings.fps || 0)
+        const fps = Number(resolveEntitledFps(resolution, requested))
+        if (fps !== requested)
+            override.fps = fps
+        return override
+    }
+
+    // True when the global frame rate is not entitled at this game's resolution, so the game
+    // cannot return its frame rate to the default.
+    function gameStreamDefaultFpsLocked(game) {
+        const override = gameStreamOverride(game)
+        const resolution = String(override.resolution !== undefined ? override.resolution : settings.resolution || "")
+        const requested = Number(settings.fps || 0)
+        return Number(resolveEntitledFps(resolution, requested)) !== requested
+    }
+
+    // `undefined` returns the field to the global value.
+    function setGameStreamOverrideField(game, field, value) {
+        const key = gameStreamOverrideKey(game)
+        if (key === "" || gameStreamOverrideFields.indexOf(field) < 0)
+            return ""
+        const override = gameStreamOverride(key)
+        if (value === undefined || value === null)
+            delete override[field]
+        else
+            override[field] = value
+        return writeGameStreamOverride(key, entitledGameStreamOverride(override))
+    }
+
+    // Membership or global changes can leave a game at a frame rate its resolution is not
+    // entitled to; one write corrects every such game.
+    function clampGameStreamFpsToEntitlement() {
+        const saved = settings.gameStreamOverrides || ({})
+        let overrides = null
+        for (const key of Object.keys(saved)) {
+            const override = gameStreamOverride(key)
+            const before = override.fps
+            if (Object.keys(override).length === 0 || entitledGameStreamOverride(override).fps === before)
+                continue
+            overrides = overrides || Object.assign({}, saved)
+            overrides[key] = override
+        }
+        return overrides ? setSetting("gameStreamOverrides", overrides) : ""
+    }
+
+    function resetGameStreamOverride(game) {
+        const key = gameStreamOverrideKey(game)
+        return key !== "" ? writeGameStreamOverride(key, {}) : ""
+    }
+
     function hdrDecoderAvailable() {
         return nativeRuntimeReady && settings.decoderPreference !== "software"
             && codecNamesFromCapabilities(nativeRuntimeCapabilities, "hdr").length > 0
@@ -574,8 +682,13 @@ QtObject {
         const index = frameGenerationLevels.indexOf(String(value || "off"))
         return index < 0 ? 0 : index + 2
     }
+    // A stream setting as the active session runs it: its game's override, else the global value.
+    function frameGenerationStreamSetting(field) {
+        const entry = streamingGameId !== "" ? (settings.gameStreamOverrides || ({}))[streamingGameId] : undefined
+        return entry && entry[field] !== undefined && entry[field] !== null ? entry[field] : settings[field]
+    }
     function frameGenerationResolution() {
-        const text = String(settings.resolution || "1920x1080")
+        const text = String(frameGenerationStreamSetting("resolution") || "1920x1080")
         const match = text.match(/^(\d+)x(\d+)$/)
         return match ? {width: Number(match[1]), height: Number(match[2]), text: text}
                      : {width: 1920, height: 1080, text: "1920x1080"}
@@ -583,7 +696,7 @@ QtObject {
     // The stream frame rate generation works against: the selected FPS, or for Auto the
     // highest rate the membership allows at the selected resolution.
     function frameGenerationSourceFps() {
-        const fps = Number(settings.fps || 0)
+        const fps = Number(frameGenerationStreamSetting("fps") || 0)
         if (fps > 0) return fps
         const selectable = selectableFpsValues(frameGenerationResolution().text)
         return selectable.length ? selectable[selectable.length - 1] : 60
@@ -929,6 +1042,11 @@ QtObject {
         return [30, 60, 90, 120, 144, 165, 240, 360]
     }
 
+    // The bitrate steps the console editors offer, in Mbps.
+    function bitrateChoiceValues() {
+        return [0.22, 1, 5, 10, 25, 50, 75, 100, 150, 200]
+    }
+
     function presetFpsForResolution(width, height) {
         if (width === 1920 && (height === 1080 || height === 1200))
             return [30, 60, 120, 240, 360]
@@ -937,10 +1055,21 @@ QtObject {
 
     readonly property var capabilityGatedFpsValues: [360]
 
-    function frameRateDescriptor(value) {
-        for (let index = 0; index < frameRateDescriptors.length; ++index) {
-            if (Number(frameRateDescriptors[index].value) === Number(value))
-                return frameRateDescriptors[index]
+    // The core's descriptors for the saved resolution, or for another resolution (a game's own)
+    // the descriptors of its class: the top tier depends only on whether it is full HD.
+    function frameRateDescriptorsFor(resolution) {
+        if (resolution === undefined || String(resolution) === String(settings.resolution || ""))
+            return frameRateDescriptors
+        const match = String(resolution).match(/^(\d+)x(\d+)$/)
+        const fullHd = Boolean(match) && Number(match[1]) === 1920 && [1080, 1200].indexOf(Number(match[2])) >= 0
+        return frameRateDescriptorsByResolution[fullHd ? "fullHd" : "other"] || []
+    }
+
+    function frameRateDescriptor(value, resolution) {
+        const descriptors = frameRateDescriptorsFor(resolution)
+        for (let index = 0; index < descriptors.length; ++index) {
+            if (Number(descriptors[index].value) === Number(value))
+                return descriptors[index]
         }
         return null
     }
@@ -949,8 +1078,8 @@ QtObject {
         return capabilityGatedFpsValues.indexOf(Number(value)) >= 0
     }
 
-    function frameRateEligible(value) {
-        const descriptor = frameRateDescriptor(value)
+    function frameRateEligible(value, resolution) {
+        const descriptor = frameRateDescriptor(value, resolution)
         if (descriptor !== null)
             return descriptor.disabled !== true
         return !frameRateGated(value)
@@ -961,8 +1090,8 @@ QtObject {
         return entitled.length ? entitled[entitled.length - 1] : 0
     }
 
-    function frameRateReason(value) {
-        const descriptor = frameRateDescriptor(value)
+    function frameRateReason(value, resolution) {
+        const descriptor = frameRateDescriptor(value, resolution)
         return descriptor && descriptor.disabled === true ? String(descriptor.reason || "") : ""
     }
 
@@ -1032,7 +1161,7 @@ QtObject {
         const locked = unentitledFpsValues(resolution)
         const canonical = canonicalFpsValues()
         for (let index = 0; index < canonical.length; ++index) {
-            const descriptor = frameRateDescriptor(canonical[index])
+            const descriptor = frameRateDescriptor(canonical[index], resolution)
             if (descriptor && descriptor.disabled === true && locked.indexOf(canonical[index]) < 0)
                 locked.push(canonical[index])
         }
@@ -1046,21 +1175,21 @@ QtObject {
         for (let index = 0; index < canonical.length; ++index) {
             const value = canonical[index]
             const unconfirmed = frameRateGated(value)
-                && (entitled.indexOf(value) < 0 || !frameRateEligible(value))
+                && (entitled.indexOf(value) < 0 || !frameRateEligible(value, resolution))
             if (unconfirmed && locked.indexOf(value) < 0)
                 locked.push(value)
         }
         return locked
     }
 
-    function lockedFpsReason() {
+    function lockedFpsReason(resolution) {
         const canonical = canonicalFpsValues()
         for (let index = 0; index < canonical.length; ++index) {
-            const reason = frameRateReason(canonical[index])
+            const reason = frameRateReason(canonical[index], resolution)
             if (reason !== "")
                 return reason
         }
-        const locked = lockedFpsValues(settings.resolution)
+        const locked = lockedFpsValues(resolution === undefined ? settings.resolution : resolution)
         for (let index = 0; index < locked.length; ++index) {
             if (frameRateGated(locked[index]))
                 return qsTr("Capability not confirmed")
@@ -1087,6 +1216,7 @@ QtObject {
         const clamped = resolveEntitledFps(settings.resolution, settings.fps)
         if (Number(clamped) !== Number(settings.fps))
             setSetting("fps", clamped)
+        clampGameStreamFpsToEntitlement()
     }
 
     function resolutionItems() {
@@ -1224,13 +1354,14 @@ QtObject {
         return shortcutUpdateRequestId
     }
 
-    function resetSettings() {
+    function resetSettings(keepGameStreamOverrides) {
         if (!ready) {
             errorReported(qsTr("The OpenNOW core is not ready"))
             return
         }
         if (resetting) return
         resetting = true
+        resetKeepsGameStreamOverrides = keepGameStreamOverrides === true
         resetStarted()
         const read = settingsRequestId
         settingsRequestId = ""
@@ -1261,7 +1392,8 @@ QtObject {
     function continueSettingsReset() {
         if (!resetting || !ready || resetRequestId !== "" || Object.keys(settingWrites).length
                 || consoleSurfaceRequestId !== "" || shortcutUpdateRequestId !== "") return
-        resetRequestId = coreClient.request("settings.reset", {}, 15000)
+        resetRequestId = coreClient.request("settings.reset",
+            resetKeepsGameStreamOverrides ? {keepGameStreamOverrides:true} : {}, 15000)
         if (resetRequestId === "") {
             errorReported(qsTr("The setting could not be saved."))
             finishSettingsReset()

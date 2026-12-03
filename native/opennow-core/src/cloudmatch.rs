@@ -1573,6 +1573,9 @@ impl CloudMatchService {
         if let Some(retained) = &retained_webrtc {
             preserve_session_profile(&mut info, retained);
         }
+        if info["catalogAppId"].is_null() {
+            info["catalogAppId"] = json!(params["catalogAppId"].as_str());
+        }
         if layout_applied {
             info["keyboardLayout"] = json!(crate::language::session_keyboard_layout(settings));
         }
@@ -5008,6 +5011,27 @@ mod tests {
             "tokens":{"accessToken":"test-token", "expiresAt":0, "authClientId":"test"},
             "user":{"userId":"test-user", "displayName":"Test", "membershipTier":""}
         })).unwrap()
+    }
+
+    #[test]
+    fn create_body_requests_the_launched_games_stream_overrides() {
+        let auth = conflict_auth();
+        let saved = json!({"webrtcCompatibilityMode":"off", "codec":"h265",
+            "colorQuality":"8bit_420", "resolution":"1920x1080", "fps":60,
+            "gameStreamOverrides":{"game":{"resolution":"2560x1440", "fps":120}}});
+        for (game, width, height, fps) in [
+            (Some("game"), 2560, 1440, 120),
+            (Some("other"), 1920, 1080, 60),
+            (None, 1920, 1080, 60),
+        ] {
+            let effective = crate::settings::effective_stream_settings(&saved, game);
+            let settings = allocation_settings(&effective, &auth);
+            let body = build_create_body("123", &json!({}), &settings, "device");
+            let monitor = &body["sessionRequestData"]["clientRequestMonitorSettings"][0];
+            assert_eq!(monitor["widthInPixels"], width, "{game:?}");
+            assert_eq!(monitor["heightInPixels"], height, "{game:?}");
+            assert_eq!(monitor["framesPerSecond"], fps, "{game:?}");
+        }
     }
 
     #[test]

@@ -123,11 +123,13 @@ enum ConsolePage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Details' hints (`GameDetailScreen.qml:592-593`): B Back, then Y Pin to Home or Remove from
-    /// Home and A Play, while Play can start. Menu (Library options) has no hint, as on desktop.
+    /// Details' hints (`GameDetailScreen.qml:592-593`): B Back and X Stream settings, then Y Pin
+    /// to Home or Remove from Home and A Play, while Play can start. Menu (Library options) has no
+    /// hint, as on desktop.
     static func detailsHints(pinned: Bool, canPlay: Bool) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
         let pin = OpenNOWHint(.y, pinned ? "Remove from Home" : "Pin to Home")
-        return ([OpenNOWHint(.b, "Back")], canPlay ? [pin, OpenNOWHint(.a, "Play")] : [pin])
+        return ([OpenNOWHint(.b, "Back"), OpenNOWHint(.x, String(localized: "Stream settings"))],
+                canPlay ? [pin, OpenNOWHint(.a, "Play")] : [pin])
     }
 
     /// Store's hints (`StoreScreen.qml:316-318`): B Back, and A Details on a game or A Try again
@@ -799,8 +801,10 @@ struct ConsoleShellPreview: View {
         details.show(OpenNOWStore.debugStorePreviewGames[0], from: .home, store: store)
     }
 
-    /// `--opennow-console-details-state=stores|options|remove`: Details' store choice, Library
-    /// options, or the check before removing an added game, for screenshots without a controller.
+    /// `--opennow-console-details-state=stores|options|remove|stream-settings|stream-setting`:
+    /// Details' store choice, Library options, the check before removing an added game, the
+    /// game's Stream settings, or the Resolution choices under them, for screenshots without a
+    /// controller.
     private func showDetailsState() async {
         let prefix = "--opennow-console-details-state="
         guard page == .details,
@@ -810,6 +814,12 @@ struct ConsoleShellPreview: View {
         switch state {
         case "stores":
             details.openStores(navigator: navigator, store: store)
+        case "stream-settings", "stream-setting":
+            details.openStreamSettings(navigator: navigator)
+            if state == "stream-setting" {
+                try? await Task.sleep(nanoseconds: 300_000_000)
+                details.openStreamSetting(.resolution, store: store, navigator: navigator)
+            }
         case "options", "remove":
             details.openOptions(navigator: navigator)
             if state == "remove" {

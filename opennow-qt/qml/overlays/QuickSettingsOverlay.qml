@@ -18,11 +18,11 @@ FocusScope {
     readonly property string tier: String(ShellStore.subscription
         && ShellStore.subscription.membershipTier || qsTr("Ready"))
 
+    // A game that overrides its bitrate keeps an in-stream change to this session only.
     function nextBitrate() {
-        const current = Number(ShellStore.settings.maxBitrateMbps || 75)
+        const current = ShellStore.streamBitrateMbps() || 75
         const index = root.bitrates.indexOf(current)
-        ShellStore.setSetting("maxBitrateMbps",
-            root.bitrates[(index + 1) % root.bitrates.length])
+        ShellStore.setStreamBitrateMbps(root.bitrates[(index + 1) % root.bitrates.length])
     }
     function openAllSettings() {
         AppController.showOverlay("")
@@ -234,10 +234,14 @@ FocusScope {
             }
             QuickRow {
                 id: bitrateRow
-                title: qsTr("Max bitrate")
-                value: Number(ShellStore.settings.maxBitrateMbps || 75) + " Mbps"
+                objectName: "quickSettingsBitrateRow"
+                readonly property bool sessionOnly: ShellStore.streamBitrateIsSessionOnly()
+                title: sessionOnly ? qsTr("Session bitrate") : qsTr("Max bitrate")
+                value: (ShellStore.streamBitrateMbps() || 75) + " Mbps"
                 sliderVisible: true
-                sliderProgress: Number(ShellStore.settings.maxBitrateMbps || 75) / 200
+                sliderProgress: (ShellStore.streamBitrateMbps() || 75) / 200
+                Accessible.description: sessionOnly
+                    ? qsTr("This game has its own bitrate. Changes apply to this session only and are not saved.") : ""
                 KeyNavigation.up: regionRow; KeyNavigation.down: statsRow
                 onTriggered: root.nextBitrate()
             }

@@ -42,7 +42,8 @@ FocusScope {
         if (root.session.gpuType) rows.push({label: qsTr("GPU"), value: String(root.session.gpuType)})
         if (root.session.serverLocation || root.session.zone)
             rows.push({label: qsTr("Zone"), value: String(root.session.serverLocation || root.session.zone)})
-        const settings = ShellStore.settings || ({})
+        // What this session's launch requested: the global settings with its game's overrides.
+        const settings = ShellStore.effectiveStreamSettings(String(root.session.catalogAppId || ""))
         const requested = [settings.resolution ? String(settings.resolution) : "",
             settings.fps ? qsTr("%1 FPS").arg(settings.fps) : ""].filter(part => part !== "").join(" · ")
         if (requested !== "") rows.push({label: qsTr("Requested"), value: requested})
