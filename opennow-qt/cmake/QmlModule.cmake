@@ -286,6 +286,7 @@ qt_add_qml_module(opennow-qt
         qml/desktop/components/DesktopButton.qml
         qml/desktop/components/DesktopGameModal.qml
         qml/desktop/components/DesktopGameStreamSettings.qml
+        qml/desktop/components/DesktopGameDetailToggles.qml
         qml/desktop/components/DesktopDashedOutline.qml
         qml/desktop/components/DesktopTextLink.qml
         qml/desktop/components/DesktopQueueSelector.qml

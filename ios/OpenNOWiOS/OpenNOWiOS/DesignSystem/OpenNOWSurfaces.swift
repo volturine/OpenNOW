@@ -107,6 +107,8 @@ enum OpenNOWGlyph: String, CaseIterable {
     case play = "LucidePlay"
     case plus = "LucidePlus"
     case star = "LucideStar"
+    /// `desktop-star.svg` filled as well as stroked, for a favorite (pinned) game.
+    case starFill = "LucideStarFill"
     case close = "LucideClose"
     case check = "LucideCheck"
     case lock = "LucideLock"

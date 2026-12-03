@@ -8727,6 +8727,60 @@ extension OpenNOWiOSParityTests {
         XCTAssertEqual(store.pendingSettingsRoute, .stream)
     }
 
+    /// The settings circle beside the star swaps the details for the game's stream settings in
+    /// the same sheet, and back: the editor and the details' summary never show together.
+    @MainActor
+    func testDetailsStreamSettingsReplaceTheDetailsInPlace() async throws {
+        let store = OpenNOWStore()
+        store.installDebugStorePreview()
+        let game = OpenNOWStore.debugStorePreviewGames[0]
+        // In memory only: nothing here saves settings.
+        store.settings.gameStreamOverrides[catalogStableGameKey(game)] = GameStreamOverride(fps: 30)
+        let sheet = GameLaunchDetailsSheet(game: game) { _ in }
+            .environmentObject(store)
+            .openNowTheme(store.settings)
+        let (window, host) = try hostInWindow(sheet)
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func elements() async throws -> [NSObject] {
+            try await Task.sleep(nanoseconds: 500_000_000)
+            host.view.layoutIfNeeded()
+            return accessibilityElements(in: host.view)
+        }
+        func button(_ label: String, in elements: [NSObject]) -> NSObject? {
+            elements.first { $0.accessibilityLabel == label && $0.accessibilityTraits.contains(.button) }
+        }
+
+        var shown = try await elements()
+        var settings = try XCTUnwrap(button("Stream Settings for This Game", in: shown), "\(shown.compactMap(\.accessibilityLabel))")
+        XCTAssertEqual(settings.accessibilityValue, "Custom")
+        XCTAssertFalse(settings.accessibilityTraits.contains(.selected))
+        XCTAssertNotNil(button("More Options", in: shown))
+        XCTAssertNil(button("Reset to Default Settings", in: shown), "no editor on the details face")
+
+        XCTAssertTrue(settings.accessibilityActivate())
+        shown = try await elements()
+        let labels = shown.compactMap(\.accessibilityLabel)
+        settings = try XCTUnwrap(button("Stream Settings for This Game", in: shown), "\(labels)")
+        XCTAssertTrue(settings.accessibilityTraits.contains(.selected))
+        XCTAssertNotNil(button("Back", in: shown))
+        XCTAssertNotNil(button("Close", in: shown))
+        XCTAssertNotNil(button("Play", in: shown), "Play stays in the bar")
+        XCTAssertNotNil(button("Reset to Default Settings", in: shown))
+        XCTAssertNil(button("More Options", in: shown), "the details' menu goes with them")
+        XCTAssertNil(button("Steam", in: shown), "the details are gone: \(labels)")
+        XCTAssertFalse(labels.contains { $0.hasPrefix("Picture") }, "no request summary beside the editor: \(labels)")
+        for field in GameStreamSettingsField.allCases {
+            XCTAssertTrue(labels.contains(field.title), "\(field.title) is missing: \(labels)")
+        }
+
+        XCTAssertTrue(try XCTUnwrap(button("Back", in: shown)).accessibilityActivate())
+        shown = try await elements()
+        XCTAssertNotNil(button("Steam", in: shown))
+        XCTAssertNil(button("Reset to Default Settings", in: shown))
+        settings = try XCTUnwrap(button("Stream Settings for This Game", in: shown))
+        XCTAssertFalse(settings.accessibilityTraits.contains(.selected))
+    }
+
     @MainActor
     func testDetailsDescriptionCollapsesOnlyWhenLongerThanThreeLines() async throws {
         let store = OpenNOWStore()

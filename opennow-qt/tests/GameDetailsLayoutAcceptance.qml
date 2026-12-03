@@ -163,7 +163,15 @@ OwnershipAcceptance {
                 if (card.objectName === "gameDetailsSummaryCard") contained(card)
             }
             controls = buttons(body)
-            check(controls.length >= 7 && controls[controls.length - 1].objectName === "gameDetailsTune", "missing detail controls")
+            check(controls.length >= 7, "missing detail controls")
+            const actions = Array.from(find(modal, "gameDetailsPrimaryActions").children).filter(child => child.visible)
+            const toggles = Array.from(find(modal, "gameDetailsToggles").children).filter(child => child.visible)
+            check(actions[0] === primary && actions[1].objectName === "gameDetailsToggles"
+                && toggles.map(child => child.objectName).join() === "gameDetailsFavorite,gameDetailsStreamSettings",
+                "the stream settings button does not sit right after the favorite star")
+            const settingsButton = find(modal, "gameDetailsStreamSettings")
+            check(!settingsButton.primary && !settingsButton.Accessible.checked, "the details show the settings button as selected")
+            check(!find(modal, "gameDetailsTune"), "the summary still offers a separate Tune button")
             controls[0].forceActiveFocus()
             phase = 1
             return 0
@@ -238,29 +246,53 @@ OwnershipAcceptance {
         }
         if (phase === 7) {
             check(!modal.streamSettingsOpen && !find(modal, "gameStreamSettings"),
-                "the game's stream settings start expanded")
-            find(modal, "gameDetailsTune").clicked()
+                "the game's stream settings start open")
+            const favorite = find(modal, "gameDetailsFavorite")
+            check(favorite.themedGlyph === "star" && favorite.Accessible.name === "Add to GeForce NOW favorites",
+                "a game that is not a favorite shows a filled star")
+            modal.game = Object.assign({}, modal.game, {favorited: true})
+            check(favorite.themedGlyph === "starFilled" && Qt.colorEqual(favorite.glyphInk, Theme.accentColor("amber"))
+                && favorite.Accessible.name === "Remove from GeForce NOW favorites", "a favorite does not show a filled, tinted star")
+            modal.game = Qt.binding(function() { return ShellStore.selectedGame })
+            check(favorite.themedGlyph === "star", "the star kept the favorite fill")
+            check(!find(modal, "gameDetailsStreamSettingsMarker").visible, "a game without overrides is marked custom")
+            find(modal, "gameDetailsStreamSettings").clicked()
             phase = 8
             return 0
         }
         if (phase === 8) {
             const section = find(modal, "gameStreamSettings")
-            check(modal.streamSettingsOpen && section && section.visible, "Tune did not open the game's stream settings")
-            check(AppController.route === "game-detail", "Tune left the details for the global settings")
-            const body = find(modal, "gameDetailsBody")
-            const summary = find(modal, "gameDetailsSummary")
-            inside(section, body)
-            check(section.mapToItem(body, 0, 0).y - summary.mapToItem(body, 0, 0).y - summary.height
-                >= DesktopTokens.px(20) - 1, "the stream settings lost the section spacing")
-            for (const name of ["gameStreamResolution", "gameStreamFrameRateRow", "gameStreamBitrateRow"])
+            check(modal.streamSettingsOpen && section && section.visible, "the settings button did not show the game's stream settings")
+            check(AppController.route === "game-detail", "the game's stream settings left the details for the global settings")
+            for (const name of ["gameDetailsHero", "gameDetailsBody", "gameDetailsSummary", "gameDetailsPrimaryActions"])
+                check(!find(modal, name).visible, name + " is still shown beside the stream settings")
+            check(scroll.contentY === 0, "the stream settings did not start at the top")
+            const back = find(section, "gameStreamSettingsBack")
+            check(back.activeFocus, "showing the stream settings did not focus Back")
+            inside(section, scroll.contentItem)
+            for (const name of ["gameStreamSettingsBack", "gameStreamSettingsPlay", "gameStreamSettingsTitle",
+                    "gameStreamSettingsBadge", "gameStreamSettingsReset", "gameStreamResolution",
+                    "gameStreamFrameRateRow", "gameStreamBitrateRow"])
                 inside(find(section, name), section)
-            const bottom = section.mapToItem(scroll.contentItem, 0, section.height).y
-            check(Math.abs(scroll.contentHeight - bottom - DesktopTokens.px(24)) <= 1,
-                "bottom padding is missing below the stream settings")
+            for (const name of ["gameStreamSettingsBack", "gameStreamSettingsPlay", "gameStreamSettingsFavorite",
+                    "gameStreamSettingsToggle", "gameStreamSettingsReset"])
+                unobscured(find(section, name))
+            const header = Array.from(find(section, "gameStreamSettingsHeader").children).filter(child => child.visible)
+            const headerToggles = Array.from(find(section, "gameStreamSettingsToggles").children).filter(child => child.visible)
+            check(header[header.length - 2].objectName === "gameStreamSettingsPlay"
+                && header[header.length - 1].objectName === "gameStreamSettingsToggles"
+                && headerToggles.map(child => child.objectName).join() === "gameStreamSettingsFavorite,gameStreamSettingsToggle",
+                "the stream settings header does not keep the star and the settings button after Play")
+            const toggle = find(section, "gameStreamSettingsToggle")
+            check(toggle.primary && toggle.Accessible.checked, "the settings button does not read as selected in the stream settings")
+            check(Math.abs(scroll.contentHeight - section.mapToItem(scroll.contentItem, 0, section.height).y) <= 1,
+                "the stream settings do not define the scroll extent")
+            check(find(modal, "gameDetailsDialog").height === Math.min(modal.maximumDialogHeight, Math.ceil(section.height)),
+                "the dialog does not follow the stream settings' height")
             const sectionControls = buttons(section)
-            check(sectionControls.length > 0
+            check(sectionControls.length > 0 && sectionControls[0] === back
                 && sectionControls[sectionControls.length - 1].objectName === "gameStreamGlobalSettings",
-                "the global stream settings link is not the section's last stop")
+                "the stream settings do not run from Back to the global settings link")
             check(!find(section, "gameStreamSettingsReset").enabled && !ShellStore.hasGameStreamOverride(modal.game),
                 "a game without overrides offers a reset")
             find(section, "gameStreamFps-120").clicked()
@@ -277,34 +309,87 @@ OwnershipAcceptance {
         }
         if (phase === 9) {
             const section = find(modal, "gameStreamSettings")
-            const reset = find(section, "gameStreamSettingsReset")
             check(ShellStore.hasGameStreamOverride(modal.game, "fps") && modal.customStreamSettings
-                && reset.enabled && find(section, "gameStreamFrameRateDefault").visible,
+                && find(section, "gameStreamSettingsReset").enabled && find(section, "gameStreamFrameRateDefault").visible,
                 "the overridden frame rate is not marked custom")
-            // Space on the focused reset disables it; focus must land on a visible control.
-            reset.forceActiveFocus()
-            key = Qt.Key_Space
+            key = Qt.Key_Escape
             phase = 10
             return 0
         }
         if (phase === 10) {
+            check(modal.opened && !modal.streamSettingsOpen && !find(modal, "gameStreamSettings"),
+                "Escape did not return from the stream settings to the details")
+            check(find(modal, "gameDetailsHero").visible && find(modal, "gameDetailsSummary").visible,
+                "the details did not come back")
+            check(find(modal, "gameDetailsStreamSettings").activeFocus, "leaving the stream settings did not focus their button")
+            check(find(modal, "gameDetailsStreamSettingsMarker").visible, "the settings button does not mark the game's own settings")
+            find(modal, "gameDetailsStreamSettings").clicked()
+            phase = 11
+            return 0
+        }
+        if (phase === 11) {
+            const section = find(modal, "gameStreamSettings")
+            const reset = find(section, "gameStreamSettingsReset")
+            check(modal.streamSettingsOpen && find(section, "gameStreamSettingsBack").activeFocus,
+                "the settings button did not reopen the stream settings")
+            // Space on the focused reset disables it; focus must land on a visible control.
+            reset.forceActiveFocus()
+            key = Qt.Key_Space
+            phase = 12
+            return 0
+        }
+        if (phase === 12) {
             const section = find(modal, "gameStreamSettings")
             const write = client.requests[client.requests.length - 1]
             check(write.method === "settings.set" && write.params.key === "gameStreamOverrides"
                 && JSON.stringify(write.params.value) === "{}", "reset did not remove the game's overrides")
             client.responseReceived(write.id, {key: write.params.key, value: write.params.value})
-            check(find(modal, "gameDetailsTune").activeFocus, "reset left focus on a disabled control")
+            check(find(section, "gameStreamSettingsBack").activeFocus, "reset left focus on a disabled control")
             inspections = count("catalog.launch.inspect")
             find(section, "gameStreamBitrate").control.forceActiveFocus()
             key = Qt.Key_Return
-            phase = 11
+            phase = 13
             return 0
         }
-        if (phase === 11) {
+        if (phase === 13) {
             check(!ShellStore.hasGameStreamOverride(modal.game) && !modal.customStreamSettings,
                 "the game kept overrides after reset")
             check(count("catalog.launch.inspect") === inspections && ShellStore.launchInspectRequestId === "",
                 "Return in the stream settings started the game")
+            const back = find(find(modal, "gameStreamSettings"), "gameStreamSettingsBack")
+            back.forceActiveFocus()
+            key = Qt.Key_Return
+            phase = 14
+            return 0
+        }
+        if (phase === 14) {
+            check(count("catalog.launch.inspect") === inspections && ShellStore.launchInspectRequestId === "",
+                "Return on Back started the game")
+            if (modal.streamSettingsOpen) key = Qt.Key_Space
+            phase = 15
+            return 0
+        }
+        if (phase === 15) {
+            check(modal.opened && !modal.streamSettingsOpen && find(modal, "gameDetailsBody").visible,
+                "Back did not return to the details")
+            check(find(modal, "gameDetailsStreamSettings").activeFocus && !find(modal, "gameDetailsStreamSettingsMarker").visible,
+                "Back did not focus the settings button, or the reset game is still marked custom")
+            find(modal, "gameDetailsStreamSettings").clicked()
+            phase = 16
+            return 0
+        }
+        if (phase === 16) {
+            check(modal.streamSettingsOpen, "the settings button did not show the stream settings again")
+            const toggle = find(find(modal, "gameStreamSettings"), "gameStreamSettingsToggle")
+            toggle.forceActiveFocus()
+            key = Qt.Key_Space
+            phase = 17
+            return 0
+        }
+        if (phase === 17) {
+            check(modal.opened && !modal.streamSettingsOpen && find(modal, "gameDetailsBody").visible,
+                "pressing the settings button again did not return to the details")
+            check(find(modal, "gameDetailsStreamSettings").activeFocus, "returning with the settings button lost its focus")
             return 1
         }
         return 1

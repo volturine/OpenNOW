@@ -12,6 +12,7 @@ Button {
     property string glyph: ""
     property string themedGlyph: ""
     property int glyphSize: 16
+    property color glyphInk: root.primary ? "#0A0D14" : root.onMediaBackground ? Theme.mediaForeground : Theme.label
     property int cornerRadius: 10
     height: 36
     implicitWidth: Math.max(68, contentRow.implicitWidth + leftPadding + rightPadding)
@@ -62,7 +63,7 @@ Button {
                 width: root.glyphSize; height: root.glyphSize
                 sourceComponent: DesktopSettingsIcon {
                     glyph: root.themedGlyph
-                    ink: root.primary ? "#0A0D14" : root.onMediaBackground ? Theme.mediaForeground : Theme.label
+                    ink: root.glyphInk
                 }
             }
             Text {

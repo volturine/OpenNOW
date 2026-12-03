@@ -1583,10 +1583,18 @@ struct GameLaunchDetailsSheet: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedOption: GameLaunchOption?
     @State private var launchAlertMessage: String?
     @State private var showingRemoveConfirmation = false
-    @State private var showingStreamSettings = false
+    @State private var face: Face = .details
+
+    /// What the sheet shows above its action bar. The game's stream settings replace the details
+    /// in place, so the two are never on screen together.
+    enum Face {
+        case details
+        case streamSettings
+    }
 
     private var launcherOptions: [GameLaunchOption] { store.launchOptions(for: game) }
     private var savedDefault: GameLaunchOption? { store.defaultLaunchOption(for: game) }
@@ -1609,12 +1617,23 @@ struct GameLaunchDetailsSheet: View {
                 theme.shell.ignoresSafeArea()
                 if horizontal {
                     horizontalArt.ignoresSafeArea()
-                    ScrollView { horizontalContent(width: proxy.size.width) }
-                } else {
-                    ScrollView {
-                        verticalContent(heroHeight: (proxy.size.height + proxy.safeAreaInsets.top) * 0.42)
+                }
+                // Each face has its own scroll view, so either one opens at its top.
+                switch face {
+                case .details:
+                    if horizontal {
+                        ScrollView { horizontalContent(width: proxy.size.width) }
+                            .transition(.opacity)
+                    } else {
+                        ScrollView {
+                            verticalContent(heroHeight: (proxy.size.height + proxy.safeAreaInsets.top) * 0.42)
+                        }
+                        .ignoresSafeArea(edges: .top)
+                        .transition(.opacity)
                     }
-                    .ignoresSafeArea(edges: .top)
+                case .streamSettings:
+                    ScrollView { streamSettingsContent(horizontal: horizontal) }
+                        .transition(.opacity)
                 }
                 // Keeps the status bar readable once the copy scrolls under it (no-op in a sheet,
                 // which has no top inset).
@@ -1645,11 +1664,8 @@ struct GameLaunchDetailsSheet: View {
         } message: {
             Text("Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
         }
-        // Its own sheet: dismissing it leaves this one, and its pending launch, alone.
-        .sheet(isPresented: $showingStreamSettings) {
-            GameStreamSettingsSheet(game: game)
-                .environmentObject(store)
-        }
+        // VoiceOver moves to the face that replaced the other.
+        .onChangeCompat(of: face) { _ in UIAccessibility.post(notification: .screenChanged, argument: nil) }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .modifier(GameDetailsPageSizing())
@@ -1659,8 +1675,7 @@ struct GameLaunchDetailsSheet: View {
         #if DEBUG
         .task {
             if ProcessInfo.processInfo.arguments.contains("--opennow-details-stream-settings") {
-                try? await Task.sleep(for: .milliseconds(600))
-                showingStreamSettings = true
+                face = .streamSettings
             }
         }
         .task {
@@ -1761,21 +1776,53 @@ struct GameLaunchDetailsSheet: View {
         .padding(.bottom, 24)
     }
 
+    /// The game's stream settings, clear of the top controls: beside the art in the horizontal
+    /// layout, as the details' column in the vertical one.
+    private func streamSettingsContent(horizontal: Bool) -> some View {
+        GameStreamSettingsPanel(game: game, settingsLink: streamingSettingsLink)
+            .frame(maxWidth: horizontal ? 560 : 720, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: horizontal ? .leading : .center)
+            .padding(.horizontal, gutter)
+            .padding(.top, 68)
+            .padding(.bottom, 24)
+    }
+
+    private func show(_ newFace: Face) {
+        withAnimation(OpenNOWMotionToken.pageEnter.animation(reduceMotion: reduceMotion)) {
+            face = newFace
+        }
+    }
+
     // MARK: Parts
 
-    /// Close and the ⋯ menu, 44 pt circles over the art; the nav bar is gone.
+    /// 44 pt circles over the art; the nav bar is gone. Details: Close and the ⋯ menu. Stream
+    /// settings: Back to the details, and Close.
     private var topControls: some View {
         HStack {
-            Button { dismiss() } label: {
-                Label { Text("Close") } icon: { OpenNOWIcon(.close, size: 18) }
+            if face == .streamSettings {
+                Button { show(.details) } label: {
+                    Label { Text("Back") } icon: { Image(systemName: "chevron.left") }
+                }
+                .buttonStyle(.openNowIconCircle)
+                .accessibilityLabel("Back")
+                Spacer()
+                closeButton
+            } else {
+                closeButton
+                Spacer()
+                moreMenu
             }
-            .buttonStyle(.openNowIconCircle)
-            .accessibilityLabel("Close")
-            Spacer()
-            moreMenu
         }
         .padding(.horizontal, gutter)
         .padding(.top, 10)
+    }
+
+    private var closeButton: some View {
+        Button { dismiss() } label: {
+            Label { Text("Close") } icon: { OpenNOWIcon(.close, size: 18) }
+        }
+        .buttonStyle(.openNowIconCircle)
+        .accessibilityLabel("Close")
     }
 
     /// Only actions the sheet already had: share, default launcher, store pages, App ID and
@@ -1803,11 +1850,6 @@ struct GameLaunchDetailsSheet: View {
                 Button("Copy App ID", systemImage: "doc.on.doc") {
                     UIPasteboard.general.string = appID
                     Haptics.light()
-                }
-            }
-            if store.hasGameStreamOverride(for: game) {
-                Button(role: .destructive) { store.resetGameStreamOverride(for: game) } label: {
-                    Label("Reset Stream Settings for This Game", systemImage: "arrow.counterclockwise")
                 }
             }
             if importedGame != nil {
@@ -1930,7 +1972,6 @@ struct GameLaunchDetailsSheet: View {
                 }
                 // The link keeps its 44 pt height without pushing the title away from the edge.
                 .padding(.vertical, -10)
-                editStreamSettingsButton
                 requestRow(String(localized: "Picture"), requests.picture, isCustom: customPicture)
                 requestRow(String(localized: "Codec"), requests.codec)
                 requestRow(String(localized: "Max Bitrate"), requests.bitrate,
@@ -1957,26 +1998,6 @@ struct GameLaunchDetailsSheet: View {
                 GameStreamCustomBadge()
             }
         }
-    }
-
-    /// Opens this game's own stream settings over the details.
-    private var editStreamSettingsButton: some View {
-        Button { showingStreamSettings = true } label: {
-            Label {
-                Text("Edit for This Game")
-            } icon: {
-                Image(systemName: "slider.horizontal.3")
-            }
-            .font(OpenNOWFont.nunito(14, .extraBold, relativeTo: .subheadline))
-            .foregroundStyle(theme.focus)
-            .frame(minHeight: OpenNOWSpacing.hitTarget)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        // Trimmed below only: above, the header's link already reaches 10 pt past its row, and
-        // the two 44 pt targets must not overlap when the header stacks.
-        .padding(.bottom, -6)
-        .accessibilityLabel("Edit stream settings for this game")
     }
 
     /// Settings → Streaming: closes the sheet and asks the shell for Settings › Stream.
@@ -2102,7 +2123,7 @@ struct GameLaunchDetailsSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Play and Pin to Home, pinned above the home indicator.
+    /// Play, Pin to Home and the game's stream settings, pinned above the home indicator.
     private var actionBar: some View {
         let pinned = store.isFavorite(game)
         return HStack(spacing: 10) {
@@ -2123,11 +2144,15 @@ struct GameLaunchDetailsSheet: View {
                 Label {
                     Text(pinned ? "Remove from Home" : "Pin to Home")
                 } icon: {
-                    OpenNOWIcon(.star, size: 18).foregroundStyle(pinned ? theme.yellow : theme.label)
+                    // Desktop's `accentColor("amber")`: the dark amber in light mode keeps 3:1 on the circle.
+                    OpenNOWIcon(pinned ? .starFill : .star, size: 18)
+                        .foregroundStyle(pinned ? ThemeAccent.amber.color : theme.label)
                 }
             }
             .buttonStyle(.openNowIconCircle)
             .accessibilityLabel(pinned ? "Remove from Home" : "Pin to Home")
+
+            streamSettingsButton
         }
         .padding(.horizontal, gutter)
         .padding(.top, 10)
@@ -2141,6 +2166,35 @@ struct GameLaunchDetailsSheet: View {
                 .ignoresSafeArea(edges: [.bottom, .horizontal])
                 .overlay(alignment: .top) { Rectangle().fill(theme.seam).frame(height: 1) }
         }
+    }
+
+    /// Swaps the details for the game's stream settings and back. A `focus` dot marks a game
+    /// with its own settings; the circle fills while they show.
+    private var streamSettingsButton: some View {
+        let showing = face == .streamSettings
+        let isCustom = store.hasGameStreamOverride(for: game)
+        return Button { show(showing ? .details : .streamSettings) } label: {
+            Label {
+                Text("Stream Settings for This Game")
+            } icon: {
+                OpenNOWIcon(.sliders, size: 18)
+            }
+        }
+        .buttonStyle(.openNowIconCircle(isSelected: showing))
+        .overlay(alignment: .topTrailing) {
+            if isCustom {
+                // On the circle's edge, ringed so it reads on the filled circle too.
+                Circle()
+                    .fill(theme.focus)
+                    .overlay(Circle().strokeBorder(theme.panel, lineWidth: 2))
+                    .frame(width: 12, height: 12)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel("Stream Settings for This Game")
+        .accessibilityValue(isCustom ? Text("Custom") : Text("Using Defaults"))
+        .accessibilityAddTraits(showing ? .isSelected : [])
     }
 
     private func primaryPlay() {

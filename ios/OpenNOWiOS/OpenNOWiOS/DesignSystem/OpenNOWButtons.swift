@@ -19,9 +19,12 @@ struct OpenNOWButtonStyle: ButtonStyle {
     }
 
     let kind: Kind
+    /// An icon circle whose view is showing: `focus` fill, `focusText` glyph. Give the button the
+    /// `.isSelected` trait too.
+    var isSelected = false
 
     func makeBody(configuration: Configuration) -> some View {
-        OpenNOWButtonBody(kind: kind, configuration: configuration)
+        OpenNOWButtonBody(kind: kind, isSelected: isSelected, configuration: configuration)
     }
 }
 
@@ -30,10 +33,14 @@ extension ButtonStyle where Self == OpenNOWButtonStyle {
     static var openNowSecondary: OpenNOWButtonStyle { OpenNOWButtonStyle(kind: .secondary) }
     static var openNowDanger: OpenNOWButtonStyle { OpenNOWButtonStyle(kind: .danger) }
     static var openNowIconCircle: OpenNOWButtonStyle { OpenNOWButtonStyle(kind: .iconCircle) }
+    static func openNowIconCircle(isSelected: Bool) -> OpenNOWButtonStyle {
+        OpenNOWButtonStyle(kind: .iconCircle, isSelected: isSelected)
+    }
 }
 
 private struct OpenNOWButtonBody: View {
     let kind: OpenNOWButtonStyle.Kind
+    let isSelected: Bool
     let configuration: ButtonStyleConfiguration
 
     @Environment(\.openNowTheme) private var theme
@@ -50,7 +57,7 @@ private struct OpenNOWButtonBody: View {
             case .iconCircle:
                 configuration.label
                     .labelStyle(.iconOnly)
-                    .openNowIconCircle(isPressed: configuration.isPressed)
+                    .openNowIconCircle(isPressed: configuration.isPressed, isSelected: isSelected)
             default:
                 configuration.label
                     .labelStyle(OpenNOWButtonLabelStyle())
@@ -133,10 +140,11 @@ struct OpenNOWButtonLabelStyle: LabelStyle {
 /// fixed chrome is, with the large content viewer offered instead.
 private struct OpenNOWIconCircleModifier: ViewModifier {
     var isPressed = false
+    var isSelected = false
 
     func body(content: Content) -> some View {
         // The cap goes outside the body, so the body's scaled size reads the capped text size.
-        OpenNOWIconCircleBody(content: content, isPressed: isPressed)
+        OpenNOWIconCircleBody(content: content, isPressed: isPressed, isSelected: isSelected)
             .openNowChromeText()
     }
 }
@@ -144,6 +152,7 @@ private struct OpenNOWIconCircleModifier: ViewModifier {
 private struct OpenNOWIconCircleBody<Content: View>: View {
     let content: Content
     let isPressed: Bool
+    let isSelected: Bool
 
     @Environment(\.openNowTheme) private var theme
     @ScaledMetric(relativeTo: .body) private var glyphSize: CGFloat = 18
@@ -153,10 +162,10 @@ private struct OpenNOWIconCircleBody<Content: View>: View {
     var body: some View {
         content
             .font(.system(size: glyphSize, weight: .medium))
-            .foregroundStyle(theme.label)
+            .foregroundStyle(isSelected ? theme.focusText : theme.label)
             .frame(width: diameter, height: diameter)
-            .background(theme.panel, in: Circle())
-            .overlay(Circle().strokeBorder(theme.seam, lineWidth: 1))
+            .background(isSelected ? theme.focus : theme.panel, in: Circle())
+            .overlay(Circle().strokeBorder(isSelected ? theme.focus : theme.seam, lineWidth: 1))
             .contentShape(Circle())
             .openNowInteractive(Circle(), isPressed: isPressed)
     }
@@ -165,7 +174,7 @@ private struct OpenNOWIconCircleBody<Content: View>: View {
 extension View {
     /// Draws a glyph as the touch-mode icon circle. Buttons use `.buttonStyle(.openNowIconCircle)`;
     /// this is for a `Menu` label or anything else a button style cannot reach.
-    func openNowIconCircle(isPressed: Bool = false) -> some View {
-        modifier(OpenNOWIconCircleModifier(isPressed: isPressed))
+    func openNowIconCircle(isPressed: Bool = false, isSelected: Bool = false) -> some View {
+        modifier(OpenNOWIconCircleModifier(isPressed: isPressed, isSelected: isSelected))
     }
 }

@@ -4,7 +4,7 @@ import SwiftUI
 
 /// One stream setting a game can have its own value for. Aspect ratio and resolution are listed
 /// apart but saved together (`GameStreamOverride`): choosing either sets both, and Default on
-/// either clears both. The touch sheet and console Details both offer these, from `choices`.
+/// either clears both. Touch and console Details both offer these, from `choices`.
 enum GameStreamSettingsField: String, CaseIterable, Identifiable {
     case aspectRatio
     case resolution
@@ -157,61 +157,84 @@ extension GameStreamOverride {
     }
 }
 
-// MARK: - Touch sheet
+// MARK: - Touch details
 
-/// Details › Edit for this game: the game's own resolution, frame rate and bitrate. Each picker's
-/// first option follows the global setting; Reset to Default Settings clears them all.
-struct GameStreamSettingsSheet: View {
+/// Details › Stream Settings for This Game, shown in place of the details: the game's own
+/// resolution, frame rate and bitrate. Each picker's first option follows the global setting;
+/// Reset to Default Settings clears them all. It sits in the details' scroll view, so it is built
+/// from glass panels rather than a `Form`. `settingsLink` is the details' Settings → Streaming.
+struct GameStreamSettingsPanel<SettingsLink: View>: View {
     let game: CloudGame
+    let settingsLink: SettingsLink
 
     @EnvironmentObject private var store: OpenNOWStore
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openNowTheme) private var theme
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        NavigationStack {
-            OpenNOWForm {
-                Section {
-                    picker(.aspectRatio)
-                    picker(.resolution)
-                } header: {
-                    OpenNOWSectionHeader(String(localized: "Resolution"))
-                }
+        let hasOverride = store.hasGameStreamOverride(for: game)
+        VStack(alignment: .leading, spacing: 18) {
+            header(isCustom: hasOverride)
 
-                Section {
-                    picker(.frameRate)
-                } header: {
-                    OpenNOWSectionHeader(String(localized: "Frame Rate"))
-                } footer: {
-                    OpenNOWFormFooter("Your plan's limits still apply at launch.")
-                }
-
-                Section {
-                    picker(.maxBitrate)
-                } header: {
-                    OpenNOWSectionHeader(String(localized: "Max Bitrate"))
-                } footer: {
-                    OpenNOWFormFooter("Auto sizes the bitrate from the Quality in Settings → Streaming.")
-                }
-
-                Section {
-                    Button("Reset to Default Settings", role: .destructive) {
-                        store.resetGameStreamOverride(for: game)
+            // Strong glass, as the details' panels: in the horizontal layout these sit over the art.
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(GameStreamSettingsField.allCases.enumerated()), id: \.element) { index, field in
+                        if index > 0 { OpenNOWRowDivider() }
+                        picker(field)
                     }
-                    .disabled(!store.hasGameStreamOverride(for: game))
-                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        OpenNOWFormFooter("Your plan's limits still apply at launch.")
+                        OpenNOWFormFooter("Auto sizes the bitrate from the Quality in Settings → Streaming.")
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
+                    .padding(.top, 4)
+                    .padding(.bottom, 14)
+                }
+            }
+            .tint(theme.focus)
+
+            OpenNOWGlassPanel(radius: OpenNOWRadius.card, strong: true, padding: 16) {
+                VStack(alignment: .leading, spacing: 0) {
                     OpenNOWFormFooter("Everything else follows Settings → Streaming. Changes made during a stream to a setting this game has its own value for last only for that stream.")
+                        .fixedSize(horizontal: false, vertical: true)
+                    settingsLink
+                        .padding(.bottom, -10)
                 }
             }
-            .navigationTitle(game.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+
+            Button("Reset to Default Settings", role: .destructive) {
+                store.resetGameStreamOverride(for: game)
             }
+            .buttonStyle(.openNowDanger)
+            .disabled(!hasOverride)
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+    }
+
+    private func header(isCustom: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text("Stream settings")
+                    .openNowOverline(lineLimit: nil)
+                    .foregroundStyle(theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if isCustom {
+                    GameStreamCustomBadge()
+                }
+            }
+            Text(game.title)
+                .font(.openNow.sheetTitle)
+                .tracking(OpenNOWTracking.sheetTitle)
+                .foregroundStyle(theme.label)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+            Text("Saved for this game and used on its next launch.")
+                .font(OpenNOWFont.nunito(15, .bold, relativeTo: .subheadline))
+                .foregroundStyle(theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func picker(_ field: GameStreamSettingsField) -> some View {
@@ -234,13 +257,18 @@ struct GameStreamSettingsSheet: View {
             },
             presentation: .menu
         )
+        // Settings' row layout without its insets, which the panel adds instead.
+        .labeledContentStyle(OpenNOWSettingsRowStyle(inForm: true))
+        .padding(.horizontal, OpenNOWSpacing.rowInsetH(horizontalSizeClass))
+        .padding(.vertical, 6)
     }
 }
 
 // MARK: - Badge
 
-/// "Custom" beside NEXT LAUNCH REQUESTS when the game has its own stream settings: `focus` ink
-/// on `raisedStrong` with a seam, the chip's colours at caption size.
+/// "Custom" beside NEXT LAUNCH REQUESTS, and beside STREAM SETTINGS once those show, when the
+/// game has its own stream settings: `focus` ink on `raisedStrong` with a seam, the chip's
+/// colours at caption size.
 struct GameStreamCustomBadge: View {
     var fontSize: CGFloat = 11
 

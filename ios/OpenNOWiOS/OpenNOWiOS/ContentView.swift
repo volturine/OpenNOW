@@ -28,8 +28,8 @@ import UIKit
 /// device code, and `=failed` after a failed attempt.
 ///
 /// Per-game stream settings: `--opennow-details-preview` shows the touch details sheet for the
-/// first preview game; add `--opennow-details-stream-settings` to open its Edit for This Game
-/// sheet. `--opennow-console-page=details --opennow-console-details-state=stream-settings` (or
+/// first preview game; add `--opennow-details-stream-settings` to show its stream settings in
+/// place of the details. `--opennow-console-page=details --opennow-console-details-state=stream-settings` (or
 /// `=stream-setting` for the Resolution choices) shows console Details' Stream settings sheet.
 /// `--opennow-custom-stream-preview` gives that game its own settings in memory, so the Custom
 /// markers show; any settings save in that run stores them too (Reset for the game removes them).

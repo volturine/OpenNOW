@@ -624,7 +624,6 @@
     "collections": "Collections",
     "moreGameActions": "More game actions",
     "closeDetails": "Close details",
-    "tune": "Tune",
     "pictureCodecBitrate": "Picture, codec, bitrate",
     "padsMouseShortcuts": "Pads, mouse, shortcuts",
     "look": "Look",
@@ -4604,6 +4603,7 @@
   },
   "gameStreamSettings": {
     "sectionTitle": "STREAM SETTINGS FOR THIS GAME",
+    "faceTitle": "STREAM SETTINGS",
     "sectionDescription": "Saved for this game only and used on its next launch.",
     "customBadge": "CUSTOM FOR THIS GAME",
     "customTag": "CUSTOM",

@@ -15,7 +15,7 @@ FocusScope {
     visible: reveal.present
     enabled: opened
     focus: opened
-    // The game's own stream settings, toggled by Tune and the "Stream settings" action.
+    // Whether the dialog shows this game's stream settings in place of its details.
     property bool streamSettingsOpen: false
     onOpenedChanged: if (opened) {
         streamSettingsOpen = false
@@ -31,17 +31,6 @@ FocusScope {
     // What the next launch of this game requests: the global settings with its overrides on top.
     readonly property var streamSettings: ShellStore.effectiveStreamSettings(root.game)
     readonly property bool customStreamSettings: ShellStore.hasGameStreamOverride(root.game)
-    // Names exactly what this game overrides; codec and color stay global and are shown otherwise.
-    readonly property string customStreamText: {
-        if (!customStreamSettings)
-            return ""
-        const parts = []
-        if (ShellStore.hasGameStreamOverride(root.game, "resolution")) parts.push(qsTr("Resolution"))
-        if (ShellStore.hasGameStreamOverride(root.game, "fps")) parts.push(qsTr("Frame rate"))
-        if (ShellStore.hasGameStreamOverride(root.game, "maxBitrateMbps"))
-            parts.push(qsTr("%1 Mbps").arg(Number(streamSettings.maxBitrateMbps || 75)))
-        return qsTr("Custom · %1").arg(parts.join(" · "))
-    }
     readonly property var selectedVariant: {
         const game = root.game
         if (!game)
@@ -181,19 +170,25 @@ FocusScope {
         {l: qsTr("Codec"), v: root.codecText}
     ]
 
+    function scrolled(item) {
+        let ancestor = item
+        while (ancestor && ancestor !== detailsColumn)
+            ancestor = ancestor.parent
+        return ancestor !== null
+    }
     function revealFocusedControl() {
         if (!root.opened || !root.Window.window)
             return
         const item = root.Window.window.activeFocusItem
-        let ancestor = item
-        while (ancestor && ancestor !== detailsColumn)
-            ancestor = ancestor.parent
-        if (!ancestor)
+        if (!item || !root.scrolled(item))
             return
         const top = item.mapToItem(detailsFlick.contentItem, 0, 0).y
         const margin = DesktopTokens.px(8)
         const maximumY = Math.max(0, detailsFlick.contentHeight - detailsFlick.height)
-        if (top < detailsFlick.contentY + margin)
+        // The last control also reveals the read-only summary below it.
+        if (!root.scrolled(item.nextItemInFocusChain(true)))
+            detailsFlick.contentY = maximumY
+        else if (top < detailsFlick.contentY + margin)
             detailsFlick.contentY = Math.max(0, top - margin)
         else if (top + item.height > detailsFlick.contentY + detailsFlick.height - margin)
             detailsFlick.contentY = Math.min(maximumY, top + item.height + margin - detailsFlick.height)
@@ -246,25 +241,20 @@ FocusScope {
         }
     }
 
-    function tune() { showStreamSettings(!root.streamSettingsOpen) }
-    // Scrolls the section into view once it has been laid out.
-    property bool streamSettingsRevealPending: false
+    // Swaps the dialog's contents between the game details and this game's stream settings.
     function showStreamSettings(open) {
-        root.streamSettingsRevealPending = open && !root.streamSettingsOpen
+        if (root.streamSettingsOpen === Boolean(open))
+            return
         root.streamSettingsOpen = open
-        if (open && !root.streamSettingsRevealPending)
-            revealStreamSettings()
-    }
-    function revealStreamSettings() {
-        root.streamSettingsRevealPending = false
-        if (!root.streamSettingsOpen) return
-        const top = gameStreamSettings.mapToItem(detailsFlick.contentItem, 0, 0).y
-        const maximumY = Math.max(0, detailsFlick.contentHeight - detailsFlick.height)
-        detailsFlick.contentY = Math.min(maximumY, Math.max(0, top - DesktopTokens.px(12)))
+        detailsFlick.contentY = 0
+        if (open)
+            gameStreamSettings.item.focusBack()
+        else
+            detailToggles.settingsButton.forceActiveFocus()
     }
     readonly property var summaryCards: [
-        {glyph:"monitor", title:resolutionText + " · " + fpsText, detail:customStreamText
-            || codecText + " · " + String(streamSettings.colorQuality || "8bit_420").replace("_", " ")},
+        {glyph:"monitor", title:resolutionText + " · " + fpsText, detail:customStreamSettings ? qsTr("Custom for this game")
+            : codecText + " · " + String(streamSettings.colorQuality || "8bit_420").replace("_", " ")},
         {glyph:"globe", title:regionLabel(), detail:qsTr("Region selected at launch")},
         {glyph:"clock", title:membershipText || qsTr("Membership"), detail:ShellStore.remainingPlaytimeHours !== null
             ? qsTr("%1 h remaining").arg(ShellStore.remainingPlaytimeHours.toFixed(1)) : qsTr("Entitlements checked at launch")}
@@ -304,20 +294,18 @@ FocusScope {
             clip: true; boundsBehavior: Flickable.StopAtBounds
             flickableDirection: Flickable.VerticalFlick
             onHeightChanged: Qt.callLater(root.revealFocusedControl)
-            onContentHeightChanged: {
-                if (root.streamSettingsRevealPending && gameStreamSettings.item)
-                    root.revealStreamSettings()
-                Qt.callLater(root.revealFocusedControl)
-            }
+            onContentHeightChanged: Qt.callLater(root.revealFocusedControl)
             ScrollBar.vertical: ScrollBar {
                 policy: detailsFlick.contentHeight > detailsFlick.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
             }
             Column {
                 id: detailsColumn
                 width: parent.width
+                // The details face; the stream settings face below replaces it in place.
                 Item {
                     objectName: "gameDetailsHero"
                     width: parent.width
+                    visible: !root.streamSettingsOpen
                     height: Math.max(headerInfo.implicitHeight + DesktopTokens.px(48),
                         Math.min(DesktopTokens.px(280), root.maximumDialogHeight * 0.38))
                     RoundedArtwork {
@@ -362,6 +350,7 @@ FocusScope {
                 Item {
                     width: parent.width
                     height: bodyContent.implicitHeight + DesktopTokens.px(24)
+                    visible: !root.streamSettingsOpen
                     Column {
                         id: bodyContent
                         objectName: "gameDetailsBody"
@@ -526,13 +515,13 @@ FocusScope {
                                 enabled: root.game !== null && !ShellStore.cloudMutationBusy && ShellStore.launchInspectRequestId === ""
                                 onClicked: root.playRequested()
                             }
-                            DesktopButton {
-                                Layout.preferredWidth: DesktopTokens.px(52); Layout.preferredHeight: DesktopTokens.px(52)
-                                themedGlyph: "star"; leftPadding: 0; rightPadding: 0
-                                Accessible.name: root.game && ShellStore.isCloudFavorite(root.game) ? qsTr("Remove from GeForce NOW favorites") : qsTr("Add to GeForce NOW favorites")
-                                ToolTip.visible: hovered; ToolTip.text: Accessible.name
-                                enabled: ShellStore.signedIn && !ShellStore.cloudMutationBusy
-                                onClicked: if (root.game) ShellStore.toggleCloudFavorite(root.game)
+                            DesktopGameDetailToggles {
+                                id: detailToggles
+                                objectName: "gameDetailsToggles"
+                                game: root.game
+                                favoriteButton.objectName: "gameDetailsFavorite"
+                                settingsButton.objectName: "gameDetailsStreamSettings"
+                                onSettingsToggled: root.showStreamSettings(!root.streamSettingsOpen)
                             }
                             DesktopButton {
                                 Layout.preferredWidth: DesktopTokens.px(52); Layout.preferredHeight: DesktopTokens.px(52)
@@ -552,7 +541,6 @@ FocusScope {
                                 onClicked: moreMenu.open()
                                 GameActionMenu {
                                     id: moreMenu
-                                    GameActionItem { text: qsTr("Stream settings"); onTriggered: root.showStreamSettings(true) }
                                     GameActionItem { text: qsTr("Close details"); onTriggered: root.closeRequested() }
                                 }
                             }
@@ -567,14 +555,17 @@ FocusScope {
                             id: summaryGrid
                             objectName: "gameDetailsSummary"
                             width: parent.width
-                            columns: width < DesktopTokens.px(620) ? 2 : 4
-                            uniformCellWidths: columns === 2
+                            columns: width < DesktopTokens.px(620) ? 2 : 3
+                            uniformCellWidths: true
                             columnSpacing: DesktopTokens.px(10); rowSpacing: DesktopTokens.px(10)
                             Repeater {
                                 model: root.summaryCards
                                 delegate: Rectangle {
                                     required property var modelData
+                                    required property int index
                                     objectName: "gameDetailsSummaryCard"
+                                    // Two columns: the last card takes a full row rather than leave a hole.
+                                    Layout.columnSpan: summaryGrid.columns === 2 && index === 2 ? 2 : 1
                                     Layout.fillWidth: true; Layout.minimumWidth: 0; Layout.preferredHeight: DesktopTokens.px(68)
                                     Layout.preferredWidth: DesktopTokens.px(180)
                                     radius: DesktopTokens.px(16); color: DesktopTokens.raised
@@ -599,37 +590,27 @@ FocusScope {
                                     }
                                 }
                             }
-                            DesktopButton {
-                                id: tuneButton
-                                objectName: "gameDetailsTune"
-                                Layout.fillWidth: summaryGrid.columns === 2
-                                Layout.preferredWidth: Math.max(implicitWidth, DesktopTokens.px(68)); Layout.preferredHeight: DesktopTokens.px(68)
-                                font.pixelSize: DesktopTokens.captionSize
-                                text: qsTr("Tune"); themedGlyph: "sliders"; leftPadding: DesktopTokens.px(6); rightPadding: DesktopTokens.px(6)
-                                primary: root.streamSettingsOpen
-                                Accessible.name: qsTr("Stream settings for this game")
-                                Accessible.description: root.customStreamSettings ? qsTr("This game has its own stream settings")
-                                    : qsTr("This game uses the global stream settings")
-                                onClicked: root.tune()
-                            }
                         }
-                        // Loaded by URL so the closed modal carries none of the section's bindings.
-                        Loader {
-                            id: gameStreamSettings
-                            width: parent.width
-                            active: root.streamSettingsOpen
-                            visible: active
-                            source: "DesktopGameStreamSettings.qml"
-                            // Return must not reach the modal, where it starts the game. The guard
-                            // sits on the Loader so it still applies when focus falls back to it.
-                            Keys.onReturnPressed: event => event.accepted = true
-                            Keys.onEnterPressed: event => event.accepted = true
-                            onLoaded: {
-                                item.game = Qt.binding(() => root.game)
-                                item.globalSettingsRequested.connect(() => AppController.navigate("settings-streaming"))
-                                item.focusHandoffRequested.connect(() => tuneButton.forceActiveFocus())
-                            }
-                        }
+                    }
+                }
+                // Loaded by URL so the details face carries none of the stream settings' bindings.
+                Loader {
+                    id: gameStreamSettings
+                    width: parent.width
+                    active: root.streamSettingsOpen
+                    visible: active
+                    source: "DesktopGameStreamSettings.qml"
+                    // Return must not reach the modal, where it starts the game. The guard
+                    // sits on the Loader so it still applies when focus falls back to it.
+                    Keys.onReturnPressed: event => event.accepted = true
+                    Keys.onEnterPressed: event => event.accepted = true
+                    onLoaded: {
+                        item.game = Qt.binding(() => root.game)
+                        item.playText = Qt.binding(() => primaryAction.text)
+                        item.playEnabled = Qt.binding(() => primaryAction.enabled)
+                        item.backRequested.connect(() => root.showStreamSettings(false))
+                        item.playRequested.connect(() => root.playRequested())
+                        item.globalSettingsRequested.connect(() => AppController.navigate("settings-streaming"))
                     }
                 }
             }
@@ -644,6 +625,6 @@ FocusScope {
             onClicked: root.closeRequested()
         }
     }
-    Keys.onEscapePressed: root.closeRequested()
+    Keys.onEscapePressed: root.streamSettingsOpen ? root.showStreamSettings(false) : root.closeRequested()
     Keys.onReturnPressed: if (primaryAction.enabled) root.playRequested()
 }

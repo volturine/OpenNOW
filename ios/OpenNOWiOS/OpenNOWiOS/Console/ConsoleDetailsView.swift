@@ -34,7 +34,6 @@ final class ConsoleDetailsModel: ObservableObject {
         case clearDefaultLauncher
         case viewOnStore(name: String, url: URL)
         case copyAppID(String)
-        case resetStreamSettings
         case removeAddedGame
 
         var id: String {
@@ -44,7 +43,6 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "default.clear"
             case .viewOnStore(let name, let url): return "store.\(name).\(url.absoluteString)"
             case .copyAppID: return "appid"
-            case .resetStreamSettings: return "stream.reset"
             case .removeAddedGame: return "remove"
             }
         }
@@ -56,7 +54,6 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "Clear Default Launcher"
             case .viewOnStore(let name, _): return "View on \(name)"
             case .copyAppID: return "Copy App ID"
-            case .resetStreamSettings: return String(localized: "Reset Stream Settings for This Game")
             case .removeAddedGame: return "Remove from Added Games"
             }
         }
@@ -68,7 +65,6 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "Play asks which store to use again"
             case .viewOnStore: return "Opens the store page"
             case .copyAppID(let id): return id
-            case .resetStreamSettings: return String(localized: "Streams follow Settings → Streaming again")
             case .removeAddedGame: return "Takes it off this account’s added games"
             }
         }
@@ -80,7 +76,6 @@ final class ConsoleDetailsModel: ObservableObject {
             case .clearDefaultLauncher: return "pin.slash"
             case .viewOnStore: return "arrow.up.right.square"
             case .copyAppID: return "doc.on.doc"
-            case .resetStreamSettings: return "arrow.counterclockwise"
             case .removeAddedGame: return "minus.circle"
             }
         }
@@ -308,9 +303,6 @@ final class ConsoleDetailsModel: ObservableObject {
         if let appID = game.launchAppId ?? game.uuid {
             result.append(.copyAppID(appID))
         }
-        if store.hasGameStreamOverride(for: game) {
-            result.append(.resetStreamSettings)
-        }
         if importedGame(store: store) != nil {
             result.append(.removeAddedGame)
         }
@@ -343,8 +335,6 @@ final class ConsoleDetailsModel: ObservableObject {
             #endif
             Haptics.light()
             finish("App ID copied")
-        case .resetStreamSettings:
-            resetStreamSettings(store: store)
         case .removeAddedGame:
             sheet = .confirmRemove
             navigator.requestSheetFocus(Self.removeCancelFocusID)
@@ -362,7 +352,7 @@ final class ConsoleDetailsModel: ObservableObject {
         return true
     }
 
-    /// Library options' or Stream settings' reset: the game follows the global settings again.
+    /// Stream settings' reset: the game follows the global settings again.
     func resetStreamSettings(store: OpenNOWStore) {
         guard let game else { return }
         store.resetGameStreamOverride(for: game)
@@ -642,7 +632,8 @@ struct ConsoleDetailsView: View {
             .detailsRevealTarget(ConsoleDetailsModel.playFocusID)
 
             ConsoleDetailsActionButton(title: pinned ? "Remove from Home" : "Pin to Home", button: .y,
-                                       icon: .lucide(.star), iconTint: pinned ? theme.yellow : nil,
+                                       icon: .lucide(pinned ? .starFill : .star),
+                                       iconTint: pinned ? ThemeAccent.amber.color : nil,
                                        showsControllerGlyph: controllerConnected,
                                        focus: navigator.focus(of: ConsoleDetailsModel.pinFocusID)) {
                 navigator.requestFocus(ConsoleDetailsModel.pinFocusID)

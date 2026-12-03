@@ -392,7 +392,6 @@ final class GameStreamOverrideTests: XCTestCase {
         let details = ConsoleDetailsModel()
         let navigator = ConsoleFocusNavigator()
         details.show(game, from: .home, store: store)
-        XCTAssertFalse(details.libraryOptions(store: store).contains(.resetStreamSettings))
 
         details.openStreamSettings(navigator: navigator)
         XCTAssertEqual(details.sheet, .streamSettings)
@@ -409,11 +408,9 @@ final class GameStreamOverrideTests: XCTestCase {
         details.chooseStreamSetting(thirty, field: .frameRate, store: store, navigator: navigator)
         XCTAssertEqual(details.sheet, .streamSettings)
         XCTAssertEqual(store.gameStreamOverride(for: game)?.fps, 30)
-        XCTAssertTrue(details.libraryOptions(store: store).contains(.resetStreamSettings))
 
-        details.closeSheet()
-        details.openOptions(navigator: navigator)
-        details.run(.resetStreamSettings, store: store, navigator: navigator) { _ in }
+        // Reset lives in Stream settings only; Library options does not repeat it.
+        details.resetStreamSettings(store: store)
         XCTAssertNil(details.sheet)
         XCTAssertFalse(store.hasGameStreamOverride(for: game))
     }
