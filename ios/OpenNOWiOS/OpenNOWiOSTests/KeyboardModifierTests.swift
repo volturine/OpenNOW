@@ -110,14 +110,14 @@ final class KeyboardModifierTests: XCTestCase {
         let (bridge, _) = makeBridge()
         pressCommandV(on: bridge)
         bridge.noteUIKitKeyEvent(command: false)
-        bridge.notePasteTrigger(.drawerChip)
+        bridge.notePastePillPaste()
 
         let report = bridge.drainKeyboardDiagnostics()
         XCTAssertEqual(report.gameControllerKeyEvents, 4)
         XCTAssertTrue(report.gameControllerCommandSeen)
         XCTAssertEqual(report.uiKitKeyEvents, 1)
         XCTAssertFalse(report.uiKitCommandSeen)
-        XCTAssertEqual(report.pasteFromDrawerChip, 1)
+        XCTAssertEqual(report.pasteFromPastePill, 1)
         XCTAssertEqual(bridge.drainKeyboardDiagnostics(), SessionKeyboardDiagnostics(), "drained")
     }
 

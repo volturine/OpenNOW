@@ -668,14 +668,6 @@ struct SessionAudioPlayout: Equatable, Encodable {
     var overflowDrops = 0
 }
 
-/// What started a paste into the game, for the session report.
-enum NativeStreamPasteSource {
-    /// Paste under Send to game in the stream drawer.
-    case drawerChip
-    /// The Paste pill over the game, offered after a copy.
-    case pastePill
-}
-
 /// How a hardware keyboard and pasting reached the stream, for a report that is sent: counts and
 /// yes-or-no answers only. No key is named except Command, and no text is kept.
 struct SessionKeyboardDiagnostics: Equatable, Encodable {
@@ -686,21 +678,13 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
     /// Whether a Command key, or the Command modifier, was ever seen on each path.
     var gameControllerCommandSeen = false
     var uiKitCommandSeen = false
-    /// Pastes into the game by what started them.
-    var pasteFromDrawerChip = 0
+    /// Pastes into the game from the Paste pill.
     var pasteFromPastePill = 0
-    /// Times the Paste pill appeared over the game after a copy.
+    /// Times the Paste pill lit up for a new copy.
     var pastePillShown = 0
     /// Characters of pasted text queued for the game, and those typed into it.
     var pasteCharactersQueued = 0
     var pasteCharactersSent = 0
-
-    mutating func notePasteTrigger(_ source: NativeStreamPasteSource) {
-        switch source {
-        case .drawerChip: pasteFromDrawerChip += 1
-        case .pastePill: pasteFromPastePill += 1
-        }
-    }
 
     /// Adds a later stretch of the session.
     mutating func add(_ other: SessionKeyboardDiagnostics) {
@@ -708,7 +692,6 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
         uiKitKeyEvents += other.uiKitKeyEvents
         gameControllerCommandSeen = gameControllerCommandSeen || other.gameControllerCommandSeen
         uiKitCommandSeen = uiKitCommandSeen || other.uiKitCommandSeen
-        pasteFromDrawerChip += other.pasteFromDrawerChip
         pasteFromPastePill += other.pasteFromPastePill
         pastePillShown += other.pastePillShown
         pasteCharactersQueued += other.pasteCharactersQueued

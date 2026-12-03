@@ -3,91 +3,72 @@ import UIKit
 import XCTest
 @testable import OpenNOWiOS
 
-/// The Paste pill offered over the game after a copy: which clipboard changes it offers, when it
-/// hides, that it decides without reading what was copied, and what the session report counts.
+/// The Paste pill beside the stream controls button: which clipboard changes light it up, that
+/// it decides without reading what was copied, and what the session report counts.
 final class StreamPastePillTests: XCTestCase {
     // MARK: Offer
 
-    func testANewCopyWithTextIsOfferedOnceAndNotAgainAfterItHides() {
+    func testANewCopyWithTextIsNewUntilItIsPasted() {
         var offer = NativeStreamPasteOffer()
-        XCTAssertTrue(offer.evaluate(changeCount: { 4 }, hasStrings: { true }, allowed: true, now: 0))
-        XCTAssertTrue(offer.isVisible)
-        XCTAssertEqual(offer.handledChangeCount, 4)
-        XCTAssertFalse(offer.evaluate(changeCount: { 4 }, hasStrings: { true }, allowed: true, now: 1),
-                       "already showing")
+        XCTAssertTrue(offer.evaluate(changeCount: { 4 }, hasStrings: { true }, allowed: true))
+        XCTAssertTrue(offer.hasNewCopy)
+        XCTAssertFalse(offer.evaluate(changeCount: { 4 }, hasStrings: { true }, allowed: true),
+                       "found once")
+        XCTAssertTrue(offer.hasNewCopy, "still not pasted")
 
-        for hide in [{ (o: inout NativeStreamPasteOffer) in o.hide() },
-                     { (o: inout NativeStreamPasteOffer) in _ = o.expire(now: 100) },
-                     { (o: inout NativeStreamPasteOffer) in _ = o.evaluate(changeCount: { 4 }, hasStrings: { true },
-                                                                           allowed: false, now: 2) }] {
-            var copy = offer
-            hide(&copy)
-            XCTAssertFalse(copy.isVisible)
-            XCTAssertFalse(copy.evaluate(changeCount: { 4 }, hasStrings: { true }, allowed: true, now: 3),
-                           "the same change is not offered again")
-            XCTAssertTrue(copy.evaluate(changeCount: { 5 }, hasStrings: { true }, allowed: true, now: 3),
-                          "a new copy is")
-        }
+        offer.notePasted(changeCount: 4)
+        XCTAssertFalse(offer.hasNewCopy)
+        XCTAssertEqual(offer.pastedChangeCount, 4)
+        XCTAssertFalse(offer.evaluate(changeCount: { 4 }, hasStrings: { true }, allowed: true))
+        XCTAssertTrue(offer.evaluate(changeCount: { 5 }, hasStrings: { true }, allowed: true),
+                      "a new copy is new again")
     }
 
-    func testACopyWithoutTextIsNotOffered() {
+    func testACopyWithoutTextIsNotNewAndReplacesOneThatWas() {
         var offer = NativeStreamPasteOffer()
-        XCTAssertFalse(offer.evaluate(changeCount: { 7 }, hasStrings: { false }, allowed: true, now: 0))
-        XCTAssertFalse(offer.isVisible)
-        XCTAssertNil(offer.handledChangeCount)
+        XCTAssertFalse(offer.evaluate(changeCount: { 7 }, hasStrings: { false }, allowed: true))
+        XCTAssertFalse(offer.hasNewCopy)
+        XCTAssertTrue(offer.evaluate(changeCount: { 8 }, hasStrings: { true }, allowed: true))
+        XCTAssertFalse(offer.evaluate(changeCount: { 9 }, hasStrings: { false }, allowed: true))
+        XCTAssertFalse(offer.hasNewCopy, "an image was copied over the text")
     }
 
-    func testAChangeOfferedBeforeIsNotOfferedAtTheNextStreamStart() {
-        var offer = NativeStreamPasteOffer(handledChangeCount: 9)
-        XCTAssertFalse(offer.evaluate(changeCount: { 9 }, hasStrings: { true }, allowed: true, now: 0))
-        XCTAssertTrue(offer.evaluate(changeCount: { 10 }, hasStrings: { true }, allowed: true, now: 0))
+    func testAChangePastedBeforeIsNotNewAtTheNextStreamStart() {
+        var offer = NativeStreamPasteOffer(pastedChangeCount: 9)
+        XCTAssertFalse(offer.evaluate(changeCount: { 9 }, hasStrings: { XCTFail("asked"); return true },
+                                      allowed: true))
+        XCTAssertTrue(offer.evaluate(changeCount: { 10 }, hasStrings: { true }, allowed: true))
     }
 
-    func testWhileNotAllowedItHidesAndAsksTheClipboardNothing() {
+    func testWhileNotAllowedItAsksTheClipboardNothingAndKeepsItsState() {
         var offer = NativeStreamPasteOffer()
-        _ = offer.evaluate(changeCount: { 1 }, hasStrings: { true }, allowed: true, now: 0)
+        _ = offer.evaluate(changeCount: { 1 }, hasStrings: { true }, allowed: true)
         XCTAssertFalse(offer.evaluate(changeCount: { XCTFail("change count read"); return 2 },
                                       hasStrings: { XCTFail("hasStrings read"); return true },
-                                      allowed: false, now: 1))
-        XCTAssertFalse(offer.isVisible)
+                                      allowed: false))
+        XCTAssertTrue(offer.hasNewCopy)
     }
 
-    func testHasStringsIsAskedOnlyForANewChange() {
-        var offer = NativeStreamPasteOffer(handledChangeCount: 3)
-        XCTAssertFalse(offer.evaluate(changeCount: { 3 }, hasStrings: { XCTFail("asked"); return true },
-                                      allowed: true, now: 0))
-    }
-
-    func testItHidesAfterSixUntouchedSecondsAndATouchRestartsTheTime() {
+    func testHasStringsIsAskedOnceForEachChange() {
         var offer = NativeStreamPasteOffer()
-        _ = offer.evaluate(changeCount: { 1 }, hasStrings: { true }, allowed: true, now: 10)
-        XCTAssertFalse(offer.expire(now: 15.9))
-        offer.noteInteraction(now: 15)
-        XCTAssertFalse(offer.expire(now: 20.9))
-        XCTAssertTrue(offer.expire(now: 21))
-        XCTAssertFalse(offer.isVisible)
-        XCTAssertFalse(offer.expire(now: 30), "already hidden")
-    }
-
-    func testPastingAnotherWayEndsTheOffer() {
-        var offer = NativeStreamPasteOffer()
-        _ = offer.evaluate(changeCount: { 1 }, hasStrings: { true }, allowed: true, now: 0)
-        offer.notePasted(changeCount: 2)
-        XCTAssertFalse(offer.isVisible)
-        XCTAssertFalse(offer.evaluate(changeCount: { 2 }, hasStrings: { true }, allowed: true, now: 1))
+        var asked = 0
+        for _ in 0..<3 {
+            _ = offer.evaluate(changeCount: { 3 }, hasStrings: { asked += 1; return false }, allowed: true)
+        }
+        XCTAssertEqual(asked, 1)
     }
 
     // MARK: Model
 
     func testTheModelDecidesFromTheChangeCountAndHasStringsAlone() {
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
-        let (model, _, _) = makeModel(pasteboard: pasteboard)
+        let model = makeModel(pasteboard: pasteboard)
         model.refresh()
-        XCTAssertFalse(model.isVisible, "not allowed yet")
+        XCTAssertFalse(model.hasNewCopy, "not allowed yet")
         XCTAssertEqual(pasteboard.reads, [], "nothing asked while not allowed")
 
         model.setAllowed(true)
-        XCTAssertTrue(model.isVisible)
+        XCTAssertTrue(model.hasNewCopy)
         XCTAssertEqual(pasteboard.reads, ["changeCount", "hasStrings"])
 
         model.refresh()
@@ -95,111 +76,80 @@ final class StreamPastePillTests: XCTestCase {
                        "the same change is not asked about again")
     }
 
-    func testTheModelHidesOnTimeoutFromAnInjectedClock() {
-        let (model, clock, scheduler) = makeModel(pasteboard: FakePasteboard(changeCount: 1, hasStrings: true))
-        clock.now = 100
-        model.setAllowed(true)
-        XCTAssertTrue(model.isVisible)
-        XCTAssertEqual(scheduler.pending.map(\.delay), [6])
-
-        clock.now = 104
-        model.noteInteraction()
-        XCTAssertEqual(scheduler.pending.map(\.delay), [6], "rescheduled, the old one cancelled")
-        clock.now = 109
-        scheduler.fireAll()
-        XCTAssertTrue(model.isVisible, "five seconds since the touch")
-        XCTAssertEqual(scheduler.pending.map(\.delay), [1])
-        clock.now = 110
-        scheduler.fireAll()
-        XCTAssertFalse(model.isVisible)
-        XCTAssertTrue(scheduler.pending.isEmpty)
-    }
-
-    func testWithoutAutoHideItStaysUntilUsed() {
-        let (model, _, scheduler) = makeModel(pasteboard: FakePasteboard(changeCount: 1, hasStrings: true),
-                                              autoHides: false)
-        model.setAllowed(true)
-        XCTAssertTrue(model.isVisible)
-        XCTAssertTrue(scheduler.pending.isEmpty)
-        model.dismiss()
-        XCTAssertFalse(model.isVisible)
-    }
-
-    func testTheModelHidesWhenNoLongerAllowedAndAfterAPaste() {
+    func testANewCopyStaysNewWhileNotAllowedAndUntilPasted() {
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
-        let (model, _, scheduler) = makeModel(pasteboard: pasteboard)
+        let model = makeModel(pasteboard: pasteboard)
         model.setAllowed(true)
         model.setAllowed(false)
-        XCTAssertFalse(model.isVisible, "the drawer opened")
-        XCTAssertTrue(scheduler.pending.isEmpty)
+        XCTAssertTrue(model.hasNewCopy, "the drawer opened")
         model.setAllowed(true)
-        XCTAssertFalse(model.isVisible, "the drawer closed: that copy was offered already")
+        XCTAssertTrue(model.hasNewCopy)
 
-        pasteboard.changeCount = 2
-        model.refresh()
-        XCTAssertTrue(model.isVisible)
         model.pasted()
-        XCTAssertFalse(model.isVisible)
+        XCTAssertFalse(model.hasNewCopy)
         model.refresh()
-        XCTAssertFalse(model.isVisible)
+        XCTAssertFalse(model.hasNewCopy)
+
+        pasteboard.changeCount = 2
+        model.refresh()
+        XCTAssertTrue(model.hasNewCopy)
     }
 
-    func testACopyMadeWhileTheDrawerIsOpenIsOfferedWhenItCloses() {
+    func testACopyMadeWhileTheDrawerIsOpenIsNewWhenItCloses() {
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
-        let (model, _, _) = makeModel(pasteboard: pasteboard)
+        let model = makeModel(pasteboard: pasteboard)
+        model.setAllowed(true)
+        model.pasted()
         model.setAllowed(false)
         pasteboard.changeCount = 2
         model.refresh()
-        XCTAssertFalse(model.isVisible)
+        XCTAssertFalse(model.hasNewCopy)
         model.setAllowed(true)
-        XCTAssertTrue(model.isVisible)
+        XCTAssertTrue(model.hasNewCopy)
     }
 
-    func testPastingAnotherWayMeansThatCopyIsNotOffered() {
-        let pasteboard = FakePasteboard(changeCount: 5, hasStrings: true)
-        let (model, _, _) = makeModel(pasteboard: pasteboard)
-        model.clipboardPasted()
-        model.setAllowed(true)
-        XCTAssertFalse(model.isVisible)
-    }
-
-    func testTheLastOfferedChangeIsRememberedAcrossStreams() throws {
+    func testTheLastPastedChangeIsRememberedAcrossStreams() throws {
         let suite = "StreamPastePillTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let pasteboard = FakePasteboard(changeCount: 12, hasStrings: true)
 
-        let (first, _, _) = makeModel(pasteboard: pasteboard, defaults: defaults)
+        let first = makeModel(pasteboard: pasteboard, defaults: defaults)
         first.setAllowed(true)
-        XCTAssertTrue(first.isVisible)
-        XCTAssertEqual(defaults.object(forKey: NativeStreamPastePillModel.handledChangeCountKey) as? Int, 12)
+        XCTAssertTrue(first.hasNewCopy)
+        XCTAssertNil(defaults.object(forKey: NativeStreamPastePillModel.pastedChangeCountKey))
 
-        let (second, _, _) = makeModel(pasteboard: pasteboard, defaults: defaults)
+        let second = makeModel(pasteboard: pasteboard, defaults: defaults)
         second.setAllowed(true)
-        XCTAssertFalse(second.isVisible, "the clipboard has not changed since it was offered")
+        XCTAssertTrue(second.hasNewCopy, "seen before, but never pasted")
+        second.pasted()
+        XCTAssertEqual(defaults.object(forKey: NativeStreamPastePillModel.pastedChangeCountKey) as? Int, 12)
+
+        let third = makeModel(pasteboard: pasteboard, defaults: defaults)
+        third.setAllowed(true)
+        XCTAssertFalse(third.hasNewCopy, "the clipboard has not changed since it was pasted")
 
         pasteboard.changeCount = 13
-        let (third, _, _) = makeModel(pasteboard: pasteboard, defaults: defaults)
-        third.setAllowed(true)
-        XCTAssertTrue(third.isVisible, "it changed since")
+        let fourth = makeModel(pasteboard: pasteboard, defaults: defaults)
+        fourth.setAllowed(true)
+        XCTAssertTrue(fourth.hasNewCopy, "it changed since")
     }
 
     func testCopiesAndReturnsToTheAppLookAgain() {
         let center = NotificationCenter()
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: false)
-        let (model, _, _) = makeModel(pasteboard: pasteboard, notificationCenter: center)
+        let model = makeModel(pasteboard: pasteboard, notificationCenter: center)
         model.setAllowed(true)
-        XCTAssertFalse(model.isVisible)
+        XCTAssertFalse(model.hasNewCopy)
 
-        pasteboard.changeCount = 2
-        pasteboard.hasStrings = true
-        center.post(name: UIPasteboard.changedNotification, object: nil)
-        XCTAssertTrue(model.isVisible)
-        model.dismiss()
-
-        pasteboard.changeCount = 3
-        center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
-        XCTAssertTrue(model.isVisible)
+        for name in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification,
+                     UIWindow.didBecomeKeyNotification] {
+            pasteboard.hasStrings = true
+            pasteboard.changeCount += 1
+            center.post(name: name, object: nil)
+            XCTAssertTrue(model.hasNewCopy, "\(name.rawValue)")
+            model.pasted()
+        }
     }
 
     /// A copy made beside the stream in Split View or Stage Manager, or one from a Mac through
@@ -208,43 +158,43 @@ final class StreamPastePillTests: XCTestCase {
     func testWhileAllowedItLooksAtTheChangeCountEverySecondAndNeverAtTheText() {
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
         let ticker = ManualTicker()
-        let (model, _, _) = makeModel(pasteboard: pasteboard, ticker: ticker)
+        let model = makeModel(pasteboard: pasteboard, ticker: ticker)
         XCTAssertFalse(ticker.running, "not allowed yet")
 
         model.setAllowed(true)
         XCTAssertEqual(ticker.intervals, [1])
         XCTAssertEqual(NativeStreamPastePillModel.pollInterval, 1)
-        model.dismiss()
+        model.pasted()
         pasteboard.resetReads()
 
         ticker.fire()
         XCTAssertEqual(pasteboard.reads, ["changeCount"], "no new copy: only the count is asked")
-        XCTAssertFalse(model.isVisible)
+        XCTAssertFalse(model.hasNewCopy)
 
         pasteboard.changeCount = 2
         ticker.fire()
-        XCTAssertTrue(model.isVisible, "a copy no notification reported")
+        XCTAssertTrue(model.hasNewCopy, "a copy no notification reported")
         XCTAssertEqual(pasteboard.reads, ["changeCount", "changeCount", "hasStrings"])
-        XCTAssertTrue(Set(pasteboard.reads).isSubset(of: ["changeCount", "hasStrings"]))
 
         model.setAllowed(true)
         XCTAssertEqual(ticker.intervals, [1], "one timer however often it is allowed")
     }
 
     func testTheTimerStopsWhenNotAllowedAndWithTheModel() {
-        let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
+        let pasteboard = FakePasteboard(changeCount: 1, hasStrings: false)
         let ticker = ManualTicker()
-        var model: NativeStreamPastePillModel? = makeModel(pasteboard: pasteboard, ticker: ticker).0
+        var model: NativeStreamPastePillModel? = makeModel(pasteboard: pasteboard, ticker: ticker)
         model?.setAllowed(true)
         XCTAssertTrue(ticker.running)
 
         model?.setAllowed(false)
-        XCTAssertFalse(ticker.running, "the drawer opened, or the stream stopped")
+        XCTAssertFalse(ticker.running, "immersive mode, the drawer, or the stream stopped")
         pasteboard.resetReads()
         pasteboard.changeCount = 2
+        pasteboard.hasStrings = true
         ticker.fireStopped()
         XCTAssertEqual(pasteboard.reads, [], "a stopped timer asks nothing")
-        XCTAssertEqual(model?.isVisible, false)
+        XCTAssertEqual(model?.hasNewCopy, false)
 
         model?.setAllowed(true)
         XCTAssertTrue(ticker.running)
@@ -253,30 +203,19 @@ final class StreamPastePillTests: XCTestCase {
         XCTAssertFalse(ticker.running, "the model went away")
     }
 
-    func testTheWindowBecomingKeyLooksAgain() {
-        let center = NotificationCenter()
+    func testNewCopiesAreCountedOncePerChange() {
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
-        let (model, _, _) = makeModel(pasteboard: pasteboard, notificationCenter: center)
-        model.setAllowed(true)
-        model.dismiss()
-        pasteboard.changeCount = 2
-        center.post(name: UIWindow.didBecomeKeyNotification, object: nil)
-        XCTAssertTrue(model.isVisible)
-    }
-
-    func testShowsAreCountedOncePerOffer() {
-        let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
-        let (model, _, _) = makeModel(pasteboard: pasteboard)
-        var shows = 0
-        model.onShown = { shows += 1 }
+        let model = makeModel(pasteboard: pasteboard)
+        var found = 0
+        model.onNewCopy = { found += 1 }
         model.setAllowed(true)
         model.refresh()
         model.setAllowed(false)
         model.setAllowed(true)
-        XCTAssertEqual(shows, 1)
+        XCTAssertEqual(found, 1)
         pasteboard.changeCount = 2
         model.refresh()
-        XCTAssertEqual(shows, 2)
+        XCTAssertEqual(found, 2)
     }
 
     func testTheSystemPasteboardAnswersWithoutItsText() {
@@ -297,29 +236,25 @@ final class StreamPastePillTests: XCTestCase {
         let coordinator = makeCoordinator()
         defer { coordinator.stop() }
         _ = coordinator.inputBridge.drainKeyboardDiagnostics()
-        coordinator.pastePill.onShown?()
-        XCTAssertEqual(coordinator.pasteTextIntoStream(String(repeating: "a", count: 2_500), source: .pastePill), 2_000,
-                       "the same 2,000-character cap as every paste")
-        XCTAssertEqual(coordinator.pasteTextIntoStream("", source: .pastePill), 0)
+        coordinator.pastePill.onNewCopy?()
+        XCTAssertEqual(coordinator.pasteTextIntoStream(String(repeating: "a", count: 2_500)), 2_000,
+                       "the 2,000-character cap")
+        XCTAssertEqual(coordinator.pasteTextIntoStream(""), 0)
 
         let report = coordinator.inputBridge.drainKeyboardDiagnostics()
         XCTAssertEqual(report.pastePillShown, 1)
         XCTAssertEqual(report.pasteFromPastePill, 2)
         XCTAssertEqual(report.pasteCharactersQueued, 2_000)
-        XCTAssertEqual(report.pasteFromDrawerChip, 0)
     }
 
-    func testTheReportAddsUpPillShowsAndPastes() throws {
+    func testTheReportAddsUpNewCopiesAndPastes() throws {
         var first = SessionKeyboardDiagnostics()
         first.pastePillShown = 2
-        first.notePasteTrigger(.pastePill)
+        first.pasteFromPastePill = 1
         var second = SessionKeyboardDiagnostics()
         second.pastePillShown = 1
-        second.notePasteTrigger(.pastePill)
-        second.notePasteTrigger(.pastePill)
+        second.pasteFromPastePill = 2
         first.add(second)
-        XCTAssertEqual(first.pastePillShown, 3)
-        XCTAssertEqual(first.pasteFromPastePill, 3)
 
         let object = try XCTUnwrap(
             JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as? [String: Any])
@@ -372,48 +307,14 @@ final class StreamPastePillTests: XCTestCase {
         func fireStopped() { lastTick?() }
     }
 
-    private final class ManualClock {
-        var now: TimeInterval = 0
-    }
-
-    private final class ManualScheduler {
-        struct Item {
-            let delay: TimeInterval
-            let action: () -> Void
-            let id: Int
-        }
-
-        private(set) var pending: [Item] = []
-        private var nextID = 0
-
-        func schedule(_ delay: TimeInterval, _ action: @escaping () -> Void) -> () -> Void {
-            nextID += 1
-            let id = nextID
-            pending.append(Item(delay: delay, action: action, id: id))
-            return { [weak self] in self?.pending.removeAll { $0.id == id } }
-        }
-
-        func fireAll() {
-            let items = pending
-            pending.removeAll()
-            items.forEach { $0.action() }
-        }
-    }
-
     private func makeModel(
         pasteboard: FakePasteboard,
         defaults: UserDefaults? = nil,
-        autoHides: Bool = true,
         notificationCenter: NotificationCenter? = nil,
         ticker: ManualTicker = ManualTicker()
-    ) -> (NativeStreamPastePillModel, ManualClock, ManualScheduler) {
-        let clock = ManualClock()
-        let scheduler = ManualScheduler()
-        let model = NativeStreamPastePillModel(
-            pasteboard: pasteboard, defaults: defaults, now: { clock.now },
-            schedule: scheduler.schedule, poll: ticker.start, autoHides: { autoHides },
-            notificationCenter: notificationCenter)
-        return (model, clock, scheduler)
+    ) -> NativeStreamPastePillModel {
+        NativeStreamPastePillModel(pasteboard: pasteboard, defaults: defaults, poll: ticker.start,
+                                   notificationCenter: notificationCenter)
     }
 
     @MainActor

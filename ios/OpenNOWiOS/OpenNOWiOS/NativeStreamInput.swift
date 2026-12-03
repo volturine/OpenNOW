@@ -1156,8 +1156,8 @@ final class NativeStreamInputBridge {
         sendKey(mapping: mapping, pressed: pressed, modifiers: modifiers)
     }
 
-    func notePasteTrigger(_ source: NativeStreamPasteSource) {
-        keyboardDiagnostics.notePasteTrigger(source)
+    func notePastePillPaste() {
+        keyboardDiagnostics.pasteFromPastePill += 1
     }
 
     func notePastePillShown() {
@@ -2266,7 +2266,7 @@ final class NativeStreamInputBridge {
     func sendNativeTouch(_ records: [NativeTouchRecord]) -> Bool { false }
     func sendMouseButton(_ button: Int, pressed: Bool) {}
     func sendKey(mapping: NativeStreamKeyboardMapping, pressed: Bool, modifiers: UInt16) {}
-    func notePasteTrigger(_ source: NativeStreamPasteSource) {}
+    func notePastePillPaste() {}
     func notePastePillShown() {}
     func noteUIKitKeyEvent(command: Bool) {}
     func drainKeyboardDiagnostics() -> SessionKeyboardDiagnostics { SessionKeyboardDiagnostics() }

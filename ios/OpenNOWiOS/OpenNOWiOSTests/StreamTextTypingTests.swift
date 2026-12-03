@@ -195,8 +195,7 @@ final class StreamTextTypingTests: XCTestCase {
         section.gameControllerKeyEvents = 4
         section.uiKitKeyEvents = 2
         section.uiKitCommandSeen = true
-        section.notePasteTrigger(.drawerChip)
-        section.notePasteTrigger(.pastePill)
+        section.pasteFromPastePill = 1
         section.pastePillShown = 1
         section.pasteCharactersQueued = 12
         section.pasteCharactersSent = 5
@@ -205,13 +204,13 @@ final class StreamTextTypingTests: XCTestCase {
             JSONSerialization.jsonObject(with: JSONEncoder().encode(section)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), [
             "gameControllerKeyEvents", "uiKitKeyEvents", "gameControllerCommandSeen", "uiKitCommandSeen",
-            "pasteFromDrawerChip", "pasteFromPastePill", "pastePillShown",
+            "pasteFromPastePill", "pastePillShown",
             "pasteCharactersQueued", "pasteCharactersSent"
         ])
         for (key, value) in object {
             XCTAssertTrue(value is NSNumber, "\(key) is a count or a yes-or-no answer")
         }
-        XCTAssertEqual(object["pasteFromDrawerChip"] as? Int, 1)
+        XCTAssertEqual(object["pasteFromPastePill"] as? Int, 1)
         XCTAssertEqual(object["uiKitCommandSeen"] as? Bool, true)
     }
 
@@ -221,7 +220,7 @@ final class StreamTextTypingTests: XCTestCase {
             initialProfile: Self.profile, requestedCodec: "H264", eligibleCodec: "H264", hdrRequested: false))
         var first = SessionKeyboardDiagnostics()
         first.gameControllerKeyEvents = 3
-        first.notePasteTrigger(.drawerChip)
+        first.pasteFromPastePill = 1
         first.pasteCharactersQueued = 10
         first.pasteCharactersSent = 4
         var second = SessionKeyboardDiagnostics()
@@ -235,7 +234,7 @@ final class StreamTextTypingTests: XCTestCase {
         let report = try XCTUnwrap(accumulator.finish())
         XCTAssertEqual(report.keyboard.gameControllerKeyEvents, 5)
         XCTAssertTrue(report.keyboard.gameControllerCommandSeen)
-        XCTAssertEqual(report.keyboard.pasteFromDrawerChip, 1)
+        XCTAssertEqual(report.keyboard.pasteFromPastePill, 1)
         XCTAssertEqual(report.keyboard.pasteCharactersQueued, 10)
         XCTAssertEqual(report.keyboard.pasteCharactersSent, 10)
 
