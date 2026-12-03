@@ -9,12 +9,12 @@
 /* Begin PBXBuildFile section */
 		A184D2000000000000000001 /* SessionLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D2000000000000000002; };
 		A184D3000000000000000001 /* SessionLimitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D3000000000000000002; };
-		C1B0A2D30000000000000003 /* KeyboardPasteTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000004; };
+		C1B0A2D30000000000000003 /* KeyboardModifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000004; };
 		C1B0A2D30000000000000007 /* StreamTextTypingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000008; };
 		A184D1000000000000000001 /* SessionConnectionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D1000000000000000002; };
 		A184D1000000000000000003 /* SessionLifecyclePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D1000000000000000004; };
 		A16E9C000000000000000001 /* NativeStreamVirtualStick.swift in Sources */ = {isa = PBXBuildFile; fileRef = A16E9C000000000000000002; };
-		C1B0A2D30000000000000001 /* NativeStreamKeyboardPaste.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000002; };
+		C1B0A2D30000000000000001 /* NativeStreamKeyboardModifiers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000002; };
 		C1B0A2D30000000000000005 /* NativeStreamTextTyping.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000006; };
 		C1B0A2D40000000000000001 /* NativeStreamPastePill.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D40000000000000002; };
 		C1B0A2D40000000000000003 /* StreamPastePillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D40000000000000004; };
@@ -278,12 +278,12 @@
 /* Begin PBXFileReference section */
 		A184D2000000000000000002 /* SessionLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLifecycleTests.swift; sourceTree = "<group>"; };
 		A184D3000000000000000002 /* SessionLimitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLimitTests.swift; sourceTree = "<group>"; };
-		C1B0A2D30000000000000004 /* KeyboardPasteTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardPasteTests.swift; sourceTree = "<group>"; };
+		C1B0A2D30000000000000004 /* KeyboardModifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardModifierTests.swift; sourceTree = "<group>"; };
 		C1B0A2D30000000000000008 /* StreamTextTypingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamTextTypingTests.swift; sourceTree = "<group>"; };
 		A184D1000000000000000002 /* SessionConnectionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionConnectionPolicy.swift; sourceTree = "<group>"; };
 		A184D1000000000000000004 /* SessionLifecyclePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLifecyclePolicy.swift; sourceTree = "<group>"; };
 		A16E9C000000000000000002 /* NativeStreamVirtualStick.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStreamVirtualStick.swift; sourceTree = "<group>"; };
-		C1B0A2D30000000000000002 /* NativeStreamKeyboardPaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStreamKeyboardPaste.swift; sourceTree = "<group>"; };
+		C1B0A2D30000000000000002 /* NativeStreamKeyboardModifiers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStreamKeyboardModifiers.swift; sourceTree = "<group>"; };
 		C1B0A2D30000000000000006 /* NativeStreamTextTyping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStreamTextTyping.swift; sourceTree = "<group>"; };
 		C1B0A2D40000000000000002 /* NativeStreamPastePill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeStreamPastePill.swift; sourceTree = "<group>"; };
 		C1B0A2D40000000000000004 /* StreamPastePillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamPastePillTests.swift; sourceTree = "<group>"; };
@@ -678,7 +678,7 @@
 				6BEF4FE1193044C9B24243CB /* StreamSessionHistory.swift */,
 				5A1DC3C28C7F44DC86ADCDC8 /* NativeStreamGeForceNOWControls.swift */,
 				A16E9C000000000000000002 /* NativeStreamVirtualStick.swift */,
-				C1B0A2D30000000000000002 /* NativeStreamKeyboardPaste.swift */,
+				C1B0A2D30000000000000002 /* NativeStreamKeyboardModifiers.swift */,
 				C1B0A2D30000000000000006 /* NativeStreamTextTyping.swift */,
 				C1B0A2D40000000000000002 /* NativeStreamPastePill.swift */,
 				BB000000000000000000001F /* NativeStreamAudioDevice.swift */,
@@ -749,7 +749,7 @@
 				EF1660000000000000000011 /* SteamControllerTests.swift */,
 				EF16B0000000000000000011 /* SteamInputTests.swift */,
 				A184D3000000000000000002 /* SessionLimitTests.swift */,
-				C1B0A2D30000000000000004 /* KeyboardPasteTests.swift */,
+				C1B0A2D30000000000000004 /* KeyboardModifierTests.swift */,
 				C1B0A2D30000000000000008 /* StreamTextTypingTests.swift */,
 				C1B0A2D40000000000000004 /* StreamPastePillTests.swift */,
 				FC3A00000000000000000012 /* ControllerFocusGraphTests.swift */,
@@ -1097,7 +1097,7 @@
 				DC2C1BC3FB56423B96FF2C69 /* StreamSessionHistory.swift in Sources */,
 				8E278E5098934E5AB52375FC /* NativeStreamGeForceNOWControls.swift in Sources */,
 				A16E9C000000000000000001 /* NativeStreamVirtualStick.swift in Sources */,
-				C1B0A2D30000000000000001 /* NativeStreamKeyboardPaste.swift in Sources */,
+				C1B0A2D30000000000000001 /* NativeStreamKeyboardModifiers.swift in Sources */,
 				C1B0A2D30000000000000005 /* NativeStreamTextTyping.swift in Sources */,
 				C1B0A2D40000000000000001 /* NativeStreamPastePill.swift in Sources */,
 				BB000000000000000000000F /* NativeStreamAudioDevice.swift in Sources */,
@@ -1167,7 +1167,7 @@
 				EF1660000000000000000001 /* SteamControllerTests.swift in Sources */,
 				EF16B0000000000000000001 /* SteamInputTests.swift in Sources */,
 				A184D3000000000000000001 /* SessionLimitTests.swift in Sources */,
-				C1B0A2D30000000000000003 /* KeyboardPasteTests.swift in Sources */,
+				C1B0A2D30000000000000003 /* KeyboardModifierTests.swift in Sources */,
 				C1B0A2D30000000000000007 /* StreamTextTypingTests.swift in Sources */,
 				C1B0A2D40000000000000003 /* StreamPastePillTests.swift in Sources */,
 				FC3A00000000000000000002 /* ControllerFocusGraphTests.swift in Sources */,

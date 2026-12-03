@@ -71,7 +71,7 @@ struct NativeStreamPasteOffer: Equatable {
         visibleSince = nil
     }
 
-    /// The clipboard was pasted another way (Cmd+V, the drawer's Paste), so this copy is done.
+    /// The clipboard was pasted another way (the drawer's Paste), so this copy is done.
     mutating func notePasted(changeCount: Int) {
         handledChangeCount = changeCount
         visibleSince = nil
@@ -80,9 +80,21 @@ struct NativeStreamPasteOffer: Equatable {
 
 /// Drives the Paste pill: when to look at the clipboard, the six-second timeout, and remembering
 /// the last change offered across streams and launches.
+///
+/// iOS reports a copy made in OpenNOW itself and a return to the app, but not a copy made while
+/// OpenNOW stays active: one in another app beside it in Split View or Stage Manager, or one that
+/// arrives from a Mac through Universal Clipboard. So while the pill is allowed, the model also
+/// looks at the clipboard's change count every `pollInterval`, and when the window becomes key
+/// again. That count says only that something changed, never what, so iOS does not ask to allow a
+/// paste for it.
 final class NativeStreamPastePillModel: ObservableObject {
     /// Runs `action` after `delay` seconds until the returned closure cancels it.
     typealias Scheduler = (_ delay: TimeInterval, _ action: @escaping () -> Void) -> () -> Void
+    /// Calls `tick` every `interval` seconds until the returned closure cancels it.
+    typealias Ticker = NativeStreamTextTypist.Ticker
+
+    /// How often the clipboard's change count is looked at while the pill is allowed.
+    static let pollInterval: TimeInterval = 1
 
     static let mainQueueScheduler: Scheduler = { delay, action in
         let item = DispatchWorkItem(block: action)
@@ -102,9 +114,11 @@ final class NativeStreamPastePillModel: ObservableObject {
     private let defaults: UserDefaults?
     private let now: () -> TimeInterval
     private let schedule: Scheduler
+    private let poll: Ticker
     private let autoHides: () -> Bool
     private var allowed = false
     private var cancelExpiry: (() -> Void)?
+    private var stopPolling: (() -> Void)?
     private let notificationCenter: NotificationCenter?
     private var observers: [NSObjectProtocol] = []
 
@@ -115,6 +129,7 @@ final class NativeStreamPastePillModel: ObservableObject {
         defaults: UserDefaults? = .standard,
         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         schedule: @escaping Scheduler = NativeStreamPastePillModel.mainQueueScheduler,
+        poll: @escaping Ticker = NativeStreamTextTypist.mainRunLoopTicker,
         autoHides: @escaping () -> Bool = { true },
         notificationCenter: NotificationCenter? = nil
     ) {
@@ -122,13 +137,16 @@ final class NativeStreamPastePillModel: ObservableObject {
         self.defaults = defaults
         self.now = now
         self.schedule = schedule
+        self.poll = poll
         self.autoHides = autoHides
         self.notificationCenter = notificationCenter
         offer = NativeStreamPasteOffer(handledChangeCount: defaults?.object(forKey: Self.handledChangeCountKey) as? Int)
         #if canImport(UIKit)
         if let notificationCenter {
-            // A copy made while OpenNOW is in front, and a return after copying somewhere else.
-            for name in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification] {
+            // A copy made in OpenNOW, a return after copying somewhere else, and the stream's
+            // window taking the keyboard back from an app beside it.
+            for name in [UIPasteboard.changedNotification, UIApplication.didBecomeActiveNotification,
+                         UIWindow.didBecomeKeyNotification] {
                 observers.append(notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                     self?.refresh()
                 })
@@ -147,13 +165,21 @@ final class NativeStreamPastePillModel: ObservableObject {
 
     deinit {
         cancelExpiry?()
+        stopPolling?()
         observers.forEach { notificationCenter?.removeObserver($0) }
     }
 
     /// Whether the pill may be over the game: streaming, the setting on, nothing open on top.
-    /// Becoming allowed looks at the clipboard, which is how a stream's start offers a copy.
+    /// Becoming allowed looks at the clipboard, which is how a stream's start offers a copy, and
+    /// starts looking again every `pollInterval`; no longer allowed stops that.
     func setAllowed(_ allowed: Bool) {
         self.allowed = allowed
+        if !allowed {
+            stopPolling?()
+            stopPolling = nil
+        } else if stopPolling == nil {
+            stopPolling = poll(Self.pollInterval) { [weak self] in self?.refresh() }
+        }
         refresh()
     }
 

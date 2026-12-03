@@ -743,8 +743,6 @@ final class NativeStreamInputBridge {
 
     private let encoder = NativeStreamInputEncoder()
     private var keyboard: GCKeyboard?
-    private var hostModifiers = NativeStreamHostModifierState()
-    private var hardwarePasteKey = NativeStreamPasteKeyFilter()
     private lazy var textTypist: NativeStreamTextTypist = {
         let typist = NativeStreamTextTypist(ticker: textTicker) { [weak self] packet in
             self?.sink?.sendReliableInput(packet)
@@ -755,50 +753,11 @@ final class NativeStreamInputBridge {
         return typist
     }()
     private let textTicker: NativeStreamTextTypist.Ticker
-    /// Runs an action once after a delay, on the main run loop, until the returned closure
-    /// cancels it.
-    typealias Delay = (_ seconds: TimeInterval, _ action: @escaping () -> Void) -> () -> Void
-    static let mainRunLoopDelay: Delay = { seconds, action in
-        let timer = Timer(timeInterval: seconds, repeats: false) { _ in action() }
-        RunLoop.main.add(timer, forMode: .common)
-        return { timer.invalidate() }
-    }
-    private let pasteKeyDelay: Delay
-    /// How long a GameController V that did not see Command waits for a Cmd+V paste press to
-    /// begin on a UIKit path before it goes to the game. The two paths see one key press as
-    /// separate events, both on the main queue and normally milliseconds apart, in either
-    /// order; three 60 Hz frames leave room for a busy main thread. Plain V is late by this
-    /// much only while Cmd+V pastes, and a release before it ends sends the V at once.
-    static let pasteKeyWait: TimeInterval = 0.05
-    /// A GameController V press waiting out `pasteKeyWait`.
-    private var waitingPasteKey: (mapping: NativeStreamKeyboardMapping, modifiers: UInt16, cancel: () -> Void)?
 
-    init(
-        textTicker: @escaping NativeStreamTextTypist.Ticker = NativeStreamTextTypist.mainRunLoopTicker,
-        pasteKeyDelay: @escaping Delay = NativeStreamInputBridge.mainRunLoopDelay
-    ) {
+    init(textTicker: @escaping NativeStreamTextTypist.Ticker = NativeStreamTextTypist.mainRunLoopTicker) {
         self.textTicker = textTicker
-        self.pasteKeyDelay = pasteKeyDelay
     }
 
-    /// "Paste Into Games", as the stream has it now.
-    var keyboardPasteEnabled = false
-    /// Whether the stream surface has keyboard focus.
-    var streamSurfaceFocused = false
-    /// Whether a text field or text view has the keyboard. Asked only while the stream surface
-    /// does not have it.
-    var textFieldEditing: () -> Bool = {
-        #if canImport(UIKit)
-        NativeStreamTextEditing.isActive
-        #else
-        false
-        #endif
-    }
-    /// Whether Cmd+V on a hardware keyboard pastes the clipboard instead of going to the game:
-    /// with Paste Into Games on, unless a text field has the keyboard and so pastes itself.
-    var pastesOnCommandV: Bool { keyboardPasteEnabled && (streamSurfaceFocused || !textFieldEditing()) }
-    /// One paste per Cmd+V press, across every path that pastes for it.
-    var keyboardPasteGate = NativeStreamKeyboardPasteGate()
     /// Counts for the session report since it last took them; never keys or text.
     private(set) var keyboardDiagnostics = SessionKeyboardDiagnostics()
     private var mice: [GCMouse] = []
@@ -1109,9 +1068,6 @@ final class NativeStreamInputBridge {
     func detach() {
         NotificationCenter.default.removeObserver(self)
         cancelPendingText()
-        waitingPasteKey?.cancel()
-        waitingPasteKey = nil
-        keyboardPasteGate.pressEnded()
         keyboard?.keyboardInput?.keyChangedHandler = nil
         mice.forEach { mouse in
             guard let input = mouse.mouseInput else { return }
@@ -1183,82 +1139,21 @@ final class NativeStreamInputBridge {
     }
 
     func sendKey(mapping: NativeStreamKeyboardMapping, pressed: Bool, modifiers: UInt16) {
-        guard hostModifiers.forwards(virtualKey: mapping.virtualKey, pressed: pressed) else { return }
         let data = pressed
             ? encoder.encodeKeyDown(mapping: mapping, modifiers: modifiers)
             : encoder.encodeKeyUp(mapping: mapping, modifiers: modifiers)
         sink?.sendReliableInput(data)
     }
 
-    /// Lets go of every modifier the host believes is held, before a paste is typed, so the
-    /// game does not see Ctrl held under the text. Their physical releases are not sent again.
-    func releaseHeldModifiersForPaste() {
-        for virtualKey in hostModifiers.releaseForPaste() {
-            sink?.sendReliableInput(encoder.encodeKeyUp(
-                mapping: NativeStreamKeyboardMapper.mapping(forVirtualKey: virtualKey), modifiers: 0))
-        }
-    }
-
-    /// A key from the GameController keyboard. Both it and the stream surface's UIKit presses
-    /// reach the host, as before; the V of a Cmd+V that pastes is held back on both, also where
-    /// this path did not see Command but the stream's key command pasted for the press.
-    ///
-    /// A V press this path saw without any modifier, while Cmd+V pastes, can still be the V of
-    /// a Cmd+V whose paste press a UIKit path has not begun yet, so it waits `pasteKeyWait` for
-    /// one first (see `beginCommandVPress()`).
+    /// A key from the GameController keyboard, sent to the host as it comes and counted for the
+    /// session report.
     func handleHardwareKey(_ keyCode: GCKeyCode, pressed: Bool, modifiers: UInt16) {
-        let command = modifiers & NativeStreamKeyboardModifiers.ctrl != 0
         keyboardDiagnostics.gameControllerKeyEvents += 1
-        if command || keyCode == .leftGUI || keyCode == .rightGUI {
+        if modifiers & NativeStreamKeyboardModifiers.ctrl != 0 || keyCode == .leftGUI || keyCode == .rightGUI {
             keyboardDiagnostics.gameControllerCommandSeen = true
         }
-        // Keys reach the host in the order they were pressed.
-        settleWaitingPasteKey()
-        if keyCode == .keyV {
-            if pressed, command { keyboardDiagnostics.gameControllerCommandWithV = true }
-            // Any path seeing V let go ends a Cmd+V press.
-            if !pressed { keyboardPasteGate.pressEnded() }
-        }
         guard let mapping = NativeStreamKeyboardMapper.mapping(for: keyCode) else { return }
-        let isV = mapping.virtualKey == NativeStreamPasteShortcut.virtualKeyV
-        let pastePressActive = isV && pressed && keyboardPasteGate.isPressActive()
-        let held = NativeStreamKeyboardModifiers.shift | NativeStreamKeyboardModifiers.ctrl
-            | NativeStreamKeyboardModifiers.alt | NativeStreamKeyboardModifiers.windows
-        if isV, pressed, pastesOnCommandV, !pastePressActive, modifiers & held == 0 {
-            let cancel = pasteKeyDelay(Self.pasteKeyWait) { [weak self] in self?.settleWaitingPasteKey() }
-            waitingPasteKey = (mapping, modifiers, cancel)
-            return
-        }
-        guard hardwarePasteKey.forwards(
-            virtualKey: mapping.virtualKey, modifiers: modifiers, pressed: pressed,
-            pasting: isV && pastesOnCommandV,
-            pastePressActive: pastePressActive
-        ) else { return }
         sendKey(mapping: mapping, pressed: pressed, modifiers: modifiers)
-    }
-
-    /// Sends the waiting GameController V press to the game, or holds it back for good if a
-    /// Cmd+V paste press began meanwhile.
-    private func settleWaitingPasteKey() {
-        guard let waiting = waitingPasteKey else { return }
-        waitingPasteKey = nil
-        waiting.cancel()
-        guard hardwarePasteKey.forwards(
-            virtualKey: waiting.mapping.virtualKey, modifiers: waiting.modifiers, pressed: true,
-            pasting: false, pastePressActive: keyboardPasteGate.isPressActive()
-        ) else { return }
-        sendKey(mapping: waiting.mapping, pressed: true, modifiers: waiting.modifiers)
-    }
-
-    /// A Cmd+V press that pastes, as a UIKit path saw it. Counted once per press.
-    func beginCommandVPress() {
-        defer { settleWaitingPasteKey() }
-        guard keyboardPasteGate.pressBegan() else { return }
-        if streamSurfaceFocused {
-            keyboardDiagnostics.commandVWithSurfaceFocused += 1
-        } else {
-            keyboardDiagnostics.commandVWithoutSurfaceFocused += 1
-        }
     }
 
     func notePasteTrigger(_ source: NativeStreamPasteSource) {
@@ -2371,12 +2266,6 @@ final class NativeStreamInputBridge {
     func sendNativeTouch(_ records: [NativeTouchRecord]) -> Bool { false }
     func sendMouseButton(_ button: Int, pressed: Bool) {}
     func sendKey(mapping: NativeStreamKeyboardMapping, pressed: Bool, modifiers: UInt16) {}
-    var keyboardPasteEnabled = false
-    var streamSurfaceFocused = false
-    var pastesOnCommandV: Bool { false }
-    var keyboardPasteGate = NativeStreamKeyboardPasteGate()
-    func releaseHeldModifiersForPaste() {}
-    func beginCommandVPress() {}
     func notePasteTrigger(_ source: NativeStreamPasteSource) {}
     func notePastePillShown() {}
     func noteUIKitKeyEvent(command: Bool) {}

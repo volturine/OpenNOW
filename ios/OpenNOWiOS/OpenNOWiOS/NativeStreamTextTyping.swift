@@ -1,9 +1,5 @@
 import Foundation
 
-#if canImport(UIKit)
-import UIKit
-#endif
-
 /// Types text into the game one Unicode scalar at a time, a frame apart.
 ///
 /// The host types only the first character of a Unicode text packet (seen on an iPad: a pasted
@@ -94,26 +90,3 @@ final class NativeStreamTextTypist {
         if next == queue.count { cancel() }
     }
 }
-
-#if canImport(UIKit)
-/// Whether a text field or text view has the keyboard, so Cmd+V is its own paste and not the
-/// game's.
-enum NativeStreamTextEditing {
-    static var isActive: Bool { UIResponder.nativeStreamFirstResponder() is UIKeyInput }
-}
-
-extension UIResponder {
-    private static weak var nativeStreamFoundFirstResponder: UIResponder?
-
-    /// The first responder, found by sending an action to no target, which UIKit hands to it.
-    static func nativeStreamFirstResponder() -> UIResponder? {
-        nativeStreamFoundFirstResponder = nil
-        UIApplication.shared.sendAction(#selector(nativeStreamNoteFirstResponder(_:)), to: nil, from: nil, for: nil)
-        return nativeStreamFoundFirstResponder
-    }
-
-    @objc private func nativeStreamNoteFirstResponder(_ sender: Any?) {
-        UIResponder.nativeStreamFoundFirstResponder = self
-    }
-}
-#endif

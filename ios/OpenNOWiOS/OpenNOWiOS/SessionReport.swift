@@ -668,6 +668,14 @@ struct SessionAudioPlayout: Equatable, Encodable {
     var overflowDrops = 0
 }
 
+/// What started a paste into the game, for the session report.
+enum NativeStreamPasteSource {
+    /// Paste under Send to game in the stream drawer.
+    case drawerChip
+    /// The Paste pill over the game, offered after a copy.
+    case pastePill
+}
+
 /// How a hardware keyboard and pasting reached the stream, for a report that is sent: counts and
 /// yes-or-no answers only. No key is named except Command, and no text is kept.
 struct SessionKeyboardDiagnostics: Equatable, Encodable {
@@ -678,28 +686,17 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
     /// Whether a Command key, or the Command modifier, was ever seen on each path.
     var gameControllerCommandSeen = false
     var uiKitCommandSeen = false
-    /// Whether the GameController path ever reported Command held as V went down.
-    var gameControllerCommandWithV = false
     /// Pastes into the game by what started them.
-    var pasteFromSystemPasteAction = 0
-    var pasteFromKeyCommand = 0
-    var pasteFromFallback = 0
     var pasteFromDrawerChip = 0
     var pasteFromPastePill = 0
     /// Times the Paste pill appeared over the game after a copy.
     var pastePillShown = 0
-    /// Cmd+V presses that pasted, by whether the stream surface had the keyboard.
-    var commandVWithSurfaceFocused = 0
-    var commandVWithoutSurfaceFocused = 0
     /// Characters of pasted text queued for the game, and those typed into it.
     var pasteCharactersQueued = 0
     var pasteCharactersSent = 0
 
     mutating func notePasteTrigger(_ source: NativeStreamPasteSource) {
         switch source {
-        case .systemPasteAction: pasteFromSystemPasteAction += 1
-        case .keyCommand: pasteFromKeyCommand += 1
-        case .fallback: pasteFromFallback += 1
         case .drawerChip: pasteFromDrawerChip += 1
         case .pastePill: pasteFromPastePill += 1
         }
@@ -711,15 +708,9 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
         uiKitKeyEvents += other.uiKitKeyEvents
         gameControllerCommandSeen = gameControllerCommandSeen || other.gameControllerCommandSeen
         uiKitCommandSeen = uiKitCommandSeen || other.uiKitCommandSeen
-        gameControllerCommandWithV = gameControllerCommandWithV || other.gameControllerCommandWithV
-        pasteFromSystemPasteAction += other.pasteFromSystemPasteAction
-        pasteFromKeyCommand += other.pasteFromKeyCommand
-        pasteFromFallback += other.pasteFromFallback
         pasteFromDrawerChip += other.pasteFromDrawerChip
         pasteFromPastePill += other.pasteFromPastePill
         pastePillShown += other.pastePillShown
-        commandVWithSurfaceFocused += other.commandVWithSurfaceFocused
-        commandVWithoutSurfaceFocused += other.commandVWithoutSurfaceFocused
         pasteCharactersQueued += other.pasteCharactersQueued
         pasteCharactersSent += other.pasteCharactersSent
     }

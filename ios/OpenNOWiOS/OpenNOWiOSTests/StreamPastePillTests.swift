@@ -202,6 +202,68 @@ final class StreamPastePillTests: XCTestCase {
         XCTAssertTrue(model.isVisible)
     }
 
+    /// A copy made beside the stream in Split View or Stage Manager, or one from a Mac through
+    /// Universal Clipboard, sends no notification while OpenNOW stays active; the model looks at
+    /// the change count once a second, and never at what was copied.
+    func testWhileAllowedItLooksAtTheChangeCountEverySecondAndNeverAtTheText() {
+        let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
+        let ticker = ManualTicker()
+        let (model, _, _) = makeModel(pasteboard: pasteboard, ticker: ticker)
+        XCTAssertFalse(ticker.running, "not allowed yet")
+
+        model.setAllowed(true)
+        XCTAssertEqual(ticker.intervals, [1])
+        XCTAssertEqual(NativeStreamPastePillModel.pollInterval, 1)
+        model.dismiss()
+        pasteboard.resetReads()
+
+        ticker.fire()
+        XCTAssertEqual(pasteboard.reads, ["changeCount"], "no new copy: only the count is asked")
+        XCTAssertFalse(model.isVisible)
+
+        pasteboard.changeCount = 2
+        ticker.fire()
+        XCTAssertTrue(model.isVisible, "a copy no notification reported")
+        XCTAssertEqual(pasteboard.reads, ["changeCount", "changeCount", "hasStrings"])
+        XCTAssertTrue(Set(pasteboard.reads).isSubset(of: ["changeCount", "hasStrings"]))
+
+        model.setAllowed(true)
+        XCTAssertEqual(ticker.intervals, [1], "one timer however often it is allowed")
+    }
+
+    func testTheTimerStopsWhenNotAllowedAndWithTheModel() {
+        let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
+        let ticker = ManualTicker()
+        var model: NativeStreamPastePillModel? = makeModel(pasteboard: pasteboard, ticker: ticker).0
+        model?.setAllowed(true)
+        XCTAssertTrue(ticker.running)
+
+        model?.setAllowed(false)
+        XCTAssertFalse(ticker.running, "the drawer opened, or the stream stopped")
+        pasteboard.resetReads()
+        pasteboard.changeCount = 2
+        ticker.fireStopped()
+        XCTAssertEqual(pasteboard.reads, [], "a stopped timer asks nothing")
+        XCTAssertEqual(model?.isVisible, false)
+
+        model?.setAllowed(true)
+        XCTAssertTrue(ticker.running)
+        XCTAssertEqual(ticker.intervals, [1, 1])
+        model = nil
+        XCTAssertFalse(ticker.running, "the model went away")
+    }
+
+    func testTheWindowBecomingKeyLooksAgain() {
+        let center = NotificationCenter()
+        let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
+        let (model, _, _) = makeModel(pasteboard: pasteboard, notificationCenter: center)
+        model.setAllowed(true)
+        model.dismiss()
+        pasteboard.changeCount = 2
+        center.post(name: UIWindow.didBecomeKeyNotification, object: nil)
+        XCTAssertTrue(model.isVisible)
+    }
+
     func testShowsAreCountedOncePerOffer() {
         let pasteboard = FakePasteboard(changeCount: 1, hasStrings: true)
         let (model, _, _) = makeModel(pasteboard: pasteboard)
@@ -286,6 +348,28 @@ final class StreamPastePillTests: XCTestCase {
             get { reads.append("hasStrings"); return storedHasStrings }
             set { storedHasStrings = newValue }
         }
+
+        func resetReads() { reads.removeAll() }
+    }
+
+    /// A repeating timer that ticks only when a test fires it.
+    private final class ManualTicker {
+        private(set) var intervals: [TimeInterval] = []
+        private var tick: (() -> Void)?
+        private var lastTick: (() -> Void)?
+        var running: Bool { tick != nil }
+
+        func start(_ interval: TimeInterval, _ tick: @escaping () -> Void) -> () -> Void {
+            intervals.append(interval)
+            self.tick = tick
+            lastTick = tick
+            return { [weak self] in self?.tick = nil }
+        }
+
+        func fire() { tick?() }
+
+        /// Runs the last tick even though it was stopped, as a timer firing late would.
+        func fireStopped() { lastTick?() }
     }
 
     private final class ManualClock {
@@ -320,13 +404,15 @@ final class StreamPastePillTests: XCTestCase {
         pasteboard: FakePasteboard,
         defaults: UserDefaults? = nil,
         autoHides: Bool = true,
-        notificationCenter: NotificationCenter? = nil
+        notificationCenter: NotificationCenter? = nil,
+        ticker: ManualTicker = ManualTicker()
     ) -> (NativeStreamPastePillModel, ManualClock, ManualScheduler) {
         let clock = ManualClock()
         let scheduler = ManualScheduler()
         let model = NativeStreamPastePillModel(
             pasteboard: pasteboard, defaults: defaults, now: { clock.now },
-            schedule: scheduler.schedule, autoHides: { autoHides }, notificationCenter: notificationCenter)
+            schedule: scheduler.schedule, poll: ticker.start, autoHides: { autoHides },
+            notificationCenter: notificationCenter)
         return (model, clock, scheduler)
     }
 

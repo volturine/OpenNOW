@@ -195,9 +195,9 @@ final class StreamTextTypingTests: XCTestCase {
         section.gameControllerKeyEvents = 4
         section.uiKitKeyEvents = 2
         section.uiKitCommandSeen = true
-        section.notePasteTrigger(.keyCommand)
-        section.notePasteTrigger(.fallback)
-        section.commandVWithoutSurfaceFocused = 1
+        section.notePasteTrigger(.drawerChip)
+        section.notePasteTrigger(.pastePill)
+        section.pastePillShown = 1
         section.pasteCharactersQueued = 12
         section.pasteCharactersSent = 5
 
@@ -205,15 +205,13 @@ final class StreamTextTypingTests: XCTestCase {
             JSONSerialization.jsonObject(with: JSONEncoder().encode(section)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), [
             "gameControllerKeyEvents", "uiKitKeyEvents", "gameControllerCommandSeen", "uiKitCommandSeen",
-            "gameControllerCommandWithV", "pasteFromSystemPasteAction", "pasteFromKeyCommand",
-            "pasteFromFallback", "pasteFromDrawerChip", "pasteFromPastePill", "pastePillShown",
-            "commandVWithSurfaceFocused",
-            "commandVWithoutSurfaceFocused", "pasteCharactersQueued", "pasteCharactersSent"
+            "pasteFromDrawerChip", "pasteFromPastePill", "pastePillShown",
+            "pasteCharactersQueued", "pasteCharactersSent"
         ])
         for (key, value) in object {
             XCTAssertTrue(value is NSNumber, "\(key) is a count or a yes-or-no answer")
         }
-        XCTAssertEqual(object["pasteFromKeyCommand"] as? Int, 1)
+        XCTAssertEqual(object["pasteFromDrawerChip"] as? Int, 1)
         XCTAssertEqual(object["uiKitCommandSeen"] as? Bool, true)
     }
 
@@ -223,12 +221,12 @@ final class StreamTextTypingTests: XCTestCase {
             initialProfile: Self.profile, requestedCodec: "H264", eligibleCodec: "H264", hdrRequested: false))
         var first = SessionKeyboardDiagnostics()
         first.gameControllerKeyEvents = 3
-        first.notePasteTrigger(.keyCommand)
+        first.notePasteTrigger(.drawerChip)
         first.pasteCharactersQueued = 10
         first.pasteCharactersSent = 4
         var second = SessionKeyboardDiagnostics()
         second.gameControllerKeyEvents = 2
-        second.gameControllerCommandWithV = true
+        second.gameControllerCommandSeen = true
         second.pasteCharactersSent = 6
         accumulator.record(StreamRuntimeSample(timestamp: 0, pingMs: 20, keyboard: first))
         accumulator.record(StreamRuntimeSample(timestamp: 1, pingMs: 20))
@@ -236,8 +234,8 @@ final class StreamTextTypingTests: XCTestCase {
 
         let report = try XCTUnwrap(accumulator.finish())
         XCTAssertEqual(report.keyboard.gameControllerKeyEvents, 5)
-        XCTAssertTrue(report.keyboard.gameControllerCommandWithV)
-        XCTAssertEqual(report.keyboard.pasteFromKeyCommand, 1)
+        XCTAssertTrue(report.keyboard.gameControllerCommandSeen)
+        XCTAssertEqual(report.keyboard.pasteFromDrawerChip, 1)
         XCTAssertEqual(report.keyboard.pasteCharactersQueued, 10)
         XCTAssertEqual(report.keyboard.pasteCharactersSent, 10)
 

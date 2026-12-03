@@ -1436,7 +1436,7 @@ struct SettingsView: View {
             SettingsPageHeader("Keyboard")
         } footer: {
             SettingsFooter {
-                Text("These defaults apply to new sessions. Paste sends your clipboard to the game as typed text. A Paste button appears over the game when you copy text, and on a hardware keyboard, Cmd+V on the stream pastes it too. In games, Command works as Ctrl and Control as the Windows key. The keyboard layout has to match the one the game expects, not the one on your device. Clear in the stream keyboard selects all text in the focused game field and deletes it.")
+                Text("These defaults apply to new sessions. Paste sends your clipboard to the game as typed text. A Paste button appears over the game after you copy text, and Paste under Send to game in the stream menu works too. In games, Command works as Ctrl and Control as the Windows key. The keyboard layout has to match the one the game expects, not the one on your device. Clear in the stream keyboard selects all text in the focused game field and deletes it.")
             }
         }
     }
