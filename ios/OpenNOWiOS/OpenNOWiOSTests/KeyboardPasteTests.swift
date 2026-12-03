@@ -116,7 +116,7 @@ final class KeyboardPasteTests: XCTestCase {
     // MARK: Bridge
 
     func testCommandVPastesWithoutVAndReleasesCtrlBeforeTheText() {
-        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: true)
+        let (bridge, sink, _) = makeBridge(pasteEnabled: true, focused: true)
         bridge.handleHardwareKey(.leftGUI, pressed: true, modifiers: 0x02)
         bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0x02)
         // What the stream does when the system Paste command runs.
@@ -136,7 +136,7 @@ final class KeyboardPasteTests: XCTestCase {
     /// Both keyboard paths send today; a modifier held on both is released once and neither
     /// physical release follows it.
     func testModifierHeldOnBothPathsIsReleasedOnce() {
-        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: true)
+        let (bridge, sink, _) = makeBridge(pasteEnabled: true, focused: true)
         bridge.handleHardwareKey(.leftGUI, pressed: true, modifiers: 0x02)
         bridge.sendKey(mapping: .init(virtualKey: 0xa2, scanCode: 0x001d), pressed: true, modifiers: 0x02)
         bridge.releaseHeldModifiersForPaste()
@@ -146,21 +146,21 @@ final class KeyboardPasteTests: XCTestCase {
     }
 
     func testCommandVGoesToTheGameAsCtrlVWithPasteOff() {
-        let (bridge, sink) = makeBridge(pasteEnabled: false, focused: true)
+        let (bridge, sink, _) = makeBridge(pasteEnabled: false, focused: true)
         XCTAssertFalse(bridge.pastesOnCommandV)
         pressCommandV(on: bridge)
         XCTAssertEqual(sink.events, ["down a2 m02", "down 56 m02", "up 56 m02", "up a2 m00"])
     }
 
     func testCommandVGoesToTheGameWhileATextFieldHasFocus() {
-        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: false, textFieldEditing: true)
+        let (bridge, sink, _) = makeBridge(pasteEnabled: true, focused: false, textFieldEditing: true)
         XCTAssertFalse(bridge.pastesOnCommandV)
         pressCommandV(on: bridge)
         XCTAssertEqual(sink.events, ["down a2 m02", "down 56 m02", "up 56 m02", "up a2 m00"])
     }
 
     func testOtherCommandShortcutsReachTheGameAsCtrl() {
-        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: true)
+        let (bridge, sink, _) = makeBridge(pasteEnabled: true, focused: true)
         bridge.handleHardwareKey(.leftGUI, pressed: true, modifiers: 0x02)
         bridge.handleHardwareKey(.keyC, pressed: true, modifiers: 0x02)
         bridge.handleHardwareKey(.keyC, pressed: false, modifiers: 0x02)
@@ -249,9 +249,93 @@ final class KeyboardPasteTests: XCTestCase {
         XCTAssertTrue(gate.shouldPaste(now: NativeStreamKeyboardPasteGate.pressTimeout))
     }
 
+    /// iOS can stop the key command's clipboard read to ask to allow the paste, with the
+    /// press's GameController V queued behind it; the press then times out from the paste's end.
+    func testGatePressTimesOutFromWhenThePasteFinished() {
+        var gate = NativeStreamKeyboardPasteGate()
+        XCTAssertTrue(gate.pressBegan(now: 0))
+        XCTAssertTrue(gate.shouldPaste(now: 0))
+        gate.pasteFinished(now: 5)
+        XCTAssertTrue(gate.isPressActive(now: 5.5))
+        XCTAssertFalse(gate.isPressActive(now: 5 + NativeStreamKeyboardPasteGate.pressTimeout))
+        gate.pressEnded()
+        gate.pasteFinished(now: 6)
+        XCTAssertFalse(gate.isPressActive(now: 6), "Edit > Paste outside a press starts none")
+    }
+
+    func testGameControllerVQueuedBehindASlowPasteStaysAwayFromTheGame() {
+        let (bridge, sink, _) = makeBridge(pasteEnabled: true, focused: false)
+        let view = NativeStreamTouchView()
+        view.inputBridge = bridge
+        var pastes = 0
+        // Longer than the press timeout, as when the user takes a while to allow the paste.
+        view.onKeyboardPaste = { _ in
+            pastes += 1
+            Thread.sleep(forTimeInterval: NativeStreamKeyboardPasteGate.pressTimeout + 0.05)
+        }
+        view.pasteForKeyCommand()
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        XCTAssertEqual(pastes, 1)
+        XCTAssertEqual(sink.events, [])
+    }
+
+    /// The GameController V of a Cmd+V can come before the key command begins the press.
+    func testGameControllerVWaitsForAKeyCommandThatComesAfterIt() {
+        let (bridge, sink, delay) = makeBridge(pasteEnabled: true, focused: false)
+        let view = NativeStreamTouchView()
+        view.inputBridge = bridge
+        var pastes = 0
+        view.onKeyboardPaste = { _ in pastes += 1 }
+
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        XCTAssertEqual(delay.waits, [NativeStreamInputBridge.pasteKeyWait])
+        XCTAssertEqual(sink.events, [])
+        view.pasteForKeyCommand()
+        XCTAssertFalse(delay.pending, "settled by the paste press")
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        XCTAssertEqual(pastes, 1)
+        XCTAssertEqual(sink.events, [])
+    }
+
+    func testGameControllerVGoesToTheGameWhenNoPastePressBegins() {
+        let (bridge, sink, delay) = makeBridge(pasteEnabled: true, focused: true)
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        XCTAssertEqual(sink.events, [])
+        XCTAssertLessThanOrEqual(NativeStreamInputBridge.pasteKeyWait, 0.05)
+        delay.fire()
+        XCTAssertEqual(sink.events, ["down 56 m00"])
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        XCTAssertEqual(sink.events, ["down 56 m00", "up 56 m00"])
+
+        // A tap shorter than the wait goes at its release, and keys keep their order.
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        bridge.handleHardwareKey(.keyB, pressed: true, modifiers: 0)
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        XCTAssertFalse(delay.pending)
+        XCTAssertEqual(sink.events, [
+            "down 56 m00", "up 56 m00",
+            "down 56 m00", "down 42 m00", "up 56 m00",
+            "down 56 m00", "up 56 m00",
+        ])
+    }
+
+    func testGameControllerVDoesNotWaitWhileCommandVDoesNotPaste() {
+        let (bridge, sink, delay) = makeBridge(pasteEnabled: false, focused: true)
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        XCTAssertEqual(sink.events, ["down 56 m00"])
+        let (shifted, shiftedSink, shiftedDelay) = makeBridge(pasteEnabled: true, focused: true)
+        shifted.handleHardwareKey(.keyV, pressed: true, modifiers: NativeStreamKeyboardModifiers.shift)
+        XCTAssertEqual(shiftedSink.events, ["down 56 m01"])
+        XCTAssertTrue(delay.waits.isEmpty)
+        XCTAssertTrue(shiftedDelay.waits.isEmpty)
+    }
+
     /// The device case: the GameController path never sees Command, and the key command pastes.
     func testKeyCommandPressKeepsTheGameControllerVAwayFromTheGame() {
-        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: false)
+        let (bridge, sink, _) = makeBridge(pasteEnabled: true, focused: false)
         let view = NativeStreamTouchView()
         view.inputBridge = bridge
         var pastes: [NativeStreamPasteSource] = []
@@ -280,7 +364,7 @@ final class KeyboardPasteTests: XCTestCase {
     }
 
     func testKeyCommandDoesNothingWhileATextFieldHasTheKeyboard() {
-        let (bridge, _) = makeBridge(pasteEnabled: true, focused: false, textFieldEditing: true)
+        let (bridge, _, _) = makeBridge(pasteEnabled: true, focused: false, textFieldEditing: true)
         let view = NativeStreamTouchView()
         view.inputBridge = bridge
         var pastes = 0
@@ -291,7 +375,7 @@ final class KeyboardPasteTests: XCTestCase {
     }
 
     func testStreamControllerOffersCommandVOnlyWhilePastingIntoTheGame() throws {
-        let (bridge, _) = makeBridge(pasteEnabled: true, focused: false)
+        let (bridge, _, _) = makeBridge(pasteEnabled: true, focused: false)
         let view = NativeStreamTouchView()
         view.inputBridge = bridge
         view.onKeyboardPaste = { _ in }
@@ -311,7 +395,7 @@ final class KeyboardPasteTests: XCTestCase {
     }
 
     func testGameControllerDiagnosticsNoteCommandWithoutNamingKeys() {
-        let (bridge, _) = makeBridge(pasteEnabled: true, focused: true)
+        let (bridge, _, _) = makeBridge(pasteEnabled: true, focused: true)
         bridge.handleHardwareKey(.leftGUI, pressed: true, modifiers: 0x02)
         bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0x02)
         bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0x02)
@@ -355,15 +439,17 @@ final class KeyboardPasteTests: XCTestCase {
         pasteEnabled: Bool,
         focused: Bool,
         textFieldEditing: Bool = false
-    ) -> (NativeStreamInputBridge, KeyEventSink) {
-        // Text is typed only when a test ticks it along.
-        let bridge = NativeStreamInputBridge(textTicker: { _, _ in {} })
+    ) -> (NativeStreamInputBridge, KeyEventSink, ManualDelay) {
+        // Text is typed only when a test ticks it along, and a waiting key goes only when a
+        // test lets it.
+        let delay = ManualDelay()
+        let bridge = NativeStreamInputBridge(textTicker: { _, _ in {} }, pasteKeyDelay: delay.delay)
         let sink = KeyEventSink()
         bridge.sink = sink
         bridge.keyboardPasteEnabled = pasteEnabled
         bridge.streamSurfaceFocused = focused
         bridge.textFieldEditing = { textFieldEditing }
-        return (bridge, sink)
+        return (bridge, sink, delay)
     }
 
     private func pressCommandV(on bridge: NativeStreamInputBridge) {
@@ -371,6 +457,27 @@ final class KeyboardPasteTests: XCTestCase {
         bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0x02)
         bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0x02)
         bridge.handleHardwareKey(.leftGUI, pressed: false, modifiers: 0x00)
+    }
+}
+
+/// A one-shot delay that runs only when a test fires it.
+private final class ManualDelay {
+    private(set) var waits: [TimeInterval] = []
+    private var action: (() -> Void)?
+    var pending: Bool { action != nil }
+
+    var delay: NativeStreamInputBridge.Delay {
+        { [weak self] seconds, action in
+            self?.waits.append(seconds)
+            self?.action = action
+            return { [weak self] in self?.action = nil }
+        }
+    }
+
+    func fire() {
+        let action = self.action
+        self.action = nil
+        action?()
     }
 }
 

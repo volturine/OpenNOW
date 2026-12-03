@@ -101,6 +101,23 @@ final class StreamTextTypingTests: XCTestCase {
         XCTAssertFalse(clock.running)
     }
 
+    /// Stream-keyboard text has already left the keyboard's field, so a paste never drops it.
+    func testNewPasteReplacesOnlyThePendingPaste() {
+        let clock = ManualTicker()
+        var sent: [String] = []
+        let typist = NativeStreamTextTypist(ticker: clock.ticker) { sent.append(Self.payload($0)) }
+        typist.type(NativeStreamInputEncoder().encodeUnicodeText("abc"), paste: false, replacingPending: false)
+        typist.type(NativeStreamInputEncoder().encodeUnicodeText("123"), paste: true, replacingPending: true)
+        typist.type(NativeStreamInputEncoder().encodeUnicodeText("de"), paste: false, replacingPending: false)
+        clock.tick()
+        clock.tick()
+        clock.tick()
+        XCTAssertEqual(sent, ["a", "b", "c", "1"])
+        typist.type(NativeStreamInputEncoder().encodeUnicodeText("xy"), paste: true, replacingPending: true)
+        while clock.running { clock.tick() }
+        XCTAssertEqual(sent, ["a", "b", "c", "1", "d", "e", "x", "y"])
+    }
+
     func testKeyboardTextQueuesBehindTextStillBeingTyped() {
         let clock = ManualTicker()
         var sent: [String] = []

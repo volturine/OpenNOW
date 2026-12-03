@@ -53,12 +53,14 @@ final class NativeStreamTextTypist {
     /// Packets still to be sent.
     var pendingPacketCount: Int { queue.count - next }
 
-    /// Queues the text behind anything still being typed, or in its place when it replaces it.
+    /// Queues the text behind anything still being typed. A paste that replaces pending text
+    /// takes the place of any paste still being typed, but not of stream-keyboard text, which
+    /// the keyboard has already taken out of its field.
     /// The first scalar goes at once when nothing is being typed; the rest follow a frame apart.
     /// Text that replaces other text keeps its pace, so no two packets go within one frame.
     func type(_ batch: NativeStreamUnicodeInputBatch, paste: Bool, replacingPending: Bool) {
         if replacingPending {
-            queue.removeAll()
+            queue = queue[next...].filter { !$0.paste }
             next = 0
         }
         for character in batch.characters {

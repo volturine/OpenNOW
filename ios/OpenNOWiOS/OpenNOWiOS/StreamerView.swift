@@ -9525,7 +9525,14 @@ final class NativeStreamTouchView: UIView {
     func pasteForKeyCommand() {
         guard pastesOnCommandV, let inputBridge else { return }
         inputBridge.beginCommandVPress()
-        if inputBridge.keyboardPasteGate.shouldPaste() { onKeyboardPaste?(.keyCommand) }
+        pasteOncePerPress(.keyCommand)
+    }
+
+    /// Pastes unless this Cmd+V press has already pasted.
+    private func pasteOncePerPress(_ source: NativeStreamPasteSource) {
+        guard inputBridge?.keyboardPasteGate.shouldPaste() != false else { return }
+        onKeyboardPaste?(source)
+        inputBridge?.keyboardPasteGate.pasteFinished()
     }
 
     /// A V release reached the stream's controller: the Cmd+V press is over.
@@ -9562,8 +9569,7 @@ final class NativeStreamTouchView: UIView {
     }
 
     override func paste(_ sender: Any?) {
-        guard inputBridge?.keyboardPasteGate.shouldPaste() != false else { return }
-        onKeyboardPaste?(.systemPasteAction)
+        pasteOncePerPress(.systemPasteAction)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -9577,7 +9583,7 @@ final class NativeStreamTouchView: UIView {
         super.pressesBegan(result.pastePresses, with: event)
         // Should no command have run for this press, paste anyway: Cmd+V must never be lost
         // while the V is held back from the game.
-        if inputBridge?.keyboardPasteGate.shouldPaste() != false { onKeyboardPaste?(.fallback) }
+        pasteOncePerPress(.fallback)
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

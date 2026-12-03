@@ -156,6 +156,13 @@ struct NativeStreamKeyboardPasteGate {
         return true
     }
 
+    /// A paste for the press has finished. Reading the clipboard can wait on iOS asking to
+    /// allow the paste, with the press's other key events queued behind it, so the press
+    /// times out from now rather than from when it began.
+    mutating func pasteFinished(now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        if pressActive { lastSeenAt = now }
+    }
+
     mutating func pressEnded() {
         pressActive = false
         pastedThisPress = false
