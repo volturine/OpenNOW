@@ -206,7 +206,8 @@ final class StreamTextTypingTests: XCTestCase {
         XCTAssertEqual(Set(object.keys), [
             "gameControllerKeyEvents", "uiKitKeyEvents", "gameControllerCommandSeen", "uiKitCommandSeen",
             "gameControllerCommandWithV", "pasteFromSystemPasteAction", "pasteFromKeyCommand",
-            "pasteFromFallback", "pasteFromDrawerChip", "commandVWithSurfaceFocused",
+            "pasteFromFallback", "pasteFromDrawerChip", "pasteFromPastePill", "pastePillShown",
+            "commandVWithSurfaceFocused",
             "commandVWithoutSurfaceFocused", "pasteCharactersQueued", "pasteCharactersSent"
         ])
         for (key, value) in object {

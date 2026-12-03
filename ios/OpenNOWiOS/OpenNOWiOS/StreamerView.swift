@@ -654,8 +654,12 @@ struct StreamerView: View {
     #if os(iOS) && canImport(WebRTC)
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openNowShellMode) private var shellMode
     @StateObject private var coordinator: NativeStreamCoordinator
     @State private var streamControlsRevealed = false
+    /// The window's safe area, which the proxy below the stream's `.ignoresSafeArea()` reads as
+    /// zero; the Paste pill keeps inside it.
+    @State private var windowSafeArea = EdgeInsets()
 
     private var streamChromeHidden: Bool {
         coordinator.liveSettings.hideStreamButtons && !streamControlsRevealed
@@ -730,6 +734,19 @@ struct StreamerView: View {
             sceneActive: scenePhase == .active, controlsVisible: coordinator.controlsPanelVisible,
             editing: coordinator.touchLayoutEditing,
             guidanceVisible: coordinator.presentedGuidanceSheet != nil || coordinator.inputModePrompt != nil)
+    }
+
+    /// Whether the Paste pill may be over the game: streaming, with Paste Into Games on and
+    /// nothing open on top — not the drawer (which holds the stream keyboard and its sheets), a
+    /// guidance sheet, an input prompt or the touch layout editor. Console mode leaves it out:
+    /// the controller's focus cannot reach it, and in the game the controller belongs to the game.
+    private var pastePillAllowed: Bool {
+        coordinator.liveSettings.clipboardPasteEnabled
+            && coordinator.videoActive && !coordinator.showStatusOverlay
+            && scenePhase == .active
+            && !coordinator.controlsPanelVisible && !coordinator.touchLayoutEditing
+            && coordinator.presentedGuidanceSheet == nil && coordinator.inputModePrompt == nil
+            && shellMode != .console
     }
 
     var body: some View {
@@ -812,6 +829,18 @@ struct StreamerView: View {
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     }
 
+                    NativeStreamPastePillSlot(
+                        model: coordinator.pastePill,
+                        safeArea: windowSafeArea,
+                        // The top row starts 22 pt down and its buttons are 42 pt tall.
+                        contentAbove: 22 + (streamChromeHidden ? 0 : 42),
+                        // Every on-screen controller layout keeps its top row above a fifth of
+                        // the height and leaves the middle of the band below it clear.
+                        minimumTop: coordinator.shouldShowVirtualController ? proxy.size.height * 0.2 : 0
+                    ) { text in
+                        coordinator.pasteTextIntoStream(text, source: .pastePill)
+                    }
+
                     Spacer()
 
                     if coordinator.antiAfkActive {
@@ -867,9 +896,14 @@ struct StreamerView: View {
             .animation(.easeInOut(duration: 0.18), value: coordinator.showStatsOverlay)
             .animation(.easeInOut(duration: 0.18), value: coordinator.shouldShowVirtualController)
             .animation(.easeInOut(duration: 0.18), value: coordinator.sessionWarningText)
+            .background(NativeStreamSafeAreaReader(insets: $windowSafeArea).accessibilityHidden(true))
             .task(id: coordinator.sessionID) {
                 coordinator.handleScenePhase(scenePhase)
                 coordinator.start(viewportSize: proxy.size)
+            }
+            .onAppear { coordinator.pastePill.setAllowed(pastePillAllowed) }
+            .onChangeCompat(of: pastePillAllowed) { allowed in
+                coordinator.pastePill.setAllowed(allowed)
             }
             .onChangeCompat(of: scenePhase) { newPhase in
                 coordinator.handleScenePhase(newPhase)
@@ -881,6 +915,7 @@ struct StreamerView: View {
                 streamControlsRevealed = false
             }
             .onDisappear {
+                coordinator.pastePill.setAllowed(false)
                 coordinator.handleViewDisappear(scenePhase: scenePhase)
             }
         }
@@ -2708,7 +2743,7 @@ struct NativeStreamControlsPanel: View {
             NativeStreamPanelSection(title: "Clipboard") {
                 NativeStreamToggleRow(
                     title: "Paste into games",
-                    value: coordinator.liveSettings.clipboardPasteEnabled ? "Cmd+V on a hardware keyboard, or Paste under Send to game" : "Off",
+                    value: coordinator.liveSettings.clipboardPasteEnabled ? "Paste button after a copy, Cmd+V, or Paste under Send to game" : "Off",
                     isOn: Binding(
                         get: { coordinator.liveSettings.clipboardPasteEnabled },
                         set: { value in coordinator.updateLiveSettings { $0.clipboardPasteEnabled = value } }
@@ -2812,8 +2847,20 @@ struct NativeStreamControlsPanel: View {
 /// `--opennow-stream-controls-preview`, optionally with `--opennow-stream-controls-tab=<tab>`.
 /// With `--opennow-controller-preview` the drawer is in console mode, as a stream started from the
 /// console shell shows it, with the controller's focus on its first control.
+/// With `--opennow-stream-paste-pill` the drawer starts closed and the Paste pill is offered over
+/// the stream's top row and on-screen controller; it stays until used, and its paste is typed
+/// into this preview's input bridge.
 struct NativeStreamControlsPreview: View {
     @StateObject private var coordinator: NativeStreamCoordinator
+    @State private var windowSafeArea = EdgeInsets()
+    @State private var pastedCharacters: Int?
+    private static let pastePillPreview = ProcessInfo.processInfo.arguments.contains("--opennow-stream-paste-pill")
+
+    /// A clipboard that always holds a copy not offered yet.
+    private final class PreviewPasteboard: NativeStreamPasteboardProbe {
+        let changeCount = 1
+        let hasStrings = true
+    }
 
     init() {
         var settings = AppSettings.default
@@ -2836,7 +2883,13 @@ struct NativeStreamControlsPreview: View {
             onSubmitBugReport: { _, _ in .failure(BugReportError.invalid("Preview")) }, onClose: {}, onRetry: nil,
             onReopen: {}, onEndSession: {}
         )
-        coordinator.controlsPanelVisible = true
+        if Self.pastePillPreview {
+            coordinator.showStatsOverlay = true
+            coordinator.pastePill = NativeStreamPastePillModel(
+                pasteboard: PreviewPasteboard(), defaults: nil, autoHides: { false })
+        } else {
+            coordinator.controlsPanelVisible = true
+        }
         _coordinator = StateObject(wrappedValue: coordinator)
     }
 
@@ -2854,6 +2907,8 @@ struct NativeStreamControlsPreview: View {
             if coordinator.controlsPanelVisible {
                 NativeStreamControlsPanel(coordinator: coordinator, initialPage: initialPage)
                     .transition(.move(edge: .leading).combined(with: .opacity))
+            } else if Self.pastePillPreview {
+                pastePillStage
             } else {
                 // Back to game closed the drawer; there is no game here, so offer it again.
                 Button("Show stream controls") { coordinator.setControlsPanelVisible(true) }
@@ -2874,6 +2929,49 @@ struct NativeStreamControlsPreview: View {
     }
 
     private var consoleMode: Bool { OpenNOWDebugLaunchOptions.controllerPreview }
+
+    /// The stream's top row and on-screen controller as `StreamerView` lays them out, with the
+    /// Paste pill under the row.
+    private var pastePillStage: some View {
+        GeometryReader { proxy in
+            ZStack {
+                NativeStreamTouchControlsLayer(coordinator: coordinator)
+                VStack {
+                    HStack(alignment: .top, spacing: 10) {
+                        NativeStreamOverlayButton(systemImage: "slider.horizontal.3", label: "Stream controls") {
+                            coordinator.setControlsPanelVisible(true)
+                        }
+                        Spacer(minLength: 10)
+                        NativeStreamStatsPill(
+                            gameTitle: coordinator.gameTitle, status: coordinator.statusText,
+                            snapshot: coordinator.statsSnapshot, preferences: coordinator.streamerPreferences,
+                            metrics: coordinator.statsMetrics, deviceStatus: coordinator.deviceStatus,
+                            style: coordinator.statsDisplayStyle, sessionDurationText: coordinator.sessionDurationText)
+                    }
+                    .padding(.top, 22)
+                    .padding(.horizontal, max(12, windowSafeArea.leading + 12))
+
+                    NativeStreamPastePillSlot(
+                        model: coordinator.pastePill, safeArea: windowSafeArea, contentAbove: 22 + 42,
+                        minimumTop: coordinator.shouldShowVirtualController ? proxy.size.height * 0.2 : 0
+                    ) { text in
+                        pastedCharacters = coordinator.pasteTextIntoStream(text, source: .pastePill)
+                    }
+
+                    if let pastedCharacters {
+                        Text("Typed \(pastedCharacters) pasted characters")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(8)
+                            .background(.black.opacity(0.6), in: Capsule())
+                    }
+                    Spacer()
+                }
+            }
+            .background(NativeStreamSafeAreaReader(insets: $windowSafeArea).accessibilityHidden(true))
+            .onAppear { coordinator.pastePill.setAllowed(true) }
+        }
+    }
 }
 #endif
 
@@ -3827,6 +3925,12 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
 
     let sessionID: String
     let inputBridge = NativeStreamInputBridge()
+    /// The Paste pill offered over the game after a copy.
+    lazy var pastePill: NativeStreamPastePillModel = {
+        let model = NativeStreamPastePillModel()
+        model.onShown = { [weak self] in self?.inputBridge.notePastePillShown() }
+        return model
+    }()
 
     private let session: ActiveSession
     private let settings: AppSettings
@@ -6370,12 +6474,27 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
         inputBridge.notePasteTrigger(source)
         guard liveSettings.clipboardPasteEnabled else { return 0 }
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return 0 }
-        noteUserInput()
-        if releasingHeldModifiers { inputBridge.releaseHeldModifiersForPaste() }
-        return inputBridge.pasteUnicodeText(String(text.prefix(2_000)))
+        // Pasted, so the Paste pill does not offer this copy as well.
+        pastePill.clipboardPasted()
+        return typePaste(text, releasingHeldModifiers: releasingHeldModifiers)
         #else
         return 0
         #endif
+    }
+
+    /// Pastes text the Paste pill's system paste control handed over, the same way as
+    /// `pasteClipboardIntoStream`. The pill never reads the clipboard itself.
+    @discardableResult
+    func pasteTextIntoStream(_ text: String, source: NativeStreamPasteSource) -> Int {
+        inputBridge.notePasteTrigger(source)
+        guard liveSettings.clipboardPasteEnabled, !text.isEmpty else { return 0 }
+        return typePaste(text, releasingHeldModifiers: false)
+    }
+
+    private func typePaste(_ text: String, releasingHeldModifiers: Bool) -> Int {
+        noteUserInput()
+        if releasingHeldModifiers { inputBridge.releaseHeldModifiersForPaste() }
+        return inputBridge.pasteUnicodeText(String(text.prefix(2_000)))
     }
 
     func dismissModeChangeNotice() {

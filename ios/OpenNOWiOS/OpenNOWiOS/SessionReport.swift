@@ -685,6 +685,9 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
     var pasteFromKeyCommand = 0
     var pasteFromFallback = 0
     var pasteFromDrawerChip = 0
+    var pasteFromPastePill = 0
+    /// Times the Paste pill appeared over the game after a copy.
+    var pastePillShown = 0
     /// Cmd+V presses that pasted, by whether the stream surface had the keyboard.
     var commandVWithSurfaceFocused = 0
     var commandVWithoutSurfaceFocused = 0
@@ -698,6 +701,7 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
         case .keyCommand: pasteFromKeyCommand += 1
         case .fallback: pasteFromFallback += 1
         case .drawerChip: pasteFromDrawerChip += 1
+        case .pastePill: pasteFromPastePill += 1
         }
     }
 
@@ -712,6 +716,8 @@ struct SessionKeyboardDiagnostics: Equatable, Encodable {
         pasteFromKeyCommand += other.pasteFromKeyCommand
         pasteFromFallback += other.pasteFromFallback
         pasteFromDrawerChip += other.pasteFromDrawerChip
+        pasteFromPastePill += other.pasteFromPastePill
+        pastePillShown += other.pastePillShown
         commandVWithSurfaceFocused += other.commandVWithSurfaceFocused
         commandVWithoutSurfaceFocused += other.commandVWithoutSurfaceFocused
         pasteCharactersQueued += other.pasteCharactersQueued

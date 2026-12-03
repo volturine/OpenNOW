@@ -179,4 +179,6 @@ enum NativeStreamPasteSource {
     case fallback
     /// Paste under Send to game in the stream drawer.
     case drawerChip
+    /// The Paste pill over the game, offered after a copy.
+    case pastePill
 }

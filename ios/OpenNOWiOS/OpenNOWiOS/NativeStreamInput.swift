@@ -1265,6 +1265,10 @@ final class NativeStreamInputBridge {
         keyboardDiagnostics.notePasteTrigger(source)
     }
 
+    func notePastePillShown() {
+        keyboardDiagnostics.pastePillShown += 1
+    }
+
     /// A key on the stream surface's UIKit presses path.
     func noteUIKitKeyEvent(command: Bool) {
         keyboardDiagnostics.uiKitKeyEvents += 1
@@ -2374,6 +2378,7 @@ final class NativeStreamInputBridge {
     func releaseHeldModifiersForPaste() {}
     func beginCommandVPress() {}
     func notePasteTrigger(_ source: NativeStreamPasteSource) {}
+    func notePastePillShown() {}
     func noteUIKitKeyEvent(command: Bool) {}
     func drainKeyboardDiagnostics() -> SessionKeyboardDiagnostics { SessionKeyboardDiagnostics() }
     func clearRemoteText() {}
