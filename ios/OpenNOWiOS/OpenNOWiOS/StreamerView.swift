@@ -749,8 +749,8 @@ struct StreamerView: View {
                         coordinator?.currentTouchGeometry() ?? NativeStreamTouchGeometry()
                     },
                     onZoomGesture: coordinator.applyFingerMouseZoom,
-                    onKeyboardPaste: { [weak coordinator] in
-                        coordinator?.pasteClipboardIntoStream(releasingHeldModifiers: true)
+                    onKeyboardPaste: { [weak coordinator] source in
+                        coordinator?.pasteClipboardIntoStream(source: source, releasingHeldModifiers: true)
                     }
                 )
                     .ignoresSafeArea()
@@ -2075,7 +2075,7 @@ struct NativeStreamControlsPanel: View {
                     NativeStreamKeyChip(title: "Delete", systemImage: "delete.left") { coordinator.sendVirtualKey(.backspace) }
                     if coordinator.liveSettings.clipboardPasteEnabled {
                         NativeStreamKeyChip(title: "Paste", systemImage: "doc.on.clipboard") {
-                            coordinator.pasteClipboardIntoStream()
+                            coordinator.pasteClipboardIntoStream(source: .drawerChip)
                         }
                     }
                 }
@@ -4357,7 +4357,8 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
             smoothingDelayMs: appliedPlayoutDelayMs,
             lateFrames: late?.count, longestFrameLatenessMs: late?.longestMs,
             audio: audioTotals?.since(lastAudioTotals),
-            transportDetail: sample.detail + inputBridge.steamInputTiming))
+            transportDetail: sample.detail + inputBridge.steamInputTiming,
+            keyboard: inputBridge.drainKeyboardDiagnostics()))
         lastAudioTotals = audioTotals
         lastStatsSampleAt = now; lastStatsFramesReceived = received; lastStatsFramesDecoded = decoded
         lastStatsBytesReceived = bytes; lastStatsPacketsLost = lost; lastStatsPacketsReceived = packets
@@ -6259,7 +6260,8 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
                 receiveBufferMs: receiverCounters.bufferMs(since: lastStatsReceiverCounters),
                 interruption: interruptionPhase,
                 route: selectedIceRoute(pair: selectedPairValues, candidates: candidateStats),
-                interfaces: drainInterfaceActivity()
+                interfaces: drainInterfaceActivity(),
+                keyboard: inputBridge.drainKeyboardDiagnostics()
             )
         )
         receiverCounters.framesDropped = framesDropped
@@ -6357,18 +6359,20 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
         }
     }
 
-    /// Pastes the clipboard into the remote session as typed text. Nothing is read from the
-    /// pasteboard until the player asks for it — iOS shows its own paste banner when it happens.
-    /// Cmd+V first lets go of the modifiers the host holds, as the desktop app does, so the
-    /// game does not read the text as Ctrl shortcuts.
+    /// Pastes the clipboard into the remote session as typed text, in place of any paste still
+    /// being typed. Nothing is read from the pasteboard until the player asks for it — iOS shows
+    /// its own paste banner when it happens, and may ask to allow a paste from the Cmd+V key
+    /// command. Cmd+V first lets go of the modifiers the host holds, as the desktop app does, so
+    /// the game does not read the text as Ctrl shortcuts.
     @discardableResult
-    func pasteClipboardIntoStream(releasingHeldModifiers: Bool = false) -> Int {
+    func pasteClipboardIntoStream(source: NativeStreamPasteSource, releasingHeldModifiers: Bool = false) -> Int {
         #if canImport(UIKit)
+        inputBridge.notePasteTrigger(source)
         guard liveSettings.clipboardPasteEnabled else { return 0 }
         guard let text = UIPasteboard.general.string, !text.isEmpty else { return 0 }
         noteUserInput()
         if releasingHeldModifiers { inputBridge.releaseHeldModifiersForPaste() }
-        return inputBridge.sendUnicodeText(String(text.prefix(2_000)))
+        return inputBridge.pasteUnicodeText(String(text.prefix(2_000)))
         #else
         return 0
         #endif
@@ -9052,7 +9056,7 @@ struct NativeStreamTouchCaptureView: UIViewRepresentable {
     let nativeTouchEnabled: Bool
     let geometry: () -> NativeStreamTouchGeometry
     let onZoomGesture: (CGFloat, CGSize) -> Void
-    var onKeyboardPaste: (() -> Void)?
+    var onKeyboardPaste: ((NativeStreamPasteSource) -> Void)?
 
     func makeUIView(context: Context) -> NativeStreamTouchView {
         let view = NativeStreamTouchView()
@@ -9160,6 +9164,7 @@ final class NativeStreamTouchView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         installScrollRecognizers()
+        attachPasteHost()
         if window != nil {
             becomeFirstResponder()
         } else {
@@ -9499,16 +9504,43 @@ final class NativeStreamTouchView: UIView {
         }
     }
 
-    // Cmd+V pastes the clipboard into the game while "Paste Into Games" is on. Its V press goes
-    // on up the responder chain instead of to the host, so the system's Paste key command runs
-    // `paste(_:)` here: a paste the user asked for, which iOS does not stop to confirm. On iOS
-    // and iPadOS 26 that command runs only for a press passed on to super, never for one this
-    // view consumes.
+    // Cmd+V pastes the clipboard into the game while "Paste Into Games" is on and no text field
+    // has the keyboard. Its V press goes on up the responder chain instead of to the host, so
+    // the system's Paste key command runs `paste(_:)` here: a paste the user asked for, which
+    // iOS does not stop to confirm. On iOS and iPadOS 26 that command runs only for a press
+    // passed on to super, never for one this view consumes. The stream's controller also has a
+    // Cmd+V key command of its own, which pastes through `pasteForKeyCommand()` whether or not
+    // this view has the keyboard. The bridge's gate keeps it to one paste per press.
 
     /// Pastes the device clipboard into the game. Set by the stream.
-    var onKeyboardPaste: (() -> Void)?
+    var onKeyboardPaste: ((NativeStreamPasteSource) -> Void)?
     private var pasteKey = NativeStreamPasteKeyFilter()
-    private var pasteGate = NativeStreamKeyboardPasteGate()
+    /// The stream's controller, which offers the Cmd+V key command for this view.
+    private weak var pasteHost: NativeStreamHostingController?
+
+    /// Whether Cmd+V pastes into the game now, instead of reaching it as Ctrl+V.
+    var pastesOnCommandV: Bool { onKeyboardPaste != nil && inputBridge?.pastesOnCommandV == true }
+
+    /// The stream's Cmd+V key command ran.
+    func pasteForKeyCommand() {
+        guard pastesOnCommandV, let inputBridge else { return }
+        inputBridge.beginCommandVPress()
+        if inputBridge.keyboardPasteGate.shouldPaste() { onKeyboardPaste?(.keyCommand) }
+    }
+
+    /// A V release reached the stream's controller: the Cmd+V press is over.
+    func pasteKeyReleased() {
+        inputBridge?.keyboardPasteGate.pressEnded()
+    }
+
+    private func attachPasteHost() {
+        if pasteHost?.keyboardPasteSurface === self { pasteHost?.keyboardPasteSurface = nil }
+        pasteHost = nil
+        guard window != nil else { return }
+        pasteHost = sequence(first: self as UIResponder, next: \.next).lazy
+            .compactMap { $0 as? NativeStreamHostingController }.first
+        pasteHost?.keyboardPasteSurface = self
+    }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -9530,8 +9562,8 @@ final class NativeStreamTouchView: UIView {
     }
 
     override func paste(_ sender: Any?) {
-        guard pasteGate.shouldPaste() else { return }
-        onKeyboardPaste?()
+        guard inputBridge?.keyboardPasteGate.shouldPaste() != false else { return }
+        onKeyboardPaste?(.systemPasteAction)
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -9541,11 +9573,11 @@ final class NativeStreamTouchView: UIView {
             return
         }
         guard !result.pastePresses.isEmpty else { return }
-        pasteGate.pressBegan()
+        inputBridge?.beginCommandVPress()
         super.pressesBegan(result.pastePresses, with: event)
-        // Should the system command not have run for this press, paste anyway: Cmd+V must
-        // never be lost while the V is held back from the game.
-        if pasteGate.shouldPaste() { onKeyboardPaste?() }
+        // Should no command have run for this press, paste anyway: Cmd+V must never be lost
+        // while the V is held back from the game.
+        if inputBridge?.keyboardPasteGate.shouldPaste() != false { onKeyboardPaste?(.fallback) }
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
@@ -9555,12 +9587,12 @@ final class NativeStreamTouchView: UIView {
             return
         }
         guard !result.pastePresses.isEmpty else { return }
-        pasteGate.pressEnded()
+        pasteKeyReleased()
         super.pressesEnded(result.pastePresses, with: event)
     }
 
     override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        if !forwardPresses(presses, pressed: false).pastePresses.isEmpty { pasteGate.pressEnded() }
+        if !forwardPresses(presses, pressed: false).pastePresses.isEmpty { pasteKeyReleased() }
         super.pressesCancelled(presses, with: event)
     }
 
@@ -9573,12 +9605,18 @@ final class NativeStreamTouchView: UIView {
         var handled = false
         var pastePresses = Set<UIPress>()
         for press in presses {
-            guard let key = press.key,
-                  let mapping = NativeStreamUIKitKeyboardMapper.mapping(for: key.keyCode) else { continue }
+            guard let key = press.key else { continue }
+            inputBridge?.noteUIKitKeyEvent(command: key.modifierFlags.contains(.command)
+                || key.keyCode == .keyboardLeftGUI || key.keyCode == .keyboardRightGUI)
+            guard let mapping = NativeStreamUIKitKeyboardMapper.mapping(for: key.keyCode) else { continue }
             handled = true
             let modifiers = NativeStreamUIKitKeyboardMapper.modifiers(for: key.modifierFlags)
-            guard pasteKey.forwards(virtualKey: mapping.virtualKey, modifiers: modifiers, pressed: pressed,
-                                    pasting: inputBridge?.pastesOnCommandV == true) else {
+            let isV = mapping.virtualKey == NativeStreamPasteShortcut.virtualKeyV
+            guard pasteKey.forwards(
+                virtualKey: mapping.virtualKey, modifiers: modifiers, pressed: pressed,
+                pasting: isV && inputBridge?.pastesOnCommandV == true,
+                pastePressActive: isV && pressed && inputBridge?.keyboardPasteGate.isPressActive() == true
+            ) else {
                 pastePresses.insert(press)
                 continue
             }

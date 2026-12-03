@@ -162,8 +162,11 @@ enum NativeStreamGamepadMixer {
 }
 
 struct NativeStreamUnicodeInputBatch: Equatable {
-    let characterCount: Int
-    let packets: [Data]
+    /// Each character's packets, one per Unicode scalar, in order.
+    let characters: [[Data]]
+
+    var characterCount: Int { characters.count }
+    var packets: [Data] { characters.flatMap { $0 } }
 }
 
 enum NativeStreamVirtualGamepadButton: UInt16 {
@@ -335,25 +338,15 @@ final class NativeStreamInputEncoder {
     }
 
     /// Official GFN SendUnicode framing is `[0x22][u32 LE type 23][UTF-8]`.
-    /// Each packet is independently valid UTF-8 and stays below the vendor's
-    /// 1,016-byte text payload limit.
-    func encodeUnicodeText(
-        _ text: String,
-        maximumCharacters: Int = 4_096,
-        maximumPayloadBytes: Int = 1_016
-    ) -> NativeStreamUnicodeInputBatch {
-        let characterLimit = max(0, maximumCharacters)
-        let payloadLimit = max(4, maximumPayloadBytes)
-        let limitedText = String(text.prefix(characterLimit))
-        guard !limitedText.isEmpty else {
-            return NativeStreamUnicodeInputBatch(characterCount: 0, packets: [])
-        }
+    ///
+    /// The host types only the first character of a packet, so each Unicode scalar goes in a
+    /// packet of its own, framed exactly as a one-character packet always was. A CR LF pair is
+    /// one line break and goes as its CR alone, as the pair at the head of a packet always typed.
+    func encodeUnicodeText(_ text: String, maximumCharacters: Int = 4_096) -> NativeStreamUnicodeInputBatch {
+        let limitedText = text.prefix(max(0, maximumCharacters))
 
-        var packets: [Data] = []
-        var chunk: [UInt8] = []
-        chunk.reserveCapacity(payloadLimit)
-
-        func packet(for payload: [UInt8]) -> Data {
+        func packet(for scalar: Unicode.Scalar) -> Data {
+            let payload = Array(String(scalar).utf8)
             var bytes = [UInt8](repeating: 0, count: 5 + payload.count)
             bytes[0] = 0x22
             Self.writeUInt32LE(EventType.unicode, to: &bytes, at: 1)
@@ -361,24 +354,9 @@ final class NativeStreamInputEncoder {
             return Data(bytes)
         }
 
-        for scalar in limitedText.unicodeScalars {
-            let scalarBytes = Array(String(scalar).utf8)
-            if chunk.count + scalarBytes.count > payloadLimit {
-                if !chunk.isEmpty {
-                    packets.append(packet(for: chunk))
-                    chunk.removeAll(keepingCapacity: true)
-                }
-            }
-            chunk.append(contentsOf: scalarBytes)
-        }
-        if !chunk.isEmpty {
-            packets.append(packet(for: chunk))
-        }
-
-        return NativeStreamUnicodeInputBatch(
-            characterCount: limitedText.count,
-            packets: packets
-        )
+        return NativeStreamUnicodeInputBatch(characters: limitedText.map { character in
+            character == "\r\n" ? [packet(for: "\r")] : character.unicodeScalars.map(packet(for:))
+        })
     }
 
     func encodeGamepadState(_ state: NativeStreamGamepadState, bitmap: UInt16, partiallyReliable: Bool) -> Data {
@@ -767,13 +745,41 @@ final class NativeStreamInputBridge {
     private var keyboard: GCKeyboard?
     private var hostModifiers = NativeStreamHostModifierState()
     private var hardwarePasteKey = NativeStreamPasteKeyFilter()
+    private lazy var textTypist: NativeStreamTextTypist = {
+        let typist = NativeStreamTextTypist(ticker: textTicker) { [weak self] packet in
+            self?.sink?.sendReliableInput(packet)
+        }
+        typist.onCharacterSent = { [weak self] paste in
+            if paste { self?.keyboardDiagnostics.pasteCharactersSent += 1 }
+        }
+        return typist
+    }()
+    private let textTicker: NativeStreamTextTypist.Ticker
+
+    init(textTicker: @escaping NativeStreamTextTypist.Ticker = NativeStreamTextTypist.mainRunLoopTicker) {
+        self.textTicker = textTicker
+    }
 
     /// "Paste Into Games", as the stream has it now.
     var keyboardPasteEnabled = false
-    /// Whether the stream surface has keyboard focus, rather than a text field over it.
+    /// Whether the stream surface has keyboard focus.
     var streamSurfaceFocused = false
-    /// Whether Cmd+V on a hardware keyboard pastes the clipboard instead of going to the game.
-    var pastesOnCommandV: Bool { keyboardPasteEnabled && streamSurfaceFocused }
+    /// Whether a text field or text view has the keyboard. Asked only while the stream surface
+    /// does not have it.
+    var textFieldEditing: () -> Bool = {
+        #if canImport(UIKit)
+        NativeStreamTextEditing.isActive
+        #else
+        false
+        #endif
+    }
+    /// Whether Cmd+V on a hardware keyboard pastes the clipboard instead of going to the game:
+    /// with Paste Into Games on, unless a text field has the keyboard and so pastes itself.
+    var pastesOnCommandV: Bool { keyboardPasteEnabled && (streamSurfaceFocused || !textFieldEditing()) }
+    /// One paste per Cmd+V press, across every path that pastes for it.
+    var keyboardPasteGate = NativeStreamKeyboardPasteGate()
+    /// Counts for the session report since it last took them; never keys or text.
+    private(set) var keyboardDiagnostics = SessionKeyboardDiagnostics()
     private var mice: [GCMouse] = []
     private var hardwareMouseEventCount = 0
     private var lastHardwareMouseEventAt: Date?
@@ -1081,6 +1087,8 @@ final class NativeStreamInputBridge {
 
     func detach() {
         NotificationCenter.default.removeObserver(self)
+        cancelPendingText()
+        keyboardPasteGate.pressEnded()
         keyboard?.keyboardInput?.keyChangedHandler = nil
         mice.forEach { mouse in
             guard let input = mouse.mouseInput else { return }
@@ -1169,17 +1177,60 @@ final class NativeStreamInputBridge {
     }
 
     /// A key from the GameController keyboard. Both it and the stream surface's UIKit presses
-    /// reach the host, as before; the V of a Cmd+V that pastes is held back on both.
+    /// reach the host, as before; the V of a Cmd+V that pastes is held back on both, also where
+    /// this path did not see Command but the stream's key command pasted for the press.
     func handleHardwareKey(_ keyCode: GCKeyCode, pressed: Bool, modifiers: UInt16) {
-        guard let mapping = NativeStreamKeyboardMapper.mapping(for: keyCode),
-              hardwarePasteKey.forwards(virtualKey: mapping.virtualKey, modifiers: modifiers,
-                                        pressed: pressed, pasting: pastesOnCommandV) else { return }
+        let command = modifiers & NativeStreamKeyboardModifiers.ctrl != 0
+        keyboardDiagnostics.gameControllerKeyEvents += 1
+        if command || keyCode == .leftGUI || keyCode == .rightGUI {
+            keyboardDiagnostics.gameControllerCommandSeen = true
+        }
+        if keyCode == .keyV {
+            if pressed, command { keyboardDiagnostics.gameControllerCommandWithV = true }
+            // Any path seeing V let go ends a Cmd+V press.
+            if !pressed { keyboardPasteGate.pressEnded() }
+        }
+        guard let mapping = NativeStreamKeyboardMapper.mapping(for: keyCode) else { return }
+        let isV = mapping.virtualKey == NativeStreamPasteShortcut.virtualKeyV
+        guard hardwarePasteKey.forwards(
+            virtualKey: mapping.virtualKey, modifiers: modifiers, pressed: pressed,
+            pasting: isV && pastesOnCommandV,
+            pastePressActive: isV && pressed && keyboardPasteGate.isPressActive()
+        ) else { return }
         sendKey(mapping: mapping, pressed: pressed, modifiers: modifiers)
+    }
+
+    /// A Cmd+V press that pastes, as a UIKit path saw it. Counted once per press.
+    func beginCommandVPress() {
+        guard keyboardPasteGate.pressBegan() else { return }
+        if streamSurfaceFocused {
+            keyboardDiagnostics.commandVWithSurfaceFocused += 1
+        } else {
+            keyboardDiagnostics.commandVWithoutSurfaceFocused += 1
+        }
+    }
+
+    func notePasteTrigger(_ source: NativeStreamPasteSource) {
+        keyboardDiagnostics.notePasteTrigger(source)
+    }
+
+    /// A key on the stream surface's UIKit presses path.
+    func noteUIKitKeyEvent(command: Bool) {
+        keyboardDiagnostics.uiKitKeyEvents += 1
+        if command { keyboardDiagnostics.uiKitCommandSeen = true }
+    }
+
+    /// The keyboard counts since the last call, for the next session report sample.
+    func drainKeyboardDiagnostics() -> SessionKeyboardDiagnostics {
+        defer { keyboardDiagnostics = SessionKeyboardDiagnostics() }
+        return keyboardDiagnostics
     }
 
     /// Select all, then delete. This mirrors the Android stream keyboard's Clear action and uses
     /// ordinary key packets so it also works in fields that do not accept Unicode injection.
     func clearRemoteText() {
+        // Text still being typed would land after the delete, or between its keys.
+        cancelPendingText()
         let selectAll = NativeStreamKeyboardMapping(virtualKey: 0x41, scanCode: 0x001e)
         let backspace = NativeStreamKeyboardMapping(virtualKey: 0x08, scanCode: 0x000e)
         sendKey(mapping: selectAll, pressed: true, modifiers: 0x02)
@@ -1199,13 +1250,28 @@ final class NativeStreamInputBridge {
         sendMouseWheel(delta: delta)
     }
 
+    /// Types text into the game, behind any text still being typed (see `NativeStreamTextTypist`).
+    /// Returns the characters accepted.
     @discardableResult
     func sendUnicodeText(_ text: String) -> Int {
         let batch = encoder.encodeUnicodeText(text)
-        for packet in batch.packets {
-            sink?.sendReliableInput(packet)
-        }
+        textTypist.type(batch, paste: false, replacingPending: false)
         return batch.characterCount
+    }
+
+    /// Types a paste into the game in place of any text still being typed. Returns the
+    /// characters accepted.
+    @discardableResult
+    func pasteUnicodeText(_ text: String) -> Int {
+        let batch = encoder.encodeUnicodeText(text)
+        keyboardDiagnostics.pasteCharactersQueued += batch.characterCount
+        textTypist.type(batch, paste: true, replacingPending: true)
+        return batch.characterCount
+    }
+
+    /// Drops text not yet typed, such as the rest of a long paste.
+    func cancelPendingText() {
+        textTypist.cancel()
     }
 
     func advertiseHaptics(
@@ -2253,11 +2319,18 @@ final class NativeStreamInputBridge {
     var keyboardPasteEnabled = false
     var streamSurfaceFocused = false
     var pastesOnCommandV: Bool { false }
+    var keyboardPasteGate = NativeStreamKeyboardPasteGate()
     func releaseHeldModifiersForPaste() {}
+    func beginCommandVPress() {}
+    func notePasteTrigger(_ source: NativeStreamPasteSource) {}
+    func noteUIKitKeyEvent(command: Bool) {}
+    func drainKeyboardDiagnostics() -> SessionKeyboardDiagnostics { SessionKeyboardDiagnostics() }
     func clearRemoteText() {}
     func sendMouseWheel(delta: Int) {}
     func sendHardwareMouseWheel(delta: Int) {}
     func sendUnicodeText(_ text: String) -> Int { 0 }
+    func pasteUnicodeText(_ text: String) -> Int { 0 }
+    func cancelPendingText() {}
     func advertiseHaptics(force: Bool = false, now: TimeInterval = 0) {}
     func applyRumble(controllerId: Int, weakMagnitude: Int, strongMagnitude: Int) {}
     func setVirtualControllerEnabled(_ enabled: Bool) {}

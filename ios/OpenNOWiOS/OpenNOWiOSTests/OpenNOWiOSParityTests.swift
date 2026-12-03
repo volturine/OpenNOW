@@ -4531,25 +4531,26 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertEqual(tracker.warnedThresholds, [10 * 60])
     }
 
-    func testUnicodeInputPacketsPreserveScalarBoundariesAndCharacterLimit() throws {
+    func testUnicodeInputPacketsCarryOneScalarEachAndKeepTheCharacterLimit() throws {
         let encoder = NativeStreamInputEncoder()
         let text = String(repeating: "a", count: 1_015) + "😀B"
         let batch = encoder.encodeUnicodeText(text)
 
         XCTAssertEqual(batch.characterCount, text.count)
-        XCTAssertEqual(batch.packets.count, 2)
+        XCTAssertEqual(batch.packets.count, text.unicodeScalars.count)
         var reconstructed = ""
         for packet in batch.packets {
             let bytes = [UInt8](packet)
             XCTAssertEqual(Array(bytes.prefix(5)), [0x22, 0x17, 0, 0, 0])
-            XCTAssertLessThanOrEqual(bytes.count - 5, 1_016)
-            reconstructed += try XCTUnwrap(String(data: packet.dropFirst(5), encoding: .utf8))
+            let scalar = try XCTUnwrap(String(data: packet.dropFirst(5), encoding: .utf8))
+            XCTAssertEqual(scalar.unicodeScalars.count, 1)
+            reconstructed += scalar
         }
         XCTAssertEqual(reconstructed, text)
 
         let limited = encoder.encodeUnicodeText(String(repeating: "x", count: 4_100))
         XCTAssertEqual(limited.characterCount, 4_096)
-        XCTAssertEqual(limited.packets.reduce(0) { $0 + max(0, $1.count - 5) }, 4_096)
+        XCTAssertEqual(limited.packets.count, 4_096)
     }
 
     // MARK: - Native touch

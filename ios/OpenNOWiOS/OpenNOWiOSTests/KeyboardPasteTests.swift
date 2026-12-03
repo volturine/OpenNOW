@@ -1,5 +1,6 @@
 import Foundation
 import GameController
+import SwiftUI
 import UIKit
 import XCTest
 @testable import OpenNOWiOS
@@ -120,7 +121,7 @@ final class KeyboardPasteTests: XCTestCase {
         bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0x02)
         // What the stream does when the system Paste command runs.
         bridge.releaseHeldModifiersForPaste()
-        bridge.sendUnicodeText("hi")
+        bridge.pasteUnicodeText("h")
         bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0x02)
         bridge.handleHardwareKey(.leftGUI, pressed: false, modifiers: 0x00)
 
@@ -152,7 +153,7 @@ final class KeyboardPasteTests: XCTestCase {
     }
 
     func testCommandVGoesToTheGameWhileATextFieldHasFocus() {
-        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: false)
+        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: false, textFieldEditing: true)
         XCTAssertFalse(bridge.pastesOnCommandV)
         pressCommandV(on: bridge)
         XCTAssertEqual(sink.events, ["down a2 m02", "down 56 m02", "up 56 m02", "up a2 m00"])
@@ -173,8 +174,8 @@ final class KeyboardPasteTests: XCTestCase {
         let bridge = NativeStreamInputBridge()
         let view = NativeStreamTouchView()
         view.inputBridge = bridge
-        var pastes = 0
-        view.onKeyboardPaste = { pastes += 1 }
+        var pastes: [NativeStreamPasteSource] = []
+        view.onKeyboardPaste = { pastes.append($0) }
         let paste = #selector(UIResponder.paste(_:))
 
         bridge.keyboardPasteEnabled = false
@@ -184,7 +185,7 @@ final class KeyboardPasteTests: XCTestCase {
         XCTAssertFalse(view.canPerformAction(#selector(UIResponder.copy(_:)), withSender: nil))
 
         view.paste(nil)
-        XCTAssertEqual(pastes, 1)
+        XCTAssertEqual(pastes, [.systemPasteAction])
     }
 
     func testStreamSurfaceFocusFollowsFirstResponder() throws {
@@ -193,24 +194,175 @@ final class KeyboardPasteTests: XCTestCase {
         // The app's own key window, so no other test finds a stray one key afterwards.
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try XCTUnwrap(scene.windows.first(where: \.isKeyWindow))
+        bridge.textFieldEditing = { true }
         let view = NativeStreamTouchView()
         view.inputBridge = bridge
         window.addSubview(view)
         defer { view.removeFromSuperview() }
         XCTAssertTrue(view.isFirstResponder)
+        XCTAssertTrue(bridge.streamSurfaceFocused)
         XCTAssertTrue(bridge.pastesOnCommandV)
         XCTAssertTrue(view.resignFirstResponder())
-        XCTAssertFalse(bridge.pastesOnCommandV)
+        XCTAssertFalse(bridge.streamSurfaceFocused)
+        XCTAssertFalse(bridge.pastesOnCommandV, "a text field over the stream has the keyboard")
+        bridge.textFieldEditing = { false }
+        XCTAssertTrue(bridge.pastesOnCommandV, "nothing that pastes itself has the keyboard")
+    }
+
+    // MARK: Key command and shared gate
+
+    func testPasteKeyFilterHoldsBackTheVOfAPressAnotherPathPastedFor() {
+        var filter = NativeStreamPasteKeyFilter()
+        // No Command seen on this path, but the key command already pasted for the press.
+        XCTAssertFalse(filter.forwards(virtualKey: 0x56, modifiers: 0, pressed: true, pasting: true, pastePressActive: true))
+        XCTAssertFalse(filter.forwards(virtualKey: 0x56, modifiers: 0, pressed: false, pasting: true))
+        // A release whose press never came this way stays away from the host.
+        XCTAssertFalse(filter.forwards(virtualKey: 0x56, modifiers: 0, pressed: false, pasting: true))
+        // A V the host got down always gets its release, whatever happened since.
+        XCTAssertTrue(filter.forwards(virtualKey: 0x56, modifiers: 0, pressed: true, pasting: true))
+        XCTAssertTrue(filter.forwards(virtualKey: 0x56, modifiers: 0, pressed: false, pasting: true, pastePressActive: true))
+    }
+
+    func testGateCountsOnePressAcrossPathsAndRepeats() {
+        var gate = NativeStreamKeyboardPasteGate()
+        XCTAssertTrue(gate.pressBegan(now: 10), "the key command")
+        XCTAssertTrue(gate.shouldPaste(now: 10))
+        XCTAssertFalse(gate.pressBegan(now: 10), "the stream surface seeing the same press")
+        XCTAssertFalse(gate.shouldPaste(now: 10), "its fallback")
+        XCTAssertFalse(gate.pressBegan(now: 10.5), "a key repeat")
+        XCTAssertFalse(gate.shouldPaste(now: 10.5))
+        XCTAssertTrue(gate.isPressActive(now: 10.6))
+        gate.pressEnded()
+        XCTAssertFalse(gate.isPressActive(now: 10.6))
+        XCTAssertTrue(gate.pressBegan(now: 10.7), "the next press")
+        XCTAssertTrue(gate.shouldPaste(now: 10.7))
+    }
+
+    /// Should no path report the V release, a later press still pastes.
+    func testGatePressWithoutAReleaseRunsOut() {
+        var gate = NativeStreamKeyboardPasteGate()
+        XCTAssertTrue(gate.pressBegan(now: 0))
+        XCTAssertTrue(gate.shouldPaste(now: 0))
+        XCTAssertFalse(gate.isPressActive(now: NativeStreamKeyboardPasteGate.pressTimeout))
+        XCTAssertTrue(gate.shouldPaste(now: NativeStreamKeyboardPasteGate.pressTimeout), "Edit > Paste")
+        XCTAssertTrue(gate.pressBegan(now: NativeStreamKeyboardPasteGate.pressTimeout))
+        XCTAssertTrue(gate.shouldPaste(now: NativeStreamKeyboardPasteGate.pressTimeout))
+    }
+
+    /// The device case: the GameController path never sees Command, and the key command pastes.
+    func testKeyCommandPressKeepsTheGameControllerVAwayFromTheGame() {
+        let (bridge, sink) = makeBridge(pasteEnabled: true, focused: false)
+        let view = NativeStreamTouchView()
+        view.inputBridge = bridge
+        var pastes: [NativeStreamPasteSource] = []
+        view.onKeyboardPaste = { pastes.append($0) }
+
+        view.pasteForKeyCommand()
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        view.pasteForKeyCommand()
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        XCTAssertEqual(pastes, [.keyCommand])
+        XCTAssertEqual(sink.events, [])
+
+        // The release ended the press: V on its own types again, and the next Cmd+V pastes.
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0)
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0)
+        XCTAssertEqual(sink.events, ["down 56 m00", "up 56 m00"])
+        view.pasteForKeyCommand()
+        XCTAssertEqual(pastes, [.keyCommand, .keyCommand])
+
+        let report = bridge.drainKeyboardDiagnostics()
+        XCTAssertEqual(report.commandVWithoutSurfaceFocused, 2)
+        XCTAssertEqual(report.commandVWithSurfaceFocused, 0)
+        XCTAssertEqual(report.gameControllerKeyEvents, 4)
+        XCTAssertFalse(report.gameControllerCommandSeen)
+        XCTAssertFalse(report.gameControllerCommandWithV)
+    }
+
+    func testKeyCommandDoesNothingWhileATextFieldHasTheKeyboard() {
+        let (bridge, _) = makeBridge(pasteEnabled: true, focused: false, textFieldEditing: true)
+        let view = NativeStreamTouchView()
+        view.inputBridge = bridge
+        var pastes = 0
+        view.onKeyboardPaste = { _ in pastes += 1 }
+        XCTAssertFalse(view.pastesOnCommandV)
+        view.pasteForKeyCommand()
+        XCTAssertEqual(pastes, 0)
+    }
+
+    func testStreamControllerOffersCommandVOnlyWhilePastingIntoTheGame() throws {
+        let (bridge, _) = makeBridge(pasteEnabled: true, focused: false)
+        let view = NativeStreamTouchView()
+        view.inputBridge = bridge
+        view.onKeyboardPaste = { _ in }
+        let host = NativeStreamHostingController(rootView: AnyView(EmptyView()))
+        host.keyboardPasteSurface = view
+
+        let command = try XCTUnwrap(host.keyCommands?.first { $0.input == "v" })
+        XCTAssertEqual(command.modifierFlags, .command)
+        XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
+        XCTAssertEqual(command.discoverabilityTitle, "Paste into game")
+
+        bridge.textFieldEditing = { true }
+        XCTAssertNil(host.keyCommands?.first { $0.input == "v" })
+        bridge.textFieldEditing = { false }
+        bridge.keyboardPasteEnabled = false
+        XCTAssertNil(host.keyCommands?.first { $0.input == "v" })
+    }
+
+    func testGameControllerDiagnosticsNoteCommandWithoutNamingKeys() {
+        let (bridge, _) = makeBridge(pasteEnabled: true, focused: true)
+        bridge.handleHardwareKey(.leftGUI, pressed: true, modifiers: 0x02)
+        bridge.handleHardwareKey(.keyV, pressed: true, modifiers: 0x02)
+        bridge.handleHardwareKey(.keyV, pressed: false, modifiers: 0x02)
+        bridge.handleHardwareKey(.leftGUI, pressed: false, modifiers: 0)
+        bridge.noteUIKitKeyEvent(command: false)
+        bridge.notePasteTrigger(.systemPasteAction)
+        bridge.notePasteTrigger(.drawerChip)
+
+        let report = bridge.drainKeyboardDiagnostics()
+        XCTAssertEqual(report.gameControllerKeyEvents, 4)
+        XCTAssertTrue(report.gameControllerCommandSeen)
+        XCTAssertTrue(report.gameControllerCommandWithV)
+        XCTAssertEqual(report.uiKitKeyEvents, 1)
+        XCTAssertFalse(report.uiKitCommandSeen)
+        XCTAssertEqual(report.pasteFromSystemPasteAction, 1)
+        XCTAssertEqual(report.pasteFromDrawerChip, 1)
+        XCTAssertEqual(bridge.drainKeyboardDiagnostics(), SessionKeyboardDiagnostics(), "drained")
+    }
+
+    func testTextEditingFollowsATextFieldWithTheKeyboard() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = try XCTUnwrap(scene.windows.first(where: \.isKeyWindow))
+        let field = UITextField()
+        window.addSubview(field)
+        defer { field.removeFromSuperview() }
+        XCTAssertTrue(field.becomeFirstResponder())
+        XCTAssertTrue(NativeStreamTextEditing.isActive)
+        XCTAssertTrue(field.resignFirstResponder())
+        XCTAssertFalse(NativeStreamTextEditing.isActive)
+
+        let surface = NativeStreamTouchView()
+        window.addSubview(surface)
+        defer { surface.removeFromSuperview() }
+        XCTAssertTrue(surface.isFirstResponder)
+        XCTAssertFalse(NativeStreamTextEditing.isActive, "the stream surface is not a text field")
     }
 
     // MARK: Helpers
 
-    private func makeBridge(pasteEnabled: Bool, focused: Bool) -> (NativeStreamInputBridge, KeyEventSink) {
-        let bridge = NativeStreamInputBridge()
+    private func makeBridge(
+        pasteEnabled: Bool,
+        focused: Bool,
+        textFieldEditing: Bool = false
+    ) -> (NativeStreamInputBridge, KeyEventSink) {
+        // Text is typed only when a test ticks it along.
+        let bridge = NativeStreamInputBridge(textTicker: { _, _ in {} })
         let sink = KeyEventSink()
         bridge.sink = sink
         bridge.keyboardPasteEnabled = pasteEnabled
         bridge.streamSurfaceFocused = focused
+        bridge.textFieldEditing = { textFieldEditing }
         return (bridge, sink)
     }
 

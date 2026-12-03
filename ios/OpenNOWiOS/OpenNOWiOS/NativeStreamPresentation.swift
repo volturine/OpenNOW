@@ -167,6 +167,46 @@ final class NativeStreamHostingController: UIHostingController<AnyView> {
 
     // The full-screen container owns this preference, independent of SwiftUI children.
     override var childForStatusBarHidden: UIViewController? { nil }
+
+    // MARK: Cmd+V
+
+    // Cmd+V pastes into the game through a key command of the stream's own, ahead of the
+    // system's, so it works whether or not the stream surface has the keyboard. It is offered
+    // only while Paste Into Games is on and no text field has the keyboard. Reading the
+    // clipboard from here is a paste the user asked for, though iOS may still ask to allow it.
+
+    /// The stream surface Cmd+V pastes through. Set by the surface when it joins a window.
+    weak var keyboardPasteSurface: NativeStreamTouchView?
+
+    private lazy var pasteIntoGameCommand: UIKeyCommand = {
+        let title = String(localized: "Paste into game")
+        let command = UIKeyCommand(title: title, action: #selector(pasteIntoGame(_:)), input: "v",
+                                   modifierFlags: .command)
+        command.discoverabilityTitle = title
+        command.wantsPriorityOverSystemBehavior = true
+        return command
+    }()
+
+    override var keyCommands: [UIKeyCommand]? {
+        let inherited = super.keyCommands ?? []
+        guard keyboardPasteSurface?.pastesOnCommandV == true else { return inherited }
+        return inherited + [pasteIntoGameCommand]
+    }
+
+    @objc private func pasteIntoGame(_ sender: UIKeyCommand) {
+        keyboardPasteSurface?.pasteForKeyCommand()
+    }
+
+    // The V release of a press the key command took comes up the responder chain, if at all.
+    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardV }) { keyboardPasteSurface?.pasteKeyReleased() }
+        super.pressesEnded(presses, with: event)
+    }
+
+    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        if presses.contains(where: { $0.key?.keyCode == .keyboardV }) { keyboardPasteSurface?.pasteKeyReleased() }
+        super.pressesCancelled(presses, with: event)
+    }
 }
 
 struct NativeStreamPresentationPreferences: UIViewControllerRepresentable {

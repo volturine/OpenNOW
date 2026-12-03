@@ -228,6 +228,8 @@ struct StreamRuntimeSample: Equatable {
     var audio: StreamAudioSecond? = nil
     /// The transport's own running counters as one line of text: loss, repairs, keyframe requests.
     var transportDetail: String? = nil
+    /// The hardware keyboard and pasting since the previous sample.
+    var keyboard: SessionKeyboardDiagnostics? = nil
 
     var carriesReportableValues: Bool {
         pingMs != nil
@@ -666,6 +668,57 @@ struct SessionAudioPlayout: Equatable, Encodable {
     var overflowDrops = 0
 }
 
+/// How a hardware keyboard and pasting reached the stream, for a report that is sent: counts and
+/// yes-or-no answers only. No key is named except Command, and no text is kept.
+struct SessionKeyboardDiagnostics: Equatable, Encodable {
+    /// Key events from the GameController keyboard, presses and releases.
+    var gameControllerKeyEvents = 0
+    /// Key events on the stream surface's UIKit presses, presses and releases.
+    var uiKitKeyEvents = 0
+    /// Whether a Command key, or the Command modifier, was ever seen on each path.
+    var gameControllerCommandSeen = false
+    var uiKitCommandSeen = false
+    /// Whether the GameController path ever reported Command held as V went down.
+    var gameControllerCommandWithV = false
+    /// Pastes into the game by what started them.
+    var pasteFromSystemPasteAction = 0
+    var pasteFromKeyCommand = 0
+    var pasteFromFallback = 0
+    var pasteFromDrawerChip = 0
+    /// Cmd+V presses that pasted, by whether the stream surface had the keyboard.
+    var commandVWithSurfaceFocused = 0
+    var commandVWithoutSurfaceFocused = 0
+    /// Characters of pasted text queued for the game, and those typed into it.
+    var pasteCharactersQueued = 0
+    var pasteCharactersSent = 0
+
+    mutating func notePasteTrigger(_ source: NativeStreamPasteSource) {
+        switch source {
+        case .systemPasteAction: pasteFromSystemPasteAction += 1
+        case .keyCommand: pasteFromKeyCommand += 1
+        case .fallback: pasteFromFallback += 1
+        case .drawerChip: pasteFromDrawerChip += 1
+        }
+    }
+
+    /// Adds a later stretch of the session.
+    mutating func add(_ other: SessionKeyboardDiagnostics) {
+        gameControllerKeyEvents += other.gameControllerKeyEvents
+        uiKitKeyEvents += other.uiKitKeyEvents
+        gameControllerCommandSeen = gameControllerCommandSeen || other.gameControllerCommandSeen
+        uiKitCommandSeen = uiKitCommandSeen || other.uiKitCommandSeen
+        gameControllerCommandWithV = gameControllerCommandWithV || other.gameControllerCommandWithV
+        pasteFromSystemPasteAction += other.pasteFromSystemPasteAction
+        pasteFromKeyCommand += other.pasteFromKeyCommand
+        pasteFromFallback += other.pasteFromFallback
+        pasteFromDrawerChip += other.pasteFromDrawerChip
+        commandVWithSurfaceFocused += other.commandVWithSurfaceFocused
+        commandVWithoutSurfaceFocused += other.commandVWithoutSurfaceFocused
+        pasteCharactersQueued += other.pasteCharactersQueued
+        pasteCharactersSent += other.pasteCharactersSent
+    }
+}
+
 struct SessionReport: Identifiable, Equatable, Encodable {
     let id = UUID()
     let gameTitle: String
@@ -715,6 +768,8 @@ struct SessionReport: Identifiable, Equatable, Encodable {
     /// The session second by second, for a report that is sent rather than shown.
     var timeline = SessionTimeline()
     var audio: SessionAudioPlayout? = nil
+    /// The hardware keyboard and pasting over the session.
+    var keyboard = SessionKeyboardDiagnostics()
 
     /// The chart needs enough points to say something true. Four points is a lie.
     var showsTrendChart: Bool { trend.count >= 8 }
@@ -804,6 +859,7 @@ final class StreamSessionReportAccumulator {
     private var audioDelayTotal = 0
     /// Each reading's figures summed, with the worst delay in place of a sum.
     private var audioTotals = StreamAudioSecond(delayMs: 0)
+    private var keyboard = SessionKeyboardDiagnostics()
     private var recoveryReason: String?
     private var finalProfile: StreamVideoProfile
     private var finalCodec: String
@@ -817,6 +873,7 @@ final class StreamSessionReportAccumulator {
 
     func record(_ sample: StreamRuntimeSample, at time: Date = Date()) {
         if sample.carriesReportableValues { sampleCount += 1 }
+        if let keyboard = sample.keyboard { self.keyboard.add(keyboard) }
         timeline.record(sample, offsetSeconds: max(0, Int(time.timeIntervalSince(startedAt))))
 
         if let ping = sample.pingMs, ping >= 0 {
@@ -1057,7 +1114,8 @@ final class StreamSessionReportAccumulator {
                                       trimmedMs: audioTotals.trimmedMs, deviceRestarts: audioTotals.deviceRestarts,
                                       lostPackets: audioTotals.lostPackets, interruptions: audioTotals.interruptions,
                                       missedRenderMs: audioTotals.missedRenderMs, overflowDrops: audioTotals.overflowDrops)
-                : nil
+                : nil,
+            keyboard: keyboard
         )
     }
 
