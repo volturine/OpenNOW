@@ -9293,6 +9293,8 @@ final class NativeStreamTouchView: UIView {
     var onZoomGesture: ((CGFloat, CGSize) -> Void)?
     private static let tapMovementThreshold: CGFloat = 8
     private static let clickReleaseDelay: TimeInterval = 0.045
+    /// Longest two-finger touch that still counts as a right-click tap rather than a pinch.
+    private static let twoFingerTapMaxDuration: TimeInterval = 0.35
 
     private var touchSlots = NativeTouchSlotAllocator<ObjectIdentifier>()
     /// Where each finger landed, for the jitter dead zone and the scroll-scale pivot.
@@ -9306,6 +9308,8 @@ final class NativeStreamTouchView: UIView {
     private var lastPinchDistance: CGFloat = 0
     private var lastPinchCentroid: CGPoint?
     private var pinchActive = false
+    /// Where the two pinch fingers landed and when, until either moves: a two-finger tap.
+    private var twoFingerTapStart: (points: [CGPoint], time: TimeInterval)?
     private var suppressSingleTouchUntilAllEnded = false
 
     override init(frame: CGRect) {
@@ -9375,7 +9379,7 @@ final class NativeStreamTouchView: UIView {
         if nativeTouchEnabled {
             accessibilityHint = "Touch is sent to the game directly."
         } else if inputEnabled {
-            accessibilityHint = "Drag to move the pointer, tap to click, or pinch with two fingers to zoom."
+            accessibilityHint = "Drag to move the pointer, tap to click, tap with two fingers to right-click, or pinch with two fingers to zoom."
         } else {
             accessibilityHint = nil
         }
@@ -9446,7 +9450,9 @@ final class NativeStreamTouchView: UIView {
             if liveTouches.count >= 2 {
                 updatePinch(using: liveTouches)
             } else {
+                let rightClick = isTwoFingerTap(endedAt: event?.timestamp ?? ProcessInfo.processInfo.systemUptime)
                 endPinch(remainingTouches: liveTouches.count)
+                if rightClick, inputEnabled { sendClick(button: 3) }
             }
             return
         }
@@ -9593,13 +9599,27 @@ final class NativeStreamTouchView: UIView {
             y: (points[0].y + points[1].y) / 2
         )
         pinchActive = true
+        twoFingerTapStart = (points, pinchTouches.map(\.timestamp).min() ?? ProcessInfo.processInfo.systemUptime)
         suppressSingleTouchUntilAllEnded = true
+    }
+
+    private func isTwoFingerTap(endedAt time: TimeInterval) -> Bool {
+        guard let start = twoFingerTapStart, pinchTouches.count == 2 else { return false }
+        return Self.isTwoFingerTap(from: start.points, to: pinchTouches.map { $0.location(in: self) },
+                                   duration: time - start.time)
+    }
+
+    /// Both fingers came down, stayed within the tap distance, and lifted quickly.
+    static func isTwoFingerTap(from start: [CGPoint], to end: [CGPoint], duration: TimeInterval) -> Bool {
+        start.count == 2 && end.count == 2 && duration <= twoFingerTapMaxDuration
+            && zip(start, end).allSatisfy { $0.distance(to: $1) <= tapMovementThreshold }
     }
 
     private func updatePinch(using touches: [UITouch]) {
         guard touches.count >= 2 else { return }
         let liveTouchSet = Set(touches)
         if pinchTouches.count != 2 || !pinchTouches.allSatisfy(liveTouchSet.contains) {
+            twoFingerTapStart = nil
             pinchTouches = Array(touches.prefix(2))
             let points = pinchTouches.map { $0.location(in: self) }
             lastPinchDistance = points[0].distance(to: points[1])
@@ -9632,6 +9652,7 @@ final class NativeStreamTouchView: UIView {
     }
 
     private func endPinch(remainingTouches: Int) {
+        twoFingerTapStart = nil
         pinchTouches.removeAll(keepingCapacity: true)
         lastPinchDistance = 0
         lastPinchCentroid = nil
@@ -9645,6 +9666,7 @@ final class NativeStreamTouchView: UIView {
         lastPinchDistance = 0
         lastPinchCentroid = nil
         pinchActive = false
+        twoFingerTapStart = nil
         suppressSingleTouchUntilAllEnded = false
     }
 
@@ -9662,10 +9684,14 @@ final class NativeStreamTouchView: UIView {
     }
 
     private func sendPrimaryClick() {
+        sendClick(button: 1)
+    }
+
+    private func sendClick(button: Int) {
         guard inputEnabled else { return }
-        inputBridge?.sendMouseButton(1, pressed: true)
+        inputBridge?.sendMouseButton(button, pressed: true)
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.clickReleaseDelay) { [weak self] in
-            self?.inputBridge?.sendMouseButton(1, pressed: false)
+            self?.inputBridge?.sendMouseButton(button, pressed: false)
         }
     }
 
