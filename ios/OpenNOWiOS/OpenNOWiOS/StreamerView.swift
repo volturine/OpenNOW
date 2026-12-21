@@ -9605,8 +9605,9 @@ final class NativeStreamTouchView: UIView {
             y: (points[0].y + points[1].y) / 2
         )
         pinchActive = true
-        // Only exactly two fingers can be a right-click tap; a third finger is something else.
-        twoFingerTap = touches.count == 2
+        // Only exactly two fresh fingers can be a right-click tap: not three, and not a new finger
+        // joining one left over from an earlier gesture.
+        twoFingerTap = touches.count == 2 && !suppressSingleTouchUntilAllEnded
             ? (pinchTouches, points, [0, 0], pinchTouches.map(\.timestamp).min() ?? ProcessInfo.processInfo.systemUptime)
             : nil
         suppressSingleTouchUntilAllEnded = true
