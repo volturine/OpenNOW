@@ -9382,6 +9382,7 @@ final class NativeStreamTouchView: UIView {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        inputBridge?.noteStreamSurfaceTouches("began", touches)
         if nativeTouchEnabled {
             becomeFirstResponder()
             dispatchNativeTouch(phase: NativeTouchPhase.down, touches: touches)
@@ -9435,6 +9436,7 @@ final class NativeStreamTouchView: UIView {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        inputBridge?.noteStreamSurfaceTouches("ended", touches)
         if nativeTouchEnabled {
             dispatchNativeTouch(phase: NativeTouchPhase.up, touches: touches)
             return
@@ -9464,6 +9466,7 @@ final class NativeStreamTouchView: UIView {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        inputBridge?.noteStreamSurfaceTouches("cancelled", touches)
         if nativeTouchEnabled {
             dispatchNativeTouch(phase: NativeTouchPhase.cancel, touches: touches)
             return
