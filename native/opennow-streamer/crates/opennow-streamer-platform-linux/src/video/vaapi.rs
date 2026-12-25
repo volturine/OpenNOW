@@ -619,10 +619,7 @@ mod tests {
 
     fn tempfile_fd() -> std::fs::File {
         use std::io::Write;
-        let path = std::env::temp_dir().join(format!(
-            "opennow-dmabuf-size-{}",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("opennow-dmabuf-size-{}", std::process::id()));
         let mut file = std::fs::File::create(&path).unwrap();
         file.write_all(&[0u8; 4096]).unwrap();
         file.sync_all().unwrap();

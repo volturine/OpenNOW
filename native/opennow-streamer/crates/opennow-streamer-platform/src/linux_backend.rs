@@ -623,9 +623,15 @@ fn h264_capability(
         platform: "linux",
         codecs: vec![
             CodecCapability {
-                max_decode_dimensions: decoder.max_decode_dimensions.filter(|_| h264_available).map(
-                    |[width, height]| opennow_streamer_protocol::DecodeDimensions { width, height },
-                ),
+                max_decode_dimensions: decoder
+                    .max_decode_dimensions
+                    .filter(|_| h264_available)
+                    .map(
+                        |[width, height]| opennow_streamer_protocol::DecodeDimensions {
+                            width,
+                            height,
+                        },
+                    ),
                 hdr_supported: None,
                 hdr_color_qualities: None,
                 color_qualities: None,
@@ -1011,7 +1017,9 @@ mod tests {
     #[test]
     fn vaapi_h264_reports_the_probed_decode_limit() {
         let mut capabilities = snapshot(false, false, false, true, vec!["x11"]);
-        capabilities.decoders.retain(|decoder| decoder.name != "vaapi-h264");
+        capabilities
+            .decoders
+            .retain(|decoder| decoder.name != "vaapi-h264");
         capabilities.decoders.push(BackendCapability {
             max_decode_dimensions: Some([2048, 1152]),
             ..capability("vaapi-h264", true)

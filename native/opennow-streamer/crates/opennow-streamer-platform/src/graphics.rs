@@ -450,7 +450,10 @@ impl GraphicsFrameToken {
         if self.epoch != scene.epoch {
             return Err(GraphicsRuntimeError::StaleFrame);
         }
-        if scene.context.is_none_or(|context| context.api != GraphicsApi::OpenGl) {
+        if scene
+            .context
+            .is_none_or(|context| context.api != GraphicsApi::OpenGl)
+        {
             return Err(GraphicsRuntimeError::SceneGraphInactive);
         }
         self.frame.nv12_dmabuf().ok_or_else(|| {

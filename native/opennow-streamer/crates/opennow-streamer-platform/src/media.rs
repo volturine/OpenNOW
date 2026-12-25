@@ -3647,7 +3647,9 @@ fn run_embedded_linux_monitor(
                             } else {
                                 backend_label
                             };
-                            let _ = shared.feedback.send(MediaFeedback::PlaybackStarted { backend });
+                            let _ = shared
+                                .feedback
+                                .send(MediaFeedback::PlaybackStarted { backend });
                         }
                         Ok(_) => {}
                         Err(message) => {

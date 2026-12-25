@@ -10,8 +10,8 @@ use ash::vk::{self, Handle};
 mod sand;
 
 use crate::{
-    DecodedVideoFrame, DmaBufFrame, DmaBufObject, DmaBufPlane, Error, FramePlane, PixelFormat, Result, Subsystem,
-    VulkanVideoFrame,
+    DecodedVideoFrame, DmaBufFrame, DmaBufObject, DmaBufPlane, Error, FramePlane, PixelFormat,
+    Result, Subsystem, VulkanVideoFrame,
 };
 
 const DRM_FORMAT_NV12: u32 = u32::from_le_bytes(*b"NV12");
@@ -278,7 +278,9 @@ impl LinuxGpuFrameProducer {
 }
 
 impl LinuxGpuFrame {
-    pub fn nv12_dmabuf(&self) -> Option<([DmaBufObject; 2], [DmaBufPlane; 2], crate::StreamFormat)> {
+    pub fn nv12_dmabuf(
+        &self,
+    ) -> Option<([DmaBufObject; 2], [DmaBufPlane; 2], crate::StreamFormat)> {
         let format = self.frame.format;
         if format.pixel_format != PixelFormat::Nv12
             || format.color_transfer != crate::ColorTransfer::Sdr
