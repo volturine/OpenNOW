@@ -386,6 +386,9 @@ termination with `source: "cloudmatch-http"`, `httpStatus: 404`, `sessionId`, an
 and native transport closure are not terminal evidence. Recovery first polls the exact
 seat before claiming it. `session.poll` with `recoveryMode: true` does not broadcast a
 session change while the recovery owner is deciding whether to claim.
+Its first attempt is limited to five seconds, because a pooled connection that the
+network change silently broke never answers; the retry opens a new connection and keeps
+the ordinary 20-second limit. Ordinary polls keep that limit for every attempt.
 
 Negotiated profiles retain normalized `bitDepth` (8 or 10), CloudMatch `chromaFormat`
 (0 or 1), and per-component `*Source` fields. `request`, `finalized`, `server`, and
