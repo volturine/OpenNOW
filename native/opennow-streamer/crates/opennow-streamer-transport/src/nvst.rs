@@ -11689,9 +11689,13 @@ mod tests {
             .map(|pair| pair[1].duration_since(pair[0]))
             .collect();
         gaps.sort();
-        // A stall while recording one attempt shortens the gap after it, so check the median.
+        // A stall while recording one attempt shortens the gap after it, so check the median gap and
+        // the overall rate instead of every gap.
+        let shortest = PING_INTERVAL_BEFORE_CONNECTION - CONTROL_RECEIVE_POLL_INTERVAL;
+        let elapsed: Duration = gaps.iter().sum();
         assert!(
-            gaps[gaps.len() / 2] >= PING_INTERVAL_BEFORE_CONNECTION - CONTROL_RECEIVE_POLL_INTERVAL,
+            gaps[gaps.len() / 2] >= shortest
+                && shortest * gaps.len() as u32 <= elapsed + PING_INTERVAL_BEFORE_CONNECTION,
             "attempts were sent too often: {gaps:?}"
         );
     }
