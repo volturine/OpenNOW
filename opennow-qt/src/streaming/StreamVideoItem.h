@@ -46,6 +46,7 @@ class StreamVideoItem : public QQuickItem
                    NOTIFY relativeMouseChanged)
     Q_PROPERTY(bool macPointerLockEnabled READ macPointerLockEnabled WRITE setMacPointerLockEnabled
                    NOTIFY macPointerLockEnabledChanged)
+    Q_PROPERTY(qreal hostDisplayScale MEMBER m_hostDisplayScale)
     Q_PROPERTY(QVariantMap shortcutBindings READ shortcutBindings WRITE setShortcutBindings
                    NOTIFY shortcutBindingsChanged)
     Q_PROPERTY(bool frameGeneration READ frameGeneration WRITE setFrameGeneration
@@ -252,6 +253,8 @@ private:
     QHash<quint32, PressedKey> m_pressedKeys;
     QSet<quint32> m_pressedShortcuts;
     QSet<quint8> m_pressedMouseButtons;
+    // The subset Qt pressed on the host; raw input owns the others.
+    QSet<quint8> m_submittedMouseButtons;
     QPointF m_lastMousePosition;
     std::unique_ptr<class WaylandPointerCapture> m_waylandPointer;
     std::unique_ptr<class MacPointerCapture> m_macPointer;
@@ -285,6 +288,7 @@ private:
     bool m_captureActive = false;
     bool m_relativeMouse = false;
     bool m_macPointerLockEnabled = true;
+    qreal m_hostDisplayScale = 0; // Unknown: the window's own scale.
     bool m_rawInputActive = false;
     bool m_cursorConfined = false;
     bool m_nativeWindowMoveLoop = false;
