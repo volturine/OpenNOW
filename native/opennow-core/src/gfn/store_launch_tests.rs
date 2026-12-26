@@ -699,6 +699,7 @@ fn store_launch_preserves_the_active_seat_guard() {
     service
         .cloudmatch
         .seed_owned_session(json!({"sessionId":"owned-seat","status":3}));
+    let service = std::sync::Arc::new(service);
     let result = service.create_session(
         &json!({"appId":"12345","variantId":"12345","catalogAppId":"platform-steam",
             "storeLaunch":true,

@@ -14,6 +14,9 @@ struct Scenario {
     variant_status: &'static str,
     /// Hold the connections and membership replies until both requests have arrived.
     overlap: bool,
+    /// Leave the membership request unanswered until the client gives up.
+    silent_membership: bool,
+    link_required: bool,
     connections_status: u16,
     subscription_status: u16,
 }
@@ -24,6 +27,8 @@ const PAID: Scenario = Scenario {
     ownership: "MANUAL",
     variant_status: "AVAILABLE",
     overlap: true,
+    silent_membership: false,
+    link_required: false,
     connections_status: 200,
     subscription_status: 200,
 };
@@ -32,6 +37,8 @@ const PAID: Scenario = Scenario {
 struct Upstream {
     requests: Mutex<Vec<&'static str>>,
     arrived: Condvar,
+    /// Whether a read was still running when the inspection returned.
+    read_left_running: std::sync::atomic::AtomicBool,
 }
 
 impl Upstream {
@@ -68,7 +75,7 @@ impl Upstream {
                 "definitions",
                 200,
                 json!({"data":{"appStoreDefinitions":[{"store":"STEAM","label":"Steam","features":[],
-                    "accountLinkingMetadata":{"isRequired":false}}]}}),
+                    "accountLinkingMetadata":{"isRequired":scenario.link_required}}]}}),
             )
         } else if request.contains("genreDefinitions") {
             ("definitions", 200, json!({"data":{"genreDefinitions":[]}}))
@@ -103,6 +110,9 @@ impl Upstream {
             if name == "connections" {
                 held();
             }
+        }
+        if scenario.silent_membership && name == "subscription" {
+            std::thread::sleep(WAIT);
         }
         (status, body)
     }
@@ -167,6 +177,11 @@ fn inspect(
     let result = crate::requests::scope(token, || {
         service.catalog_launch_inspect(&json!({"appId":"game","variantId":"123"}), &json!({}))
     });
+    // A read on its own thread keeps the service alive.
+    let running = Arc::strong_count(&service) > 1;
+    upstream
+        .read_left_running
+        .store(running, std::sync::atomic::Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(path);
     (result, upstream)
 }
@@ -267,4 +282,35 @@ fn overlapping_reads_are_fenced_by_account_changes_and_cancellation() {
     let cancel = move |_: &GfnService| requests.cancel("inspect");
     let error = inspect(PAID, cancel, permit.token.clone()).0.unwrap_err();
     assert_eq!(error.code, "cancelled");
+}
+
+#[test]
+fn a_store_account_that_settles_the_launch_does_not_wait_for_the_membership() {
+    let unlinked = Scenario {
+        silent_membership: true,
+        link_required: true,
+        ..PAID
+    };
+    let failed = Scenario {
+        silent_membership: true,
+        connections_status: 500,
+        ..PAID
+    };
+    for (scenario, expected) in [
+        (unlinked, Ok("link_required")),
+        (failed, Err("upstream_error")),
+    ] {
+        let (result, upstream) = inspect(scenario, |_| {}, Default::default());
+        assert_eq!(upstream.count("subscription"), 1);
+        assert!(
+            upstream
+                .read_left_running
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "{expected:?} waited for the membership"
+        );
+        match expected {
+            Ok(status) => assert_eq!(result.unwrap()["decision"]["status"], status),
+            Err(code) => assert_eq!(result.unwrap_err().code, code),
+        }
+    }
 }
