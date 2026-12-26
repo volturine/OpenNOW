@@ -258,6 +258,14 @@ QtObject {
         return notice
     }
     signal libraryRefreshFinished(bool complete, string message)
+    // Every replacement of catalogGames recalculates and redraws the open library, so a first
+    // load shows its first page at once and later pages together, at most once per interval.
+    property bool catalogPublishPending: false
+    property var catalogStagedScope: null
+    property Timer catalogPublishTimer: Timer {
+        interval: 1000
+        onTriggered: root.publishPendingCatalog()
+    }
     property Timer libraryPageTimer: Timer {
         interval: 1
         onTriggered: root.requestLibraryPage()
@@ -278,6 +286,7 @@ QtObject {
     onReadyChanged: {
         if (!ready) {
             resetCloudActions()
+            publishPendingCatalog()
             cancelCatalogRequest()
             cancelDetailRequest()
             catalogNextCursor = ""
@@ -487,8 +496,10 @@ QtObject {
             return
         }
         libraryPageTimer.stop()
+        discardPendingCatalog()
         catalogTraversalId = String(Date.now()) + ":" + String(Math.random())
         catalogStaged = []
+        catalogStagedScope = authScope
         catalogSeenCursors = Object.create(null)
         catalogStagedBytes = 0
         catalogNextCursor = ""
@@ -536,8 +547,33 @@ QtObject {
         reloadStoreForSession()
     }
 
+    function publishPartialCatalog() {
+        if (catalogPublishTimer.running) {
+            catalogPublishPending = true
+            return
+        }
+        catalogPublishPending = false
+        catalogGames = catalogStaged
+        catalogPublishTimer.start()
+    }
+
+    // Shows the received games that are still waiting. The reload after an account change can
+    // be queued, so games loaded for the previous account are dropped here as well.
+    function publishPendingCatalog() {
+        catalogPublishTimer.stop()
+        if (!catalogPublishPending) return
+        if (acceptsScope(catalogStagedScope)) publishPartialCatalog()
+        else catalogPublishPending = false
+    }
+
+    function discardPendingCatalog() {
+        catalogPublishTimer.stop()
+        catalogPublishPending = false
+    }
+
     function cancelCatalogRequest() {
         libraryPageTimer.stop()
+        discardPendingCatalog()
         const previous = catalogRequestId
         catalogRequestId = ""
         if (previous !== "") coreClient.cancel(previous)
@@ -548,6 +584,7 @@ QtObject {
         selectedLaunchDecision = ({status:"metadata_unconfirmed", message:""})
         ownershipConfirmation = null
         launchContextInvalidated()
+        publishPendingCatalog()
         cancelCatalogRequest()
         catalogState = "idle"
         refreshCatalog("")
@@ -947,8 +984,8 @@ QtObject {
         if (catalogNextCursor) seen[catalogNextCursor] = true
         catalogSeenCursors = seen
         catalogTotalCount = result.totalCount === null ? next.length : Number(result.totalCount || next.length)
-        if (!catalogComplete) catalogGames = next
         if (!result.hasNextPage) {
+            discardPendingCatalog()
             catalogGames = next
             catalogComplete = true
             catalogLastCompleteAt = Date.now()
@@ -956,9 +993,12 @@ QtObject {
             catalogError = ""
             if (!selectedGame && next.length) selectedGame = next[0]
             libraryRefreshFinished(true, "")
-        } else if (Date.now() - catalogSliceStarted >= 30000) {
-            failCatalog(qsTr("Library refresh paused. Continue to load the remaining games."))
-        } else libraryPageTimer.restart()
+        } else {
+            if (!catalogComplete) publishPartialCatalog()
+            if (Date.now() - catalogSliceStarted >= 30000)
+                failCatalog(qsTr("Library refresh paused. Continue to load the remaining games."))
+            else libraryPageTimer.restart()
+        }
     }
 
     function acceptStorePresentation(result) {
@@ -975,6 +1015,7 @@ QtObject {
 
     function failCatalog(message, code) {
         libraryPageTimer.stop()
+        publishPendingCatalog()
         if (code === "catalog_changed" || code === "stale_account") catalogNextCursor = ""
         root.catalogState = catalogGames.length ? "partial" : "error"
         root.catalogError = message
