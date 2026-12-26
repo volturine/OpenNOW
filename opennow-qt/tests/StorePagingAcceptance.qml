@@ -473,6 +473,8 @@ QtObject {
             && resized.width === retina.width && resized.height === retina.height,
             "posters did not account for Retina pixels or re-decoded during a small resize")
 
+        runDeepScroll(screen)
+
         // An account switch cancels both channels, and late results cannot leak.
         ShellStore.retryStore()
         const oldAccount = ShellStore.storeRequestId
@@ -500,6 +502,38 @@ QtObject {
         check(status.text.indexOf("24") >= 0 && retry.visible, "partial-error feedback is not actionable")
         runArtworkEviction(screen)
         return true
+    }
+
+    // Appended pages leave a deep scroll alone. A replacement drops every
+    // loaded row and moves the viewport, so the core must send it deliberately.
+    function runDeepScroll(screen) {
+        const viewport = namedChild(screen, "storeViewport")
+        function respond(start, replace) {
+            const games = []
+            for (let i = 0; i < 40; ++i) games.push(game("deep-" + (start + i)))
+            client.responseReceived(ShellStore.storeRequestId, Object.assign(page(games, "deep-" + (start + 40), true),
+                {source:"store-local", cacheComplete:false, replace:replace}))
+            namedChild(screen, "storeShelf-results0").parent.forceLayout()
+        }
+        ShellStore.refreshStore("", true)
+        respond(0, false)
+        for (let at = 40; at < 240; at += 40) {
+            ShellStore.requestStorePage()
+            respond(at, false)
+        }
+        viewport.contentY = viewport.contentHeight - viewport.height
+        const deep = viewport.contentY
+        ShellStore.requestStorePage()
+        respond(240, false)
+        check(deep > viewport.height && viewport.contentY === deep && ShellStore.storeGames.length === 280,
+            "an appended page moved a deep scroll from " + deep + " to " + viewport.contentY)
+        ShellStore.requestStorePage()
+        respond(0, true)
+        viewport.returnToBounds()
+        console.info("Store replacement moved the viewport from", deep, "to", viewport.contentY,
+            "and left", ShellStore.storeGames.length, "of 280 games")
+        check(ShellStore.storeGames.length === 40 && viewport.contentY < deep / 2,
+            "a replacement kept the old scroll position")
     }
 
     function runArtworkEviction(screen) {
