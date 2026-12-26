@@ -13,6 +13,7 @@ Item {
     property int step: 1
     property int trailingWidth: 0
     property string suffix: "%"
+    property alias valueText: slider.valueText
     readonly property alias control: slider.control
     signal committed(int value)
     width: parent ? parent.width : 0

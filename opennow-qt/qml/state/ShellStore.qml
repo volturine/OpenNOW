@@ -1323,6 +1323,14 @@ QtObject {
         return settingsOwner.canonicalFpsValues()
     }
 
+    readonly property alias bitrateStops: settingsOwner.bitrateStops
+    function bitratePosition(mbps) {
+        return settingsOwner.bitratePosition(mbps)
+    }
+    function bitrateAtPosition(position, savedMbps) {
+        return settingsOwner.bitrateAtPosition(position, savedMbps)
+    }
+
     function bitrateChoiceValues() {
         return settingsOwner.bitrateChoiceValues()
     }

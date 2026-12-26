@@ -99,10 +99,8 @@ Column {
     }
     component BitrateSlider: Row {
         id: control
-        property alias from: slider.from
-        property alias to: slider.to
-        property alias stepSize: slider.stepSize
-        property alias value: slider.value
+        property real value: 75
+        readonly property real shownValue: ShellStore.bitrateAtPosition(slider.value, value)
         property real trackWidth: DesktopTokens.px(220)
         property string suffix: ""
         property string accessibleName: ""
@@ -112,8 +110,11 @@ Column {
             id: slider
             width: control.trackWidth; height: DesktopTokens.px(28)
             leftPadding: 0; rightPadding: 0
+            from: 0; to: ShellStore.bitrateStops.length - 1; stepSize: 1
+            value: ShellStore.bitratePosition(control.value)
             Accessible.name: control.accessibleName
-            onMoved: control.moved(value)
+            Accessible.description: control.shownValue + control.suffix
+            onMoved: control.moved(control.shownValue)
             background: Rectangle {
                 anchors.verticalCenter: parent.verticalCenter; width: parent.width
                 height: DesktopTokens.px(4); radius: height / 2; color: DesktopTokens.raisedStrong
@@ -127,7 +128,7 @@ Column {
         }
         Text {
             width: DesktopTokens.px(72); height: DesktopTokens.px(28)
-            text: (Math.round(slider.value * 100) / 100) + control.suffix
+            text: control.shownValue + control.suffix
             color: Theme.label; font.family: Theme.monoFont; font.pixelSize: DesktopTokens.px(14); font.weight: Font.Bold
             verticalAlignment: Text.AlignVCenter; horizontalAlignment: Text.AlignRight
         }
@@ -227,9 +228,9 @@ Column {
                         BitrateSlider {
                             objectName: "onboardingBitrate"; accessibleName: qsTr("Bitrate")
                             trackWidth: Math.min(DesktopTokens.px(220), Math.max(DesktopTokens.px(100), bitrateRow.width - DesktopTokens.px(470)))
-                            from: 0.22; to: 200; stepSize: 0.01; suffix: qsTr(" Mbps")
+                            suffix: qsTr(" Mbps")
                             value: Number(root.settings.maxBitrateMbps ?? 75)
-                            onMoved: value => root.store.setOnboardingSetting("maxBitrateMbps", Math.round(value * 100) / 100)
+                            onMoved: value => root.store.setOnboardingSetting("maxBitrateMbps", value)
                         }
                     }
                 }

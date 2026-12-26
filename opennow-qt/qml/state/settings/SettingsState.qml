@@ -1047,6 +1047,28 @@ QtObject {
         return [0.22, 1, 5, 10, 25, 50, 75, 100, 150, 200]
     }
 
+    // The desktop bitrate sliders' notches, in Mbps: 1 apart up to 20, 5 up to 100, 10 up to 200.
+    readonly property var bitrateStops: {
+        const stops = []
+        for (let mbps = 1; mbps <= 200; mbps += mbps < 20 ? 1 : mbps < 100 ? 5 : 10)
+            stops.push(mbps)
+        return stops
+    }
+
+    // Where a bitrate sits on the notches. One saved between two notches lands between them.
+    function bitratePosition(mbps) {
+        const next = bitrateStops.findIndex(stop => stop >= mbps)
+        if (next <= 0)
+            return next === 0 ? 0 : bitrateStops.length - 1
+        const below = bitrateStops[next - 1]
+        return next - 1 + (mbps - below) / (bitrateStops[next] - below)
+    }
+
+    // The bitrate at a slider position: the saved one while the slider rests on it, else a notch.
+    function bitrateAtPosition(position, savedMbps) {
+        return position === bitratePosition(savedMbps) ? savedMbps : bitrateStops[Math.round(position)]
+    }
+
     function presetFpsForResolution(width, height) {
         if (width === 1920 && (height === 1080 || height === 1200))
             return [30, 60, 120, 240, 360]

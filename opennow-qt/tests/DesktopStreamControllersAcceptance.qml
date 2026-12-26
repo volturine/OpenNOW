@@ -329,7 +329,7 @@ QtObject {
         },
         function() {
             const page = need("streamSettingsPage")
-            if (page.draftBitrate !== 74) return false
+            if (page.draftBitrate !== 70) return false
             check(page.currentBitrate === 75, "the draft is not saved")
             check(need("streamQualityApply").enabled, "a changed draft can be applied")
             need("streamQualityReset").clicked()

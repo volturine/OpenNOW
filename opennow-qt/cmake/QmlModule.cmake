@@ -332,6 +332,7 @@ qt_add_qml_module(opennow-qt
         qml/desktop/settings/controls/DesktopSettingsRow.qml
         qml/desktop/settings/controls/DesktopSettingsSection.qml
         qml/desktop/settings/controls/DesktopSettingsSegmented.qml
+        qml/desktop/settings/controls/DesktopSettingsBitrateSlider.qml
         qml/desktop/settings/controls/DesktopSettingsSlider.qml
         qml/desktop/settings/controls/DesktopSettingsStepper.qml
         qml/desktop/settings/controls/DesktopSettingsToggle.qml

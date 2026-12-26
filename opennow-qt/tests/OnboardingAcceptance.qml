@@ -83,6 +83,15 @@ QtObject {
         fineTune.expansionRequested()
         const bitrate = find(screen, "onboardingBitrate")
         check(bitrate, "bitrate control missing")
+        const stops = ShellStore.bitrateStops
+        check(stops[0] === 1 && stops[stops.length - 1] === 200 && stops.every(Number.isInteger)
+            && stops.indexOf(20) === 19 && stops[20] === 25 && stops.indexOf(110) === stops.indexOf(100) + 1,
+            "bitrate notches are not whole numbers that grow with the bitrate")
+        check(stops.every((stop, index) => ShellStore.bitrateAtPosition(index, 13.81) === stop),
+            "a bitrate notch does not give its own value")
+        check(ShellStore.bitrateAtPosition(ShellStore.bitratePosition(13.81), 13.81) === 13.81,
+            "an untouched slider changed a saved fractional bitrate")
+        check(bitrate.shownValue === 75, "bitrate slider does not show the saved value")
         bitrate.moved(85)
         check(ShellStore.onboardingSettings.maxBitrateMbps === 85, "bitrate did not update its real key")
         check(ShellStore.settingsOwnerState.capabilitiesActive === true,

@@ -205,10 +205,10 @@ FocusScope {
                 DesktopStreamTuneSlider {
                     objectName: "streamBitrateSlider"
                     title: qsTr("Maximum bitrate")
-                    minimum: 1; maximum: 200
-                    suffix: " Mbps"
-                    value: root.draftBitrate
-                    onCommitted: value => root.draftBitrate = value
+                    maximum: ShellStore.bitrateStops.length - 1
+                    value: ShellStore.bitratePosition(root.draftBitrate)
+                    valueText: ShellStore.bitrateAtPosition(control.value, root.draftBitrate) + " Mbps"
+                    onCommitted: position => root.draftBitrate = ShellStore.bitrateAtPosition(position, root.draftBitrate)
                 }
                 DesktopStreamChoiceRow {
                     objectName: "streamCodecChoice"
