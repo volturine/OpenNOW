@@ -62,7 +62,7 @@ budgets and emits `true` again.
 Composition output retains one pending latest state per session and retries a full
 bounded event queue without blocking media or input. `startId` identifies the accepted
 start command so Qt can reject callbacks from a previous session. Native bitmap
-notifications must contain at least their eight-byte header; dedicated cursor-channel
+notifications must contain at least their six-byte ID and image length; dedicated cursor-channel
 messages must have a supported normalized type and complete MIME/image/optional-position
 framing before they can trigger handoff or be forwarded as a shape.
 
@@ -116,7 +116,10 @@ reconnects; the `0x0308` value (1 or 3) made no difference.
 | image | image length | BMP file, 32-bit with alpha |
 | position x, y | u16 LE each | optional, normalized to the video |
 | visibility | u8 | `ff` without a position |
-| image scale | u16 LE | percent |
+| image scale | u16 LE | percent; only with an image |
+
+By this layout an image shown again without a position is only 6 or 7 bytes (inferred, not yet
+captured; with a position it is 11). Ignoring it would leave the previous pointer on screen.
 
 `NvstCursorBitmaps` turns this into the cursor-channel message Qt already reads and keeps the
 images of the session, up to 8 MiB. An image it cannot use becomes an arrow, because the video
