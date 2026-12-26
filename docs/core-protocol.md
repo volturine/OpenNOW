@@ -86,6 +86,9 @@ Store-link requirements use the store definitions and fresh account state.
 Recorded store-subscription IDs must match the account's active subscriptions.
 App playability, variant readiness, patch metadata, and membership restrictions
 remain independent checks. Unknown metadata is not a positive authorization.
+An inspection reads the game first. When that game is owned, ready, and needs a paid
+membership, the store accounts and the membership are then read side by side; otherwise
+only the reads the decision needs are sent. A store-account error takes precedence.
 
 `catalog.launch.store.inspect({store?})` resolves the platform-client apps for the
 current streaming region with a `PLATFORM_CLIENT` type filter and returns

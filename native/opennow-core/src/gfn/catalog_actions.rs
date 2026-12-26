@@ -390,24 +390,7 @@ impl GfnService {
             return self.store_launch_inspect(params, Some((&app_id, &variant_id)), settings);
         }
         let mut result = self.catalog_game(&json!({"appId":app_id}), settings)?;
-        let access = if selected_variant(&result["game"], &variant_id).is_some_and(|variant| {
-            matches!(
-                variant["libraryStatus"].as_str(),
-                Some("MANUAL" | "PLATFORM_SYNC")
-            )
-        }) {
-            let access = self.account_connections(settings)?;
-            if access["scope"] != result["scope"] {
-                return Err(ServiceError {
-                    code: "stale_account",
-                    message: "The store account changed.".into(),
-                });
-            }
-            access
-        } else {
-            Value::Null
-        };
-        let decision = launch_decision(&result["game"], &app_id, &variant_id, &access, || {
+        let read_subscription = || {
             let subscription = self.subscription(settings)?;
             if subscription["scope"] != result["scope"] {
                 return Err(ServiceError {
@@ -416,6 +399,38 @@ impl GfnService {
                 });
             }
             Ok(subscription["subscription"].clone())
+        };
+        let game = &result["game"];
+        let owned = selected_variant(game, &variant_id).filter(|variant| {
+            matches!(
+                variant["libraryStatus"].as_str(),
+                Some("MANUAL" | "PLATFORM_SYNC")
+            )
+        });
+        // The game decides which of the other two answers the decision needs. Fetch them side by
+        // side when it needs both.
+        let needs_both = owned.is_some_and(|variant| {
+            requires_paid_membership(game)
+                && readiness_decision(game, variant, PlayabilityMetadata::Required).is_none()
+        });
+        let request = crate::requests::current();
+        let (access, subscription) = std::thread::scope(|threads| {
+            let subscription = needs_both
+                .then(|| threads.spawn(|| crate::requests::scope(request, read_subscription)));
+            let access = owned.map(|_| self.account_connections(settings));
+            let subscription =
+                subscription.map(|worker| worker.join().expect("membership worker panicked"));
+            (access.transpose(), subscription)
+        });
+        let access = access?.unwrap_or(Value::Null);
+        if owned.is_some() && access["scope"] != result["scope"] {
+            return Err(ServiceError {
+                code: "stale_account",
+                message: "The store account changed.".into(),
+            });
+        }
+        let decision = launch_decision(game, &app_id, &variant_id, &access, || {
+            subscription.unwrap_or_else(read_subscription)
         })?;
         result["decision"] = serde_json::to_value(decision).expect("launch decision serializable");
         result["appId"] = json!(app_id);

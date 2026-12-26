@@ -34,6 +34,8 @@ mod auth_restore_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod launch_inspect_tests;
+#[cfg(test)]
 mod routing_tests;
 #[cfg(test)]
 mod store_launch_tests;
