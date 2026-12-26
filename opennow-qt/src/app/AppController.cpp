@@ -49,15 +49,14 @@ int AppController::screenDpi(QWindow *window) const
         return 96;
 
     const qreal dpr = std::max<qreal>(1.0, screen->devicePixelRatio());
-#ifdef Q_OS_WIN
-    // The host scales its desktop and pointer from this value, so report the scale chosen in
-    // Windows. A dense panel used at 100% would otherwise get a double-size pointer.
+#ifndef Q_OS_MACOS
+    // The host scales its desktop and pointer from this value, so report the scale chosen on
+    // this desktop. A dense panel used at 100% would otherwise get a double-size pointer.
     return qRound(96.0 * dpr);
 #else
     // Native pixels / panel mm.
     // size() is logical points; × devicePixelRatio → framebuffer pixels.
     // Fixes Mac Retina where physicalDotsPerInch() alone under-reports (~128 vs ~255).
-    // Linux: same formula when EDID physicalSize is present.
     const QSizeF logical = screen->size();
     const QSizeF mm = screen->physicalSize();
     if (logical.width() > 0.0 && logical.height() > 0.0
