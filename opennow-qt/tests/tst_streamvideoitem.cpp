@@ -4391,7 +4391,10 @@ private slots:
         QCOMPARE(item.m_pressedMouseButtons.size(), 2);
         QCOMPARE(buttons.size(), raw ? 0 : 2);
         item.setRelativeMouse(!relative);
-        QCOMPARE(item.m_pendingRelativeMouse, std::optional<bool>(!relative));
+        // A hidden pointer starts relative motion at once; a visible one waits for the release.
+        QVERIFY(item.relativeMouse());
+        QCOMPARE(item.m_pressedMouseButtons.size(), 2);
+        QCOMPARE(buttons.size(), raw ? 0 : 2);
         item.m_captureActive = false;
         for (const auto button : {Qt::LeftButton, Qt::RightButton}) {
             QMouseEvent release(QEvent::MouseButtonRelease, position, position,
@@ -4445,6 +4448,57 @@ private slots:
         QVERIFY(item.relativeMouse());
         QVERIFY(item.m_pressedMouseButtons.isEmpty());
         QVERIFY(!item.m_pendingRelativeMouse.has_value());
+    }
+
+    void hidingThePointerDuringADragTurnsTheCameraPastTheScreenEdge()
+    {
+        static bool rawRelative;
+        static QList<QPair<quint8, bool>> buttons;
+        rawRelative = false;
+        buttons.clear();
+        auto api = CursorSession::api();
+        api.setCaptureActive = [](const OpenNowStreamer *, bool active, bool relative,
+                                  std::uintptr_t, bool *raw) {
+            *raw = rawRelative = active && relative;
+            return OPENNOW_STREAMER_OK;
+        };
+        api.submitMouseButton = [](const OpenNowStreamer *, std::uint8_t button, bool pressed) {
+            buttons.append({button, pressed});
+            return OPENNOW_STREAMER_OK;
+        };
+        CursorSession session(api);
+        QVERIFY(session.start());
+        StreamVideoItem item(std::make_unique<MacPointerCapture>(), false, session.window.contentItem());
+        item.setRenderCallback({});
+        item.setSize(session.window.size());
+        item.forceActiveFocus();
+        QTRY_VERIFY(item.captureActive());
+        session.composition(false);
+        QTRY_VERIFY(!item.m_serverCursorComposited);
+        item.applyRemoteCursor(QByteArray::fromHex("0001"));
+        QVERIFY(!item.relativeMouse());
+        const QPointF position(item.width() / 2, item.height() / 2);
+        QMouseEvent press(QEvent::MouseButtonPress, position, position,
+                          Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+        item.mousePressEvent(&press);
+        QCOMPARE(buttons, (QList<QPair<quint8, bool>>{{3, true}}));
+
+        item.applyRemoteCursor(QByteArray::fromHex("0000"));
+        QVERIFY(item.relativeMouse());
+        QVERIFY(rawRelative);
+        QCOMPARE(item.cursor().shape(), Qt::BlankCursor);
+        // The button stays down on the host while raw input takes over the motion.
+        QCOMPARE(buttons.size(), 1);
+
+        QMouseEvent release(QEvent::MouseButtonRelease, position, position,
+                            Qt::RightButton, Qt::NoButton, Qt::NoModifier);
+        item.mouseReleaseEvent(&release);
+        QCOMPARE(buttons, (QList<QPair<quint8, bool>>{{3, true}, {3, false}}));
+        item.applyRemoteCursor(QByteArray::fromHex("0001"));
+        QVERIFY(!item.relativeMouse());
+        QVERIFY(!rawRelative);
+        QCOMPARE(item.cursor().shape(), Qt::ArrowCursor);
+        QCOMPARE(buttons.size(), 2);
     }
 
     void visibleCursorUpdatesStayHiddenUntilRelativeButtonRelease()
@@ -4502,8 +4556,8 @@ private slots:
         QCOMPARE(item.cursor().shape(), Qt::IBeamCursor);
         item.m_pressedMouseButtons.insert(1);
         item.applyRemoteCursor(QByteArray::fromHex("0000"));
-        QVERIFY(!item.relativeMouse());
-        QCOMPARE(item.cursor().shape(), Qt::IBeamCursor);
+        QVERIFY(item.relativeMouse());
+        QCOMPARE(item.cursor().shape(), Qt::BlankCursor);
         item.releaseInput();
         QVERIFY(item.relativeMouse());
         QCOMPARE(item.cursor().shape(), Qt::ArrowCursor);
@@ -4563,6 +4617,42 @@ private slots:
         item.setRelativeMouse(true);
         item.setRelativeMouse(false);
         QCOMPARE(item.cursor().shape(), Qt::ArrowCursor);
+    }
+
+    void bitmapCursorKeepsItsResolutionAtTheSessionDisplayScale()
+    {
+        QPixmap image(64, 64);
+        image.fill(Qt::red);
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(image.save(&buffer, "PNG"));
+        const auto encoded = png.toBase64();
+        auto message = QByteArray::fromHex("0100141e09") + "image/png";
+        message.append(char(encoded.size() & 0xff));
+        message.append(char(encoded.size() >> 8));
+        message += encoded;
+
+        StreamVideoItem item;
+        item.m_usesMacPointerCapture = true;
+        item.setProperty("hostDisplayScale", 2.0);
+        item.applyRemoteCursor(message);
+        QCOMPARE(item.m_remoteCursor.shape(), Qt::BitmapCursor);
+        QCOMPARE(item.m_remoteCursor.pixmap().size(), QSize(64, 64));
+        QCOMPARE(item.m_remoteCursor.pixmap().deviceIndependentSize(), QSizeF(32, 32));
+        QCOMPARE(item.m_remoteCursor.hotSpot(), QPoint(10, 15));
+
+        item.setProperty("hostDisplayScale", 1.5);
+        item.applyRemoteCursor(message);
+        QCOMPARE(item.m_remoteCursor.pixmap().size(), QSize(86, 86));
+        QCOMPARE(item.m_remoteCursor.pixmap().deviceIndependentSize(), QSizeF(43, 43));
+
+        // Windows and X11 take the host's physical pixels unchanged.
+        if (WaylandPointerCapture::isWayland()) return;
+        item.m_usesMacPointerCapture = false;
+        item.applyRemoteCursor(message);
+        QCOMPARE(item.m_remoteCursor.pixmap().deviceIndependentSize(), QSizeF(64, 64));
+        QCOMPARE(item.m_remoteCursor.hotSpot(), QPoint(20, 30));
     }
 
     void directVideoPreservesPixelsClippingOpacityAndOverlays()

@@ -2160,7 +2160,7 @@ fn monitor_display_data(hdr: bool, settings: &Value) -> Value {
 }
 
 /// DPI for `clientRequestMonitorSettings` (remote Windows UI scale).
-/// Prefer the client-reported physical screen DPI; fall back to 96×DPR.
+/// Prefer the desktop scale the client reports as DPI; fall back to 96×DPR.
 fn monitor_request_dpi(params: &Value, settings: &Value) -> i64 {
     for key in ["screenDpi", "displayDpi"] {
         for source in [params, settings] {
