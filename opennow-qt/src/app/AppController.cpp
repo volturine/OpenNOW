@@ -2,7 +2,6 @@
 #include "media/MediaPaths.h"
 
 #include <algorithm>
-#include <cmath>
 #include <QCoreApplication>
 #include <QClipboard>
 #include <QDesktopServices>
@@ -49,30 +48,9 @@ int AppController::screenDpi(QWindow *window) const
         return 96;
 
     const qreal dpr = std::max<qreal>(1.0, screen->devicePixelRatio());
-#ifndef Q_OS_MACOS
     // The host scales its desktop and pointer from this value, so report the scale chosen on
     // this desktop. A dense panel used at 100% would otherwise get a double-size pointer.
     return qRound(96.0 * dpr);
-#else
-    // Native pixels / panel mm.
-    // size() is logical points; × devicePixelRatio → framebuffer pixels.
-    // Fixes Mac Retina where physicalDotsPerInch() alone under-reports (~128 vs ~255).
-    const QSizeF logical = screen->size();
-    const QSizeF mm = screen->physicalSize();
-    if (logical.width() > 0.0 && logical.height() > 0.0
-            && mm.width() > 0.0 && mm.height() > 0.0) {
-        const qreal dpiX = (logical.width() * dpr) * 25.4 / mm.width();
-        const qreal dpiY = (logical.height() * dpr) * 25.4 / mm.height();
-        const qreal dpi = 0.5 * (dpiX + dpiY);
-        if (std::isfinite(dpi) && dpi >= 72.0 && dpi <= 480.0)
-            return qRound(dpi);
-    }
-
-    const qreal dpi = screen->physicalDotsPerInch();
-    if (qIsFinite(dpi) && dpi >= 72.0 && dpi <= 480.0)
-        return qRound(dpi);
-    return qRound(96.0 * dpr);
-#endif
 }
 
 void AppController::setConsoleLaunchInputBlocked(bool blocked)

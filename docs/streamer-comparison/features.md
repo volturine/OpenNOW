@@ -67,8 +67,8 @@ messages must have a supported normalized type and complete MIME/image/optional-
 framing before they can trigger handoff or be forwarded as a shape.
 
 Composition is independent of cursor shape, visibility, and relative-input mode. A
-native bitmap notification shows the game's pointer and ends relative input, on every desktop
-platform. Existing cursor callbacks retain
+native bitmap notification shows the game's pointer on every desktop platform, and ends
+relative input unless the player has toggled pointer lock. Existing cursor callbacks retain
 their wire format and the predefined system cursor ID 0 hidden/relative rule. When local
 composition starts without a known shape, Qt may use its Arrow fallback without replacing
 known hidden/relative state.

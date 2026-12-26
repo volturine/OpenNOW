@@ -728,6 +728,7 @@ void StreamVideoItem::mousePressEvent(QMouseEvent *event)
             if (!m_rawInputActive) {
                 if (!m_relativeMouse) submitAbsoluteMouse(event->position());
                 s_nativeRuntime->submitMouseButton(button, true);
+                m_submittedMouseButtons.insert(button);
             }
         }
         m_lastMousePosition = event->position();
@@ -741,7 +742,8 @@ void StreamVideoItem::mouseReleaseEvent(QMouseEvent *event)
 {
     const auto button = mouseButton(event->button());
     if (button != 0 && (m_captureActive || m_pressedMouseButtons.contains(button))) {
-        if (m_pressedMouseButtons.remove(button) && !m_rawInputActive) {
+        m_pressedMouseButtons.remove(button);
+        if (m_submittedMouseButtons.remove(button) && s_nativeRuntime) {
             if (!m_relativeMouse) submitAbsoluteMouse(event->position());
             s_nativeRuntime->submitMouseButton(button, false);
         }
@@ -1020,16 +1022,17 @@ void StreamVideoItem::syncCaptureState()
             && m_relativeMouse && !m_waylandPointer->locked())
             || (m_usesMacPointerCapture && m_relativeMouse && !m_macPointer->locked())))
         releaseInput();
+    const bool lockForDrag = !m_pressedMouseButtons.isEmpty() && m_pendingRelativeMouse.value_or(false);
     if (WaylandPointerCapture::isWayland()) {
         const auto viewport = aspectFitRect(fittedVideoSize(), QSize(qRound(width()), qRound(height())));
         auto region = mapRectToScene(QRectF(viewport)).toAlignedRect();
         if (window()) region.translate(window()->frameMargins().left(), window()->frameMargins().top());
-        m_waylandPointer->setCapture(window(), desired && m_relativeMouse, region);
+        m_waylandPointer->setCapture(window(), desired && (m_relativeMouse || lockForDrag), region);
         if (m_relativeMouse) desired = desired && m_waylandPointer->locked();
     }
     if (m_usesMacPointerCapture) {
         const auto viewport = aspectFitRect(fittedVideoSize(), QSize(qRound(width()), qRound(height())));
-        m_macPointer->setCapture(window(), desired && m_relativeMouse,
+        m_macPointer->setCapture(window(), desired && (m_relativeMouse || lockForDrag),
                                  mapRectToScene(QRectF(viewport)).toAlignedRect());
         if (m_relativeMouse) desired = desired && m_macPointer->locked();
     }
@@ -1074,8 +1077,7 @@ void StreamVideoItem::releaseInput()
 #if defined(Q_OS_WIN)
     m_windowsDeadKeys.clear();
 #endif
-    if (!m_rawInputActive) releaseQtMouseButtons();
-    else m_pressedMouseButtons.clear();
+    releaseQtMouseButtons();
     ungrabMouse();
     releaseCursorConfinement();
     // Remember the newest server mode across focus loss without re-entering
@@ -1090,9 +1092,10 @@ void StreamVideoItem::releaseInput()
 void StreamVideoItem::releaseQtMouseButtons()
 {
     if (s_nativeRuntime) {
-        for (const auto button : std::as_const(m_pressedMouseButtons))
+        for (const auto button : std::as_const(m_submittedMouseButtons))
             s_nativeRuntime->submitMouseButton(button, false);
     }
+    m_submittedMouseButtons.clear();
     m_pressedMouseButtons.clear();
 }
 
@@ -1166,18 +1169,25 @@ void StreamVideoItem::releaseCursorConfinement()
 void StreamVideoItem::setRelativeMouse(bool relative)
 {
     // Server cursor visibility can change during remote window dragging. Keep
-    // the button owner and pointer coordinates stable until the physical release.
+    // pointer coordinates stable until the physical release, except when a game
+    // hides its pointer to turn the camera: absolute motion ends at the screen edge.
     // Focus loss/overlays still release everything through releaseInput().
     if (!m_pressedMouseButtons.isEmpty()) {
         m_pendingRelativeMouse = relative;
-        return;
+        if (!relative || m_relativeMouse || !m_captureActive) return;
+        const auto locked = [this] {
+            return m_usesMacPointerCapture ? m_macPointer->locked()
+                : !WaylandPointerCapture::isWayland() || m_waylandPointer->locked();
+        };
+        // Switching without the pointer lock would release the held button. macOS grants
+        // it at once; a Wayland compositor reports it later through stateChanged.
+        if (!locked()) syncCaptureState();
+        if (!locked()) return;
     }
     m_pendingRelativeMouse.reset();
     if (m_relativeMouse == relative) return;
-    // Qt owns buttons while the remote cursor is visible; Windows Raw Input
-    // owns them in relative mode. A raw release cannot match a button that Qt
-    // pressed, so close the old ownership epoch before enabling Raw Input.
-    if (relative && !m_rawInputActive) releaseQtMouseButtons();
+    // Raw input ignores the release of a button it did not see pressed, so Qt
+    // still releases the buttons it submitted before the switch.
     m_relativeMouse = relative;
     if (relative) {
         if (m_captureActive && !WaylandPointerCapture::isWayland()
@@ -1293,16 +1303,20 @@ void StreamVideoItem::applyRemoteCursor(const QByteArray &bytes)
             bytes.mid(metadata.imageOffset, metadata.imageLength));
         auto pixmap = QPixmap::fromImage(remoteCursorBitmap(image));
         if ((!pixmap.isNull() || pixmap.loadFromData(image)) && pixmap.width() <= 256 && pixmap.height() <= 256) {
+            // macOS and Wayland size cursors in logical pixels, the host in physical ones.
+            const auto logicalCursor = m_usesMacPointerCapture || WaylandPointerCapture::isWayland();
+            const auto scale = metadata.scale
+                * (logicalCursor && window() ? window()->effectiveDevicePixelRatio() : 1.0);
             const auto scaledSize = QSize(
-                std::clamp(qRound(pixmap.width() / metadata.scale), 1, 256),
-                std::clamp(qRound(pixmap.height() / metadata.scale), 1, 256));
+                std::clamp(qRound(pixmap.width() / scale), 1, 256),
+                std::clamp(qRound(pixmap.height() / scale), 1, 256));
             if (scaledSize != pixmap.size())
                 pixmap = pixmap.scaled(scaledSize, Qt::IgnoreAspectRatio,
                                        Qt::SmoothTransformation);
             const auto hotspot = QPoint(
-                std::clamp(qRound(static_cast<quint8>(bytes[2]) / metadata.scale),
+                std::clamp(qRound(static_cast<quint8>(bytes[2]) / scale),
                            0, pixmap.width() - 1),
-                std::clamp(qRound(static_cast<quint8>(bytes[3]) / metadata.scale),
+                std::clamp(qRound(static_cast<quint8>(bytes[3]) / scale),
                            0, pixmap.height() - 1));
             setRemoteCursorShape(QCursor(pixmap, hotspot.x(), hotspot.y()));
             return;

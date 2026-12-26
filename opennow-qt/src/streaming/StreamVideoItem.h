@@ -252,6 +252,8 @@ private:
     QHash<quint32, PressedKey> m_pressedKeys;
     QSet<quint32> m_pressedShortcuts;
     QSet<quint8> m_pressedMouseButtons;
+    // The subset Qt pressed on the host; raw input owns the others.
+    QSet<quint8> m_submittedMouseButtons;
     QPointF m_lastMousePosition;
     std::unique_ptr<class WaylandPointerCapture> m_waylandPointer;
     std::unique_ptr<class MacPointerCapture> m_macPointer;
