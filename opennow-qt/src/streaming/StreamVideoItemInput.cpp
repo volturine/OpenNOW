@@ -17,6 +17,7 @@
 #include <QPixmap>
 #include <QQuickWindow>
 #include <QWheelEvent>
+#include <QtMath>
 #include <private/qquickwindow_p.h>
 
 #include <algorithm>
@@ -1303,21 +1304,24 @@ void StreamVideoItem::applyRemoteCursor(const QByteArray &bytes)
             bytes.mid(metadata.imageOffset, metadata.imageLength));
         auto pixmap = QPixmap::fromImage(remoteCursorBitmap(image));
         if ((!pixmap.isNull() || pixmap.loadFromData(image)) && pixmap.width() <= 256 && pixmap.height() <= 256) {
-            // macOS and Wayland size cursors in logical pixels, the host in physical ones.
+            // macOS and Wayland size cursors in logical pixels. The host drew this one
+            // for the display scale its session was created with.
             const auto logicalCursor = m_usesMacPointerCapture || WaylandPointerCapture::isWayland();
-            const auto scale = metadata.scale
-                * (logicalCursor && window() ? window()->effectiveDevicePixelRatio() : 1.0);
-            const auto scaledSize = QSize(
-                std::clamp(qRound(pixmap.width() / scale), 1, 256),
-                std::clamp(qRound(pixmap.height() / scale), 1, 256));
-            if (scaledSize != pixmap.size())
-                pixmap = pixmap.scaled(scaledSize, Qt::IgnoreAspectRatio,
+            const auto displayScale = !logicalCursor ? 1.0
+                : m_hostDisplayScale > 0 ? m_hostDisplayScale
+                : window() ? window()->effectiveDevicePixelRatio() : 1.0;
+            const auto scale = metadata.scale * displayScale;
+            const auto size = QSize(std::clamp(qRound(pixmap.width() / scale), 1, 256),
+                                    std::clamp(qRound(pixmap.height() / scale), 1, 256));
+            // Keep the full resolution. Wayland only takes whole buffer scales.
+            const auto density = std::max(1, qCeil(displayScale));
+            if (size * density != pixmap.size())
+                pixmap = pixmap.scaled(size * density, Qt::IgnoreAspectRatio,
                                        Qt::SmoothTransformation);
+            pixmap.setDevicePixelRatio(density);
             const auto hotspot = QPoint(
-                std::clamp(qRound(static_cast<quint8>(bytes[2]) / scale),
-                           0, pixmap.width() - 1),
-                std::clamp(qRound(static_cast<quint8>(bytes[3]) / scale),
-                           0, pixmap.height() - 1));
+                std::clamp(qRound(static_cast<quint8>(bytes[2]) / scale), 0, size.width() - 1),
+                std::clamp(qRound(static_cast<quint8>(bytes[3]) / scale), 0, size.height() - 1));
             setRemoteCursorShape(QCursor(pixmap, hotspot.x(), hotspot.y()));
             return;
         }

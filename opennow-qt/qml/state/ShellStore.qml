@@ -869,6 +869,8 @@ QtObject {
     property bool discordActivityRequested: false
     readonly property bool discordActivityWanted: Boolean(settings.discordRichPresence && activeSession)
     property double streamStartedAtMs: 0
+    // Display scale the host was created with, which sizes its pointer bitmaps; 0 when unknown.
+    property real hostDisplayScale: 0
     property double launchRequestedAtMs: 0
     property string feedbackRequestId: ""
     property string bugReportRequestId: ""
@@ -2222,12 +2224,14 @@ QtObject {
         pendingRequestedColorQuality = String(settings.colorQuality || "8bit_420")
         // The core merges the game's overrides by catalogAppId; entitlement follows that resolution.
         const launchSettings = settingsOwner.effectiveStreamSettings(String(pendingLaunchParams.catalogAppId || ""))
+        const screenDpi = AppController.screenDpi()
+        hostDisplayScale = screenDpi / 96
         streamCreateRequestId = CoreClient.request("session.create",
             Object.assign({}, pendingLaunchParams, {
                 runtimeCapabilities: nativeRuntimeCapabilities,
                 maxEntitledFps: settingsOwner.maxEntitledFps(String(launchSettings.resolution || "")),
                 // Active display desktop scale as DPI (96 at 100%).
-                screenDpi: AppController.screenDpi(),
+                screenDpi: screenDpi,
                 devicePixelRatio: Screen.devicePixelRatio
             }), 60000)
         if (streamCreateRequestId === "") {
@@ -2266,6 +2270,7 @@ QtObject {
         const catalogAppId = catalogAppIdForSession(conflictSession)
         if (catalogAppId !== "")
             params.catalogAppId = catalogAppId
+        hostDisplayScale = 0
         sessionClaimRequestId = CoreClient.request("session.claim", params, 35000)
         if (sessionClaimRequestId === "") showConflictClaimFailure("")
     }
@@ -2911,6 +2916,7 @@ QtObject {
         if (streamVideoRequest)
             params.videoRequest = {width: streamVideoRequest.width, height: streamVideoRequest.height,
                 fps: streamVideoRequest.fps}
+        hostDisplayScale = 0
         sessionClaimRequestId = CoreClient.request("session.claim", params, 35000)
         if (sessionClaimRequestId === "") scheduleSessionRecovery(qsTr("Waiting to resume the session…"))
     }

@@ -4619,6 +4619,42 @@ private slots:
         QCOMPARE(item.cursor().shape(), Qt::ArrowCursor);
     }
 
+    void bitmapCursorKeepsItsResolutionAtTheSessionDisplayScale()
+    {
+        QPixmap image(64, 64);
+        image.fill(Qt::red);
+        QByteArray png;
+        QBuffer buffer(&png);
+        QVERIFY(buffer.open(QIODevice::WriteOnly));
+        QVERIFY(image.save(&buffer, "PNG"));
+        const auto encoded = png.toBase64();
+        auto message = QByteArray::fromHex("0100141e09") + "image/png";
+        message.append(char(encoded.size() & 0xff));
+        message.append(char(encoded.size() >> 8));
+        message += encoded;
+
+        StreamVideoItem item;
+        item.m_usesMacPointerCapture = true;
+        item.setProperty("hostDisplayScale", 2.0);
+        item.applyRemoteCursor(message);
+        QCOMPARE(item.m_remoteCursor.shape(), Qt::BitmapCursor);
+        QCOMPARE(item.m_remoteCursor.pixmap().size(), QSize(64, 64));
+        QCOMPARE(item.m_remoteCursor.pixmap().deviceIndependentSize(), QSizeF(32, 32));
+        QCOMPARE(item.m_remoteCursor.hotSpot(), QPoint(10, 15));
+
+        item.setProperty("hostDisplayScale", 1.5);
+        item.applyRemoteCursor(message);
+        QCOMPARE(item.m_remoteCursor.pixmap().size(), QSize(86, 86));
+        QCOMPARE(item.m_remoteCursor.pixmap().deviceIndependentSize(), QSizeF(43, 43));
+
+        // Windows and X11 take the host's physical pixels unchanged.
+        if (WaylandPointerCapture::isWayland()) return;
+        item.m_usesMacPointerCapture = false;
+        item.applyRemoteCursor(message);
+        QCOMPARE(item.m_remoteCursor.pixmap().deviceIndependentSize(), QSizeF(64, 64));
+        QCOMPARE(item.m_remoteCursor.hotSpot(), QPoint(20, 30));
+    }
+
     void directVideoPreservesPixelsClippingOpacityAndOverlays()
     {
         if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
