@@ -144,6 +144,7 @@ FocusScope {
             && !ShellStore.streamOverlayBlocksGameplayInput(AppController.overlay)
         shortcutBindings: ShellStore.streamShortcutBindings()
         clipboardPaste: ShellStore.settings.clipboardPaste === true
+        hostDisplayScale: ShellStore.hostDisplayScale
         macPointerLockEnabled: ShellStore.settings.macPointerLockEnabled !== false
         onMacPointerLockEnabledChanged: {
             if (Qt.platform.os === "osx" && macPointerLockEnabled !== (ShellStore.settings.macPointerLockEnabled !== false))

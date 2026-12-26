@@ -40,20 +40,7 @@ FocusScope {
             ? (Number(value).toFixed(decimals || 0) + " " + unit).trim() : "—"
     }
 
-    function openDiagnostics() {
-        AppController.showOverlay("")
-        AppController.navigate("diagnostics")
-    }
-
     Component.onCompleted: doneButton.forceActiveFocus()
-
-    Keys.onPressed: event => {
-        if (event.key !== Qt.Key_X)
-            return
-        event.accepted = true
-        if (!event.isAutoRepeat)
-            root.openDiagnostics()
-    }
 
     SessionGlyphs { id: glyphs }
 
@@ -67,7 +54,7 @@ FocusScope {
         headline: root.playedFor(root.report.durationMs)
         detail: !root.errorCountsKnown ? qsTr("Error telemetry was unavailable for this session.")
             : root.clean ? qsTr("The native media path completed without decoder or presentation errors.")
-            : qsTr("Open Diagnostics for the redacted recovery timeline.")
+            : qsTr("This session reported decoder or presentation errors.")
         copyWidth: 820
         detailWidth: 760
         detailColor: root.clean ? Theme.mint : root.errorCountsKnown ? Theme.yellow : Theme.textMuted
@@ -81,17 +68,7 @@ FocusScope {
                 detail: qsTr("Close the report")
                 glyph: glyphs.button("A")
                 keyboardGlyph: glyphs.keyboard
-                KeyNavigation.down: diagnosticsButton
                 onClicked: AppController.showOverlay("")
-            },
-            LaunchStage.LaunchAction {
-                id: diagnosticsButton
-                objectName: "sessionReportDiagnosticsButton"
-                text: qsTr("Open diagnostics")
-                glyph: glyphs.button("X")
-                keyboardGlyph: glyphs.keyboard
-                KeyNavigation.up: doneButton
-                onClicked: root.openDiagnostics()
             }
         ]
 

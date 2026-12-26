@@ -42,6 +42,8 @@ StreamVideoItem::StreamVideoItem(std::unique_ptr<MacPointerCapture> pointerCaptu
     });
     connect(m_waylandPointer.get(), &WaylandPointerCapture::stateChanged, this, [this] {
         syncCaptureState();
+        if (!m_pressedMouseButtons.isEmpty() && m_pendingRelativeMouse.value_or(false)
+                && m_waylandPointer->locked()) setRelativeMouse(true);
         emit inputCaptureErrorChanged();
     }, Qt::QueuedConnection);
     connect(m_waylandPointer.get(), &WaylandPointerCapture::relativeMotion, this,

@@ -687,14 +687,21 @@ fn run_video_worker(
         if need_keyframe {
             backlog_since = None;
         }
-        let poll_output = decoder_needs_poll(backend, config.codec);
-        let command =
-            match commands.wait_pop(Duration::from_millis(if poll_output { 5 } else { 100 })) {
-                QueuePop::Item(command) => Some(command),
-                QueuePop::TimedOut if poll_output => None,
-                QueuePop::TimedOut => continue,
-                QueuePop::Closed => break,
-            };
+        // Queued input goes first so that decodes overlap; without any, the picture
+        // still decoding is finished at once.
+        let output_pending = decoder.output_pending();
+        let poll_output = output_pending || decoder_needs_poll(backend, config.codec);
+        let wait = Duration::from_millis(match (output_pending, poll_output) {
+            (true, _) => 0,
+            (_, true) => 5,
+            _ => 100,
+        });
+        let command = match commands.wait_pop(wait) {
+            QueuePop::Item(command) => Some(command),
+            QueuePop::TimedOut if poll_output => None,
+            QueuePop::TimedOut => continue,
+            QueuePop::Closed => break,
+        };
         let frame = match command {
             Some(VideoCommand::Reconfigure { format, generation }) => {
                 if generation < active_generation {

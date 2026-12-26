@@ -19,6 +19,10 @@ const DEFAULT_STREAMING_BASE: &str = "https://prod.cloudmatchbeta.nvidiagrid.net
 const DEFAULT_STUN_SERVER: &str = "stun:s1.stun.gamestream.nvidia.com:19308";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(12);
 const DISCOVERY_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+/// First attempt of a poll made to recover a stream. The network change that broke the stream often
+/// leaves a pooled connection that never answers; giving up on it makes the retry open a new one.
+/// The later attempts keep the client's own timeout, so a slow answer still arrives.
+const RECOVERY_FIRST_POLL_TIMEOUT: Duration = Duration::from_secs(5);
 const NETWORK_TEST_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const MAXIMUM_NETWORK_TEST_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DISCOVERY_REGIONS: usize = 32;
@@ -120,6 +124,14 @@ struct ActiveSession {
     info: Value,
     lowest_queue_position: Option<i64>,
     client: Client,
+}
+
+/// Ties a region sweep to the account it started with.
+pub(crate) struct AccountFence<C, H> {
+    /// Fails once that account is no longer selected.
+    pub check: C,
+    /// Checks it and returns a guard that keeps the selected account from changing.
+    pub hold: H,
 }
 
 struct SessionConflict {
@@ -869,7 +881,14 @@ impl CloudMatchService {
         let base = trusted_cloudmatch_base(&control_base)?;
         let token = session_token(auth);
         let headers = cloudmatch_headers(token, device_id)?;
-        let payload = match self.get_session(&client, &base, &session_id, &headers) {
+        let first_timeout = (params["recoveryMode"] == true).then_some(RECOVERY_FIRST_POLL_TIMEOUT);
+        let payload = match self.get_session_with_first_timeout(
+            &client,
+            &base,
+            &session_id,
+            &headers,
+            first_timeout,
+        ) {
             Ok(payload) => payload,
             Err(error) if error.code == "session_not_found" => {
                 self.complete_stop(&session_id)?;
@@ -1215,13 +1234,19 @@ impl CloudMatchService {
             .map(|conflict| conflict.sessions)
     }
 
-    pub fn remote_sessions(
+    /// Finds the account's existing sessions. No region is contacted once `account.check` fails,
+    /// and state changes only under `account.hold`, which is never held across a request.
+    pub fn remote_sessions<G>(
         &self,
         params: &Value,
         settings: &Value,
         auth: &AuthSession,
         device_id: &str,
         session_hint: Option<&str>,
+        account: AccountFence<
+            impl Fn() -> Result<(), ServiceError> + Sync,
+            impl Fn() -> Result<G, ServiceError>,
+        >,
     ) -> Result<Value, ServiceError> {
         let _admission = self
             .allocation_admission
@@ -1229,6 +1254,7 @@ impl CloudMatchService {
             .map_err(|_| allocation_in_progress())?;
         let client = client_for_settings(&self.client, settings).map_err(invalid)?;
         crate::requests::check()?;
+        let held = (account.hold)()?;
         let conflict = self.take_conflict_sessions(auth);
         let retry = match session_hint.filter(|id| valid_session_id(id)) {
             Some(id) => DiscoveryRetry::Seat(id),
@@ -1241,6 +1267,7 @@ impl CloudMatchService {
             self.store_discovered(&sessions);
             return Ok(json!({"sessions":sessions}));
         }
+        drop(held);
         let deadline = Instant::now() + DISCOVERY_TIMEOUT;
         let current = self
             .active
@@ -1272,19 +1299,16 @@ impl CloudMatchService {
         {
             bases.push(base);
         }
-        let server_info_url = requested
-            .join("v2/serverInfo")
-            .map_err(|_| invalid("Invalid server-info URL"))?;
-        #[cfg(test)]
-        let server_info_url = self.fixture_url(server_info_url);
-        let (mut sessions, complete, bases) = self.discover_remote_sessions(
+        let discovery = self.discover_remote_sessions(
             &client,
             &headers,
             bases,
-            server_info_url,
             deadline,
             retry,
-        )?;
+            &account.check,
+        );
+        let _held = (account.hold)()?;
+        let (mut sessions, complete, bases) = discovery?;
         let owner = (auth.provider.idp_id.clone(), auth.user.user_id.clone());
         if let Some(record) = unresolved
             && complete
@@ -1356,16 +1380,22 @@ impl CloudMatchService {
         }
     }
 
-    /// Returns the sessions found, whether every region was checked, and the endpoints covered.
+    /// Asks `bases[0]` for the regions, then checks them all. Returns the sessions found, whether
+    /// every region was checked, and the endpoints covered.
     fn discover_remote_sessions(
         &self,
         client: &Client,
         headers: &HeaderMap,
         mut bases: Vec<Url>,
-        server_info_url: Url,
         deadline: Instant,
         retry: DiscoveryRetry<'_>,
+        check: &(impl Fn() -> Result<(), ServiceError> + Sync),
     ) -> Result<(Vec<Value>, bool, Vec<Url>), ServiceError> {
+        let server_info_url = bases[0]
+            .join("v2/serverInfo")
+            .map_err(|_| invalid("Invalid server-info URL"))?;
+        #[cfg(test)]
+        let server_info_url = self.fixture_url(server_info_url);
         let cancellation = crate::requests::current();
         cancellation.check()?;
         let timeout = deadline
@@ -1382,6 +1412,7 @@ impl CloudMatchService {
             && has_retry_budget(deadline, retry_delay([*kind]))
         {
             cancellation.sleep(retry_delay([*kind]))?;
+            check()?;
             let timeout = deadline
                 .saturating_duration_since(Instant::now())
                 .min(DISCOVERY_RETRY_REQUEST_TIMEOUT);
@@ -1406,6 +1437,7 @@ impl CloudMatchService {
         bases.truncate(MAX_DISCOVERY_REGIONS);
         let (sessions, complete) =
             discover_sessions_with_status(&bases, deadline, incomplete, retry, |base, timeout| {
+                check().map_err(|error| (error, FailureKind::Final))?;
                 let url = base
                     .join("v2/session")
                     .map_err(|_| (invalid("Invalid active-session URL"), FailureKind::Final))?;
@@ -1765,6 +1797,17 @@ impl CloudMatchService {
         session_id: &str,
         headers: &HeaderMap,
     ) -> Result<Value, ServiceError> {
+        self.get_session_with_first_timeout(client, base, session_id, headers, None)
+    }
+
+    fn get_session_with_first_timeout(
+        &self,
+        client: &Client,
+        base: &Url,
+        session_id: &str,
+        headers: &HeaderMap,
+        first_timeout: Option<Duration>,
+    ) -> Result<Value, ServiceError> {
         let url = base
             .join(&format!("v2/session/{session_id}"))
             .map_err(|_| invalid("Invalid CloudMatch polling URL"))?;
@@ -1772,7 +1815,13 @@ impl CloudMatchService {
         let url = self.fixture_url(url);
         let mut last_error = None;
         for attempt in 0..=2 {
-            match client.get(url.clone()).headers(headers.clone()).send() {
+            let mut request = client.get(url.clone()).headers(headers.clone());
+            if attempt == 0
+                && let Some(timeout) = first_timeout
+            {
+                request = request.timeout(timeout);
+            }
+            match request.send() {
                 Ok(response) if attempt < 2 && is_transient_status(response.status().as_u16()) => {
                     thread::sleep(Duration::from_millis(if attempt == 0 { 250 } else { 750 }));
                 }
@@ -1784,7 +1833,21 @@ impl CloudMatchService {
                                 .to_owned(),
                         });
                     }
-                    return read_cloudmatch_response("Session polling failed", response, false);
+                    let status = response.status();
+                    let payload = response.json::<Value>();
+                    if attempt == 0
+                        && first_timeout.is_some()
+                        && payload.as_ref().is_err_and(reqwest::Error::is_timeout)
+                    {
+                        // The shorter limit cut a body short. The next attempt has the full one.
+                        continue;
+                    }
+                    return validate_cloudmatch_response(
+                        "Session polling failed",
+                        status,
+                        payload,
+                        false,
+                    );
                 }
                 Err(error) => {
                     last_error = Some(error);
@@ -2097,7 +2160,7 @@ fn monitor_display_data(hdr: bool, settings: &Value) -> Value {
 }
 
 /// DPI for `clientRequestMonitorSettings` (remote Windows UI scale).
-/// Prefer the client-reported physical screen DPI; fall back to 96×DPR.
+/// Prefer the desktop scale the client reports as DPI; fall back to 96×DPR.
 fn monitor_request_dpi(params: &Value, settings: &Value) -> i64 {
     for key in ["screenDpi", "displayDpi"] {
         for source in [params, settings] {
@@ -3916,8 +3979,18 @@ fn network(context: &str, error: impl std::fmt::Display) -> ServiceError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    fn same_account() -> AccountFence<
+        impl Fn() -> Result<(), ServiceError> + Sync,
+        impl Fn() -> Result<(), ServiceError>,
+    > {
+        AccountFence {
+            check: || Ok(()),
+            hold: || Ok(()),
+        }
+    }
 
     #[test]
     fn malformed_create_retains_unresolved_ownership_across_restart() {
@@ -4154,6 +4227,7 @@ mod tests {
                     "device"
                 },
                 None,
+                same_account(),
             );
             if matches!(scenario, "partial" | "malformed" | "queue-unreachable") {
                 assert_eq!(result.unwrap_err().code, "session_discovery_failed");
@@ -4238,7 +4312,14 @@ mod tests {
                 std::fs::remove_file(&path).unwrap();
                 std::fs::create_dir(&path).unwrap();
             }
-            let result = service.remote_sessions(&json!({}), &json!({}), &auth, "device", None);
+            let result = service.remote_sessions(
+                &json!({}),
+                &json!({}),
+                &auth,
+                "device",
+                None,
+                same_account(),
+            );
             if scenario == "remove-failure" {
                 assert_eq!(result.unwrap_err().code, "session_cleanup_pending");
                 std::fs::remove_dir(&path).unwrap();
@@ -4260,7 +4341,14 @@ mod tests {
                 "session_cleanup_pending"
             );
             service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None)
+                .remote_sessions(
+                    &json!({}),
+                    &json!({}),
+                    &auth,
+                    "device",
+                    None,
+                    same_account(),
+                )
                 .unwrap();
             assert!(!path.exists());
             assert!(service.admit_create().is_ok());
@@ -5278,6 +5366,107 @@ mod tests {
         }
     }
 
+    /// Answers session reads over keep-alive connections. `answer` gets the connection and the
+    /// request's number on it, and returns the delays before the headers and before the body, or
+    /// `None` to stay silent. Returns the connection number of every request received.
+    pub(crate) fn keep_alive_session_server(
+        answer: impl Fn(usize, usize) -> Option<(u64, u64)> + Send + Clone + 'static,
+    ) -> (Url, std::sync::Arc<Mutex<Vec<usize>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        // Ends with the test process: a silent connection is never closed from this side.
+        thread::spawn(move || {
+            for (connection, stream) in listener.incoming().enumerate() {
+                let (mut stream, answer, seen) = (stream.unwrap(), answer.clone(), seen.clone());
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    for request in 0.. {
+                        let mut line = String::new();
+                        while line != "\r\n" {
+                            line.clear();
+                            if !matches!(reader.read_line(&mut line), Ok(read) if read > 0) {
+                                return;
+                            }
+                        }
+                        seen.lock().unwrap().push(connection);
+                        let Some((headers, body)) = answer(connection, request) else {
+                            continue;
+                        };
+                        let payload = json!({"requestStatus":{"statusCode":1},
+                            "session":{"sessionId":"seat","status":2}})
+                        .to_string();
+                        thread::sleep(Duration::from_millis(headers));
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                            payload.len()
+                        );
+                        thread::sleep(Duration::from_millis(body));
+                        let _ = stream.write_all(payload.as_bytes());
+                    }
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    #[test]
+    fn recovery_poll_replaces_a_silent_pooled_connection() {
+        let (base, seen) = keep_alive_session_server(|connection, request| {
+            (connection > 0 || request == 0).then_some((0, 0))
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let mut service = CloudMatchService::new(client);
+        service.set_test_control_base(base);
+        service.seed_owned_session(json!({"sessionId":"seat","status":2}));
+        let auth = conflict_auth();
+        let poll = |params: Value| service.poll(&params, &auth, "device").unwrap();
+        poll(json!({"sessionId":"seat"}));
+        let started = Instant::now();
+        let result = poll(json!({"sessionId":"seat","recoveryMode":true}));
+        assert_eq!(result["session"]["sessionId"], "seat");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // The pooled connection was the one that failed, and its replacement is kept.
+        poll(json!({"sessionId":"seat"}));
+        assert_eq!(*seen.lock().unwrap(), [0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn slow_session_reply_outlives_the_short_first_attempt() {
+        let short = Some(Duration::from_millis(250));
+        for (delays, first_timeout, attempts) in [
+            ((0, 0), short, 1),
+            ((750, 0), short, 2),
+            ((0, 750), short, 2),
+            ((750, 0), None, 1),
+        ] {
+            let (base, seen) = keep_alive_session_server(move |_, _| Some(delays));
+            let client = Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .unwrap();
+            let payload = CloudMatchService::new(client.clone())
+                .get_session_with_first_timeout(
+                    &client,
+                    &base,
+                    "seat",
+                    &HeaderMap::new(),
+                    first_timeout,
+                )
+                .unwrap();
+            assert_eq!(payload["session"]["sessionId"], "seat");
+            assert_eq!(seen.lock().unwrap().len(), attempts, "{delays:?}");
+        }
+    }
+
     #[test]
     fn same_seat_partial_finalized_color_preserves_components_not_preferences() {
         let base = trusted_cloudmatch_base(DEFAULT_STREAMING_BASE).unwrap();
@@ -6137,7 +6326,14 @@ mod tests {
             assert!(!error.message.contains("4AF1201E"));
             assert!(service.active()["session"].is_null());
             let response = service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None)
+                .remote_sessions(
+                    &json!({}),
+                    &json!({}),
+                    &auth,
+                    "device",
+                    None,
+                    same_account(),
+                )
                 .unwrap();
             assert_eq!(response["sessions"][0]["sessionId"], "existing-seat");
             assert_eq!(response["sessions"][0]["appId"], 456);
@@ -6175,7 +6371,14 @@ mod tests {
                 )
                 .unwrap();
             service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None)
+                .remote_sessions(
+                    &json!({}),
+                    &json!({}),
+                    &auth,
+                    "device",
+                    None,
+                    same_account(),
+                )
                 .unwrap();
             let discovered = service.discovered.lock().unwrap();
             let session = discovered.get("existing-seat");
@@ -6711,6 +6914,49 @@ mod tests {
     }
 
     #[test]
+    fn sweep_results_are_recorded_before_the_account_is_let_go() {
+        struct Held<'a>(&'a CloudMatchService, &'a Mutex<Vec<bool>>);
+        impl Drop for Held<'_> {
+            fn drop(&mut self) {
+                let recorded = self.0.discovered_session("seat").is_some();
+                self.1.lock().unwrap().push(recorded);
+            }
+        }
+        let (base, server) = session_server(
+            vec![
+                (200, json!({"metaData":[]})),
+                (
+                    200,
+                    json!({"requestStatus":{"statusCode":1},"sessions":[
+                        {"sessionId":"seat","status":3,"sessionRequestData":{"appId":123}}
+                    ]}),
+                ),
+            ],
+            |_| {},
+        );
+        let mut service = CloudMatchService::new(Client::builder().no_proxy().build().unwrap());
+        service.set_test_control_base(base);
+        let recorded = Mutex::new(Vec::new());
+        let account = AccountFence {
+            check: || Ok(()),
+            hold: || Ok(Held(&service, &recorded)),
+        };
+        service
+            .remote_sessions(
+                &json!({}),
+                &json!({}),
+                &conflict_auth(),
+                "device",
+                None,
+                account,
+            )
+            .unwrap();
+        server.join().unwrap();
+        // Held briefly before the sweep, let go during it, and held again until it is recorded.
+        assert_eq!(*recorded.lock().unwrap(), [false, true]);
+    }
+
+    #[test]
     fn remote_sessions_retry_transient_failures_over_http() {
         let sessions = || (200, json!({"requestStatus":{"statusCode":1},"sessions":[]}));
         let info = |base: &str| {
@@ -6757,6 +7003,7 @@ mod tests {
                 &conflict_auth(),
                 "device",
                 Some("seat"),
+                same_account(),
             );
             assert_eq!(result.map_err(|error| error.code), expected);
             let paths = paths.iter().map(|path| format!("GET /v2/{path} HTTP/1.1"));
@@ -6794,6 +7041,7 @@ mod tests {
                 &auth,
                 "device",
                 None,
+                same_account(),
             );
             let mut paths = vec!["GET /v2/serverInfo HTTP/1.1", "GET /v2/session HTTP/1.1"];
             if known_conflict {

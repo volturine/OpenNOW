@@ -462,9 +462,9 @@ ten minutes. Exercise the following without restarting the app:
     not the full Internet path, and does not bypass a VPN or a firewall blocking UDP. Keep paired
     diagnostic exports if video still fails; changing WARP during a live session is a separate
     route-change/recovery test, not evidence that fresh-session negotiation passed.
-13. Export both the redacted diagnostic report and **live evidence** from the Diagnostics screen
-   after the run. The live export is direct machine-readable JSON and must report
-   `observedPass: true`; it includes hashed screenshot/recording/thumbnail metadata and bounded
+13. End the run in desktop mode, open **Diagnostics** from the session report, and export both
+   the redacted diagnostic report and **live evidence**. The live export is machine-readable JSON
+   and must report `observedPass: true`. It includes hashed screenshot/recording/thumbnail metadata and bounded
    NVST transport, first-frame, input ownership, guide, recovery and error checks without
    exposing a local path, account, token, session identifier or endpoint.
 
