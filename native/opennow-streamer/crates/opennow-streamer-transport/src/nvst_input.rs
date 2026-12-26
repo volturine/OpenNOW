@@ -536,7 +536,8 @@ pub(crate) fn server_cursor_messages(bytes: &[u8]) -> Vec<NvstServerCursorMessag
                     normalized,
                 });
             }
-            COMMAND_BITMAP_CURSOR if payload.len() >= 8 => {
+            // An image shown again without a position is only its ID and a zero length.
+            COMMAND_BITMAP_CURSOR if payload.len() >= 6 => {
                 // `NvstCursorBitmaps` decodes these; it needs the session's earlier images.
                 updates.push(NvstServerCursorMessage {
                     command: code,
@@ -1965,7 +1966,7 @@ mod tests {
 
     #[test]
     fn short_cursor_payloads_do_not_consume_following_commands() {
-        for (code, minimum_length) in [(COMMAND_SYSTEM_CURSOR, 4), (COMMAND_BITMAP_CURSOR, 8)] {
+        for (code, minimum_length) in [(COMMAND_SYSTEM_CURSOR, 4), (COMMAND_BITMAP_CURSOR, 6)] {
             for length in 0..minimum_length {
                 let mut bytes = control_command(code, &vec![0x0f; length]);
                 let visible_offset = bytes.len();
