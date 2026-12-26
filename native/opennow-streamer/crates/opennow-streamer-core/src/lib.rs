@@ -3004,6 +3004,7 @@ fn forward_nvst_media_feedback<R: NvstSessionResources>(
                 json!({
                     "event": "audio-unavailable",
                     "backend": backend,
+                    "reason": reason,
                     "rejectedPackets": rejected,
                     "level": "warn",
                     "message": message
@@ -4123,6 +4124,7 @@ mod tests {
         assert_eq!(message["type"], "log");
         assert_eq!(message["event"], "audio-unavailable");
         assert_eq!(message["backend"], "ALSA");
+        assert_eq!(message["reason"], "audio output was lost");
         assert_eq!(message["rejectedPackets"], 0);
         assert_eq!(message["level"], "warn");
         assert_eq!(resources.stops.load(Ordering::Relaxed), 0);
