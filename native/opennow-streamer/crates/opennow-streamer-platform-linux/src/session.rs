@@ -807,6 +807,7 @@ fn run_video_worker(
         }
         let call_started = Instant::now();
         let result = if let Some(frame) = frame.as_ref() {
+            decoder.set_input_waiting(commands.len() > 0);
             decode_frame(&mut decoder, frame)
         } else {
             poll_decoder(&mut decoder)
