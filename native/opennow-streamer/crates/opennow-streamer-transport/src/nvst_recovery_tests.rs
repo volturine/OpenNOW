@@ -68,7 +68,7 @@ fn multiple_reorder_gaps_do_not_revalidate_post_gap_references() {
     }
 }
 
-fn reference_fec_block(
+pub(super) fn reference_fec_block(
     base: u16,
     frame: u32,
     count: usize,
