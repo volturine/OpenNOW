@@ -18,6 +18,32 @@ final class DiagnosticsRecorderTests: XCTestCase {
         }
     }
 
+    func testEscapedPathsAndAddressesMatchReferenceAndStayRedacted() throws {
+        let user = "[REDACTED_USER]", ip = DiagnosticsSanitizer.fingerprint("192.0.2.17", label: "IP")
+        var expected = [
+            "/Users/": "/Users/", "/Users/ann": "/Users/\(user)", "/Users/\(user)/a": "/Users/\(user)/a",
+            #"/Users\/"#: #"/Users\/"#, #"\/Users\/ann""#: #"\/Users\/\#(user)""#, "192.0.2.17": ip
+        ]
+        // Each level is one more JSON string inside a JSON string.
+        for escape in ["", #"\"#, #"\\\"#, #"\\\\\\\"#] {
+            let slash = escape + "/"
+            expected["\(slash)Users\(slash)ann\(slash)x"] = "\(slash)Users\(slash)\(user)\(slash)x"
+            expected["\(slash)Users\(slash)\(user)\(slash)x"] = "\(slash)Users\(slash)\(user)\(slash)x"
+            expected["https:\(slash)\(slash)192.0.2.17\(slash)"] = "https:\(slash)\(slash)\(ip)\(slash)"
+        }
+        for (text, redacted) in expected {
+            XCTAssertEqual(DiagnosticsSanitizer.sanitize(text), redacted)
+            XCTAssertEqual(ReferenceSanitizer.sanitize(text), redacted)
+            XCTAssertEqual(DiagnosticsSanitizer.sanitize(redacted), redacted)
+
+            // The same text as a value, as a key, as JSON inside JSON, and in a body cut off in transfer.
+            let inner = String(decoding: try JSONSerialization.data(withJSONObject: [text: [text]]), as: UTF8.self)
+            let data = try JSONSerialization.data(withJSONObject: ["inner": inner, text: text])
+            assertMatchesReference(data, headers: json)
+            assertMatchesReference(data.dropLast(), headers: json)
+        }
+    }
+
     func testBodiesMatchReferenceForGeneratedJSON() throws {
         var random = SeededRandom(seed: 2)
         var cut = 0
@@ -68,7 +94,7 @@ final class DiagnosticsRecorderTests: XCTestCase {
     func testSecretsAcrossTheLimitNeverLeak() throws {
         let secrets = Self.secrets
         // Move every kind of secret over the cut, a few characters at a time.
-        for padding in stride(from: limit - 420, through: limit + 20, by: 11) {
+        for padding in stride(from: limit - 420, through: limit + 20, by: 5) {
             for (index, secret) in secrets.enumerated() {
                 let object: [String: Any] = [
                     "a": String(repeating: "word ", count: padding / 5),
@@ -76,7 +102,7 @@ final class DiagnosticsRecorderTests: XCTestCase {
                     "c": (0..<1_500).map { "\($0) \(secret.text)" }
                 ]
                 // One padding step per secret keeps the run short but still covers each of them.
-                guard (padding / 11) % secrets.count == index else { continue }
+                guard (padding / 5) % secrets.count == index else { continue }
                 let data = try JSONSerialization.data(withJSONObject: object)
                 let kept = String(DiagnosticsSanitizer.redactedBody(data, headers: json, keepingFirst: limit).text.prefix(limit))
                 XCTAssertFalse(kept.contains(secret.marker), secret.text)
@@ -95,7 +121,7 @@ final class DiagnosticsRecorderTests: XCTestCase {
                 let items = (0..<size).map { ["n": $0, "t": "x \(secret.text) y"] as [String: Any] }
                 let body = try JSONSerialization.data(withJSONObject: ["text": secret.text, "items": items] as [String: Any])
                 record(in: store, path: "json", requestBody: body, responseBody: body,
-                       query: secret.text.contains(" ") ? "" : "?q=,\(secret.text)", headers: ["X-Note": secret.text])
+                       query: secret.text.contains { " \\".contains($0) } ? "" : "?q=,\(secret.text)", headers: ["X-Note": secret.text])
             }
             record(in: store, path: "text", responseBody: Data("oops \(secret.text) {".utf8), type: "text/html")
             store.record(source: "test", request: URLRequest(url: URL(string: "https://example.invalid/")!), response: nil, responseData: nil,
@@ -266,6 +292,9 @@ final class DiagnosticsRecorderTests: XCTestCase {
         ("0a1b2c3d-1111-2222-3333-444455556666", "444455556666"),
         ("203.0.113.42", "203.0.113"),
         ("https://203.0.113.77/x", "203.0.113"),
+        (#"\/Users\/plantedescaped\/Library"#, "plantedescaped"),
+        (#"https:\/\/203.0.113.78\/x"#, "203.0.113"),
+        (#"\\\/Users\\\/plantednested\\\/Library"#, "plantednested"),
         ("2001:db8:0:1:2:3:4:5", "2001:db8"),
         ("fe80::1234", "fe80::"),
         ("PlantedOpaque_" + String(repeating: "aB3_", count: 12), "PlantedOpaque"),
@@ -277,7 +306,8 @@ final class DiagnosticsRecorderTests: XCTestCase {
             "id", "title", "Title", "items", "Items2", "items10", "x_y", "ünï", "日本", "🎮", "a\"b", "a/b", "", " ", "z\\n",
             "access_token", "accessToken", "Access-Token", "ACCESS TOKEN", "refreshToken", "code", "State", "Set-Cookie",
             "my-password", "password_hint", "deviceId", "X-Device-Id", "session_id", "sub", "email", "e-mail", "userName",
-            "person@example.com", "client-version", "ﬁrst_name", "url", "password=", "user_id: 1"
+            "person@example.com", "client-version", "ﬁrst_name", "url", "password=", "user_id: 1",
+            "/Users/ann/one", "/Users/bob", #"\/Users\/cat"#, "https://192.0.2.17/a", "/Users/[REDACTED_USER]"
         ].randomElement(using: &random)!
     }
 
@@ -304,6 +334,8 @@ final class DiagnosticsRecorderTests: XCTestCase {
             "a:b", "::", "::1", "10:31:22.768Z", "2026-07-13", "1.2.3.4", "1.2.3", "client-version: 2.0.0.0", "Chrome/131.0.0.0",
             "build=1.2.3.4", "GFNJWT", "bearer\u{A0}abc", "ſecret=abc", "\"password\": \"a b\"", "'secret'='c d'",
             "authorization : abc;", "first-name=Ann", "display_name:\"Ann B\"", "&state=1", "?token=x#y", "/Users/", "/Users/é b",
+            #"\/Users\/"#, #"\/Users\/ann\"#, #"\/Users\/é b"#, #"/Users\\/a\b"#, #"\/Users\/[REDACTED_USER]\/x"#, "/Users/[REDACTED_USER]",
+            #"http:\/\/1.2.3.4"#, #"\/\/1.2.3.4\/"#, ":/", "//", "192.0.2.17", #"{"p":"\/Users\/ann\/x","h":"https:\/\/192.0.2.17\/"}"#,
             "-----", String(repeating: "ab", count: 20), String(repeating: "a", count: 31), String(repeating: "f-", count: 25),
             String(repeating: "/", count: 33), "[ID:0123456789ab]", "x@y.zz", "@", "{}", "<a href=\"x\">", "\u{0}", "\u{7F}"
         ].randomElement(using: &random)!
@@ -405,8 +437,8 @@ private enum ReferenceSanitizer {
         )
         value = replacing(
             in: value,
-            pattern: #"/Users/[^/\s]+"#,
-            with: "/Users/[REDACTED_USER]"
+            pattern: #"(/Users/)[^/\s]+|(/Users\\+/)(?!\[REDACTED_USER\])[^/\s"]*[^/\s"\\]"#,
+            with: "$1$2[REDACTED_USER]"
         )
         value = replacingMatches(
             in: value,
@@ -415,7 +447,7 @@ private enum ReferenceSanitizer {
         )
         value = replacingMatches(
             in: value,
-            pattern: #"(?<=://)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![0-9])"#,
+            pattern: #"(?<=:\\{0,15}/\\{0,15}/)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![0-9])"#,
             label: "IP"
         )
         value = replacingMatches(

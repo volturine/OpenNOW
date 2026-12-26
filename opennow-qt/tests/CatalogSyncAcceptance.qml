@@ -193,6 +193,96 @@ QtObject {
                 && owner.catalogGames[0].id === "app-9000", "replacement traversal did not finish sync")
         }
     }
+    // Starts a first load, shows page one and leaves page two received but waiting to be shown.
+    function loadTwoPages(owner) {
+        owner.reloadCatalogForSession()
+        deliver(owner, [game(1)], "paced-one", true)
+        check(owner.catalogGames.length === 1 && owner.catalogPublishTimer.running, "the first page was not shown at once")
+        owner.requestLibraryPage()
+        deliver(owner, [game(2)], "paced-two", true)
+        check(owner.catalogStaged.length === 2 && owner.catalogGames.length === 1 && owner.catalogPublishPending,
+            "a page inside the interval redrew the library")
+    }
+    function firePublishTimer(owner) {
+        owner.catalogPublishTimer.stop()
+        owner.catalogPublishTimer.triggered()
+    }
+    function verifyPartialPublishing(owner) {
+        check(owner.catalogPublishTimer.interval === 1000 && !owner.catalogPublishTimer.repeat, "unexpected publish pace")
+
+        // Fast pages wait for the interval. A stalled network must not hold them any longer.
+        loadTwoPages(owner)
+        firePublishTimer(owner)
+        check(owner.catalogGames.length === 2 && !owner.catalogPublishPending && owner.catalogPublishTimer.running,
+            "waiting games were not shown after the interval")
+        firePublishTimer(owner)
+        check(owner.catalogGames.length === 2 && !owner.catalogPublishTimer.running, "an idle interval kept running")
+        // Pages slower than the interval are each shown at once.
+        owner.requestLibraryPage()
+        deliver(owner, [game(3)], "paced-three", true)
+        check(owner.catalogGames.length === 3 && !owner.catalogPublishPending, "a slow page was held back")
+        owner.requestLibraryPage()
+        deliver(owner, [game(4)], "", false)
+        check(owner.catalogGames.length === 4 && owner.catalogState === "ready" && !owner.catalogPublishTimer.running
+            && !owner.catalogPublishPending, "the finished library was not shown at once")
+
+        // An unchanged refresh keeps the finished library until its own last page.
+        const complete = owner.catalogGames
+        owner.refreshCatalog("")
+        deliver(owner, [game(1)], "again", true)
+        check(owner.catalogGames === complete && !owner.catalogPublishTimer.running && !owner.catalogPublishPending,
+            "a background refresh published a partial library")
+        owner.requestLibraryPage()
+        deliver(owner, [game(2), game(3), game(4)], "", false)
+        check(owner.catalogGames.length === 4 && owner.catalogState === "ready", "an unchanged refresh lost games")
+
+        loadTwoPages(owner)
+        owner.requestLibraryPage()
+        client.requestFailed(owner.catalogRequestId, "network_error", "Fixture connection dropped")
+        check(owner.catalogGames.length === 2 && owner.catalogState === "partial" && !owner.catalogPublishPending,
+            "a dropped connection hid games that had arrived")
+        owner.continueCatalog()
+        deliver(owner, [game(3)], "", false)
+        check(owner.catalogGames.length === 3 && owner.catalogComplete, "a resumed load lost games")
+
+        loadTwoPages(owner)
+        owner.catalogSliceStarted = Date.now() - 31000
+        owner.requestLibraryPage()
+        deliver(owner, [game(3)], "paced-three", true)
+        check(owner.catalogState === "partial" && owner.catalogGames.length === 3, "a paused load hid games that had arrived")
+
+        loadTwoPages(owner)
+        client.state = "failed"
+        check(owner.catalogGames.length === 2 && owner.catalogState === "partial" && !owner.catalogPublishPending,
+            "a core restart hid games that had arrived")
+        client.state = "ready"
+
+        loadTwoPages(owner)
+        owner.refreshCatalogAfterAccountChange()
+        check(owner.catalogGames.length === 2 && !owner.catalogPublishTimer.running && !owner.catalogPublishPending,
+            "a store change hid games that had arrived")
+
+        // Another account: nothing that arrived for the previous one may appear, not even late.
+        const session = ShellStore.authSession
+        loadTwoPages(owner)
+        const oldRequest = owner.catalogRequestId
+        const oldTraversal = owner.catalogTraversalId
+        ShellStore.authSession = {user:{userId:"next-account",displayName:"Next account"},provider:{idpId:"fixture"}}
+        firePublishTimer(owner)
+        check(owner.catalogGames.length === 1 && !owner.catalogPublishPending,
+            "the previous account's waiting games appeared before the queued reload")
+        ShellStore.reloadCatalogForSession()
+        check(owner.catalogGames.length === 0 && owner.catalogStaged.length === 0 && !owner.catalogPublishPending
+            && !owner.catalogPublishTimer.running, "an account switch kept waiting games or their timer")
+        firePublishTimer(owner)
+        client.responseReceived(oldRequest, {games:[game(3)],totalCount:3,hasNextPage:false,nextCursor:"",
+            traversalId:oldTraversal,catalogRevision:0,catalogContext:"fixture-context"})
+        check(owner.catalogGames.length === 0, "the previous account's games appeared after a switch")
+        deliver(owner, [game(50)], "", false)
+        check(owner.catalogGames.length === 1 && owner.catalogGames[0].id === "app-50", "the new account's library was not shown")
+        ShellStore.authSession = session
+        owner.reloadCatalogForSession()
+    }
     function verifyDirectLaunchPaging(owner) {
         ShellStore.settings = Object.assign({}, ShellStore.settings, {onboardingCompleted:true})
         owner.reloadCatalogForSession()
@@ -334,6 +424,7 @@ QtObject {
         verifyAccountLinkReplacement(accounts)
         verifyStoreActions(host, accounts)
         verifyAccountChangeDuringTraversal(owner, accounts)
+        verifyPartialPublishing(owner)
         verifyDirectLaunchPaging(owner)
         ShellStore.lastError = ""
         AppController.navigate(route)

@@ -84,7 +84,11 @@ QtObject {
         ShellStore.streamer = {status: "streaming", framesPerSecond: 60}
         check(ShellStore.streamDropCounts.videoDropCount === 7, "same-session reconnect preserves totals")
         ShellStore.streamStartedAtMs = Date.now() - 1280000
+        ShellStore.acceptNativeEvent({type: "status", event: "first-frame", status: "streaming"})
+        ShellStore.acceptNativeEvent({type: "log", event: "output-error"})
         ShellStore.stopStreamingSession()
+        check(ShellStore.lastSessionReport.decoderErrors === 0, "a clean stream reports zero decoder errors")
+        check(ShellStore.lastSessionReport.outputErrors === 1, "output errors are counted")
         check(ShellStore.lastSessionReport.drops.audioDiscardedMs === 50, "report captures typed counters")
         drop("frames", 1)
         check(ShellStore.lastSessionReport.drops.videoDropCount === 8, "shutdown flush updates retained report")

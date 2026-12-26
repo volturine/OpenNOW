@@ -67,7 +67,8 @@ Item {
                 Item {
                     id: launcherMark
                     required property int index
-                    readonly property var launcher: root.launchers[index]
+                    // A mark can outlive its launcher when the tile moves to a game with fewer.
+                    readonly property var launcher: root.launchers[index] || ({store: "", owned: false})
                     objectName: "desktopGameLauncher" + index
                     anchors.verticalCenter: launcherRow.verticalCenter
                     width: root.glyphSize
