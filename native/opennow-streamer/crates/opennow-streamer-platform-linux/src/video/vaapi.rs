@@ -338,12 +338,7 @@ impl VaApiDecoder {
     /// Waits for submitted pictures, leaving at most `keep` still decoding.
     fn finish_pictures(&mut self, keep: usize) -> Result<Vec<DecodedVideoFrame>> {
         let mut frames = Vec::new();
-        while self.submitted.len() > keep
-            || self
-                .submitted
-                .front()
-                .is_some_and(|(handle, _)| handle.is_ready())
-        {
+        while self.submitted.len() > keep {
             let Some((handle, format)) = self.submitted.pop_front() else {
                 break;
             };
