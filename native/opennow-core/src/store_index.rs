@@ -16,6 +16,9 @@ pub struct Entry {
     categories: HashSet<String>,
     key: Value,
     pointer: String,
+    /// Browse order: (upstream page, from a shelf, sequence). Unlike the entry
+    /// index, it does not change when a later page repeats a shelf game.
+    place: (usize, bool, usize),
 }
 
 #[derive(Default)]
@@ -26,6 +29,8 @@ pub struct StoreIndex {
     pub complete: bool,
     pub next_upstream: String,
     pub pages: usize,
+    /// Page after which shelf games are browsed.
+    pub shelf_page: usize,
 }
 
 fn normalized(text: &str) -> String {
@@ -129,10 +134,12 @@ impl StoreIndex {
             categories,
             key,
             pointer,
+            place: (self.pages, false, self.entries.len()),
         });
     }
 
     pub fn add_panels(&mut self, panels: &Value, key: &Value) {
+        let mut sequence = 0;
         for (p, panel) in panels["items"].as_array().into_iter().flatten().enumerate() {
             for (s, section) in panel["sections"]
                 .as_array()
@@ -166,6 +173,11 @@ impl StoreIndex {
                     self.add(game, key.clone(), pointer.clone(), Some(&category));
                     if let Some(alias) = alias {
                         self.add(game, key.clone(), pointer, Some(alias));
+                    }
+                    if let Some(&at) = game["id"].as_str().and_then(|id| self.identities.get(id)) {
+                        let place = &mut self.entries[at].place;
+                        *place = (*place).min((self.shelf_page, true, sequence));
+                        sequence += 1;
                     }
                 }
                 if !games.is_empty() {
@@ -257,7 +269,9 @@ impl StoreIndex {
                 score(entry, &query, &tokens).map(|score| (at, score))
             })
             .collect();
-        if !query.is_empty() {
+        if query.is_empty() {
+            matches.sort_by_key(|&(at, _)| self.entries[at].place);
+        } else {
             matches.sort_by_key(|&(at, score)| (std::cmp::Reverse(score), at));
         }
         let (offset, replace) = match continuation {

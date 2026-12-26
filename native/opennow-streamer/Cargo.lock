@@ -1897,6 +1897,7 @@ dependencies = [
  "ghash 0.5.1",
  "ghash 0.6.0",
  "hmac",
+ "memchr",
  "mtu",
  "opennow-streamer-hid",
  "opennow-streamer-protocol",
