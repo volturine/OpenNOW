@@ -320,8 +320,14 @@ fn unanswered_websocket_ping_does_not_end_the_session() {
     assert_ne!(first, second);
     assert_eq!(ping.ping_ms(Instant::now()), None);
     assert!(!active.worker.as_ref().unwrap().is_finished());
+    let requested = Instant::now();
     let shutdown = thread::spawn(move || active.shutdown());
-    assert!(matches!(server.read().unwrap(), Message::Close(_)));
+    let message = server.read().unwrap();
+    assert!(
+        matches!(message, Message::Close(_)),
+        "received {message:?} {:?} after shutdown was requested",
+        requested.elapsed()
+    );
     shutdown.join().unwrap();
 }
 
