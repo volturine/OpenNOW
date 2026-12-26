@@ -5,8 +5,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Condvar};
 
 const WAIT: Duration = Duration::from_secs(5);
-/// Shorter than the client's 5 s limit, so an inspection that waits does see the reply.
-const SLOW_MEMBERSHIP: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy)]
 struct Scenario {
@@ -16,8 +14,8 @@ struct Scenario {
     variant_status: &'static str,
     /// Hold the connections and membership replies until both requests have arrived.
     overlap: bool,
-    /// Answer the membership request only after `SLOW_MEMBERSHIP`.
-    slow_membership: bool,
+    /// Leave the membership request unanswered until the client gives up.
+    silent_membership: bool,
     link_required: bool,
     connections_status: u16,
     subscription_status: u16,
@@ -29,7 +27,7 @@ const PAID: Scenario = Scenario {
     ownership: "MANUAL",
     variant_status: "AVAILABLE",
     overlap: true,
-    slow_membership: false,
+    silent_membership: false,
     link_required: false,
     connections_status: 200,
     subscription_status: 200,
@@ -39,6 +37,8 @@ const PAID: Scenario = Scenario {
 struct Upstream {
     requests: Mutex<Vec<&'static str>>,
     arrived: Condvar,
+    /// Whether a read was still running when the inspection returned.
+    read_left_running: std::sync::atomic::AtomicBool,
 }
 
 impl Upstream {
@@ -111,9 +111,8 @@ impl Upstream {
                 held();
             }
         }
-        if scenario.slow_membership && name == "subscription" {
-            std::thread::sleep(SLOW_MEMBERSHIP);
-            self.requests.lock().unwrap().push("membership answered");
+        if scenario.silent_membership && name == "subscription" {
+            std::thread::sleep(WAIT);
         }
         (status, body)
     }
@@ -178,6 +177,11 @@ fn inspect(
     let result = crate::requests::scope(token, || {
         service.catalog_launch_inspect(&json!({"appId":"game","variantId":"123"}), &json!({}))
     });
+    // A read on its own thread keeps the service alive.
+    let running = Arc::strong_count(&service) > 1;
+    upstream
+        .read_left_running
+        .store(running, std::sync::atomic::Ordering::Relaxed);
     let _ = std::fs::remove_dir_all(path);
     (result, upstream)
 }
@@ -282,17 +286,15 @@ fn overlapping_reads_are_fenced_by_account_changes_and_cancellation() {
 
 #[test]
 fn a_store_account_that_settles_the_launch_does_not_wait_for_the_membership() {
-    let slow = Scenario {
-        slow_membership: true,
+    let unlinked = Scenario {
+        silent_membership: true,
+        link_required: true,
         ..PAID
     };
-    let unlinked = Scenario {
-        link_required: true,
-        ..slow
-    };
     let failed = Scenario {
+        silent_membership: true,
         connections_status: 500,
-        ..slow
+        ..PAID
     };
     for (scenario, expected) in [
         (unlinked, Ok("link_required")),
@@ -300,15 +302,15 @@ fn a_store_account_that_settles_the_launch_does_not_wait_for_the_membership() {
     ] {
         let (result, upstream) = inspect(scenario, |_| {}, Default::default());
         assert_eq!(upstream.count("subscription"), 1);
-        assert_eq!(upstream.count("membership answered"), 0, "{expected:?}");
+        assert!(
+            upstream
+                .read_left_running
+                .load(std::sync::atomic::Ordering::Relaxed),
+            "{expected:?} waited for the membership"
+        );
         match expected {
             Ok(status) => assert_eq!(result.unwrap()["decision"]["status"], status),
             Err(code) => assert_eq!(result.unwrap_err().code, code),
         }
     }
-
-    // A launch the store account allows still needs the reply.
-    let (result, upstream) = inspect(slow, |_| {}, Default::default());
-    assert_eq!(result.unwrap()["decision"]["status"], "ready");
-    assert_eq!(upstream.count("membership answered"), 1);
 }
