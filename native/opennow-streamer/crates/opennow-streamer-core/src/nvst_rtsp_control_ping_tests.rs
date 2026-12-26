@@ -2,6 +2,11 @@ use super::*;
 use std::net::TcpListener;
 
 fn socket_pair() -> (RtspClient, WebSocket<TcpStream>) {
+    // Other tests in this process ask for the decoders, and the first time that loads every Vulkan
+    // driver. glibc starts no thread while it maps them, which takes seconds from a cold disk.
+    // The result is kept, so asking here gets it done before these tests time anything.
+    #[cfg(target_os = "linux")]
+    opennow_streamer_platform::video_backends();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
