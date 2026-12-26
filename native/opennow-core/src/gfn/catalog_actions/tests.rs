@@ -510,6 +510,7 @@ fn favorites_preserve_more_than_twenty_four_and_unknown_coverage() {
 fn fresh_create_rejects_unowned_variant_before_allocation() {
     let (url, worker) = mock_requests(vec![vpc(), read(app("MANUAL", true, false))], |_, _| {});
     let (service, path) = service(&url);
+    let service = std::sync::Arc::new(service);
     let result = service.create_session(
         &scoped(json!({"catalogAppId":"parent-app","variantId":"456","appId":"456"})),
         &json!({}),
@@ -525,6 +526,7 @@ fn fresh_create_rejects_unowned_variant_before_allocation() {
 #[test]
 fn create_rejects_mismatched_launch_identity_without_network() {
     let (service, path) = service("http://127.0.0.1:1");
+    let service = std::sync::Arc::new(service);
     assert!(
         service
             .create_session(
@@ -630,6 +632,7 @@ fn held_mutation_remains_admitted_after_generation_change(switch_accounts: bool)
         },
     );
     let (service, path) = service(&url);
+    let service = std::sync::Arc::new(service);
     let owner = auth_fixture("fixture-account");
     std::thread::scope(|threads| {
         let mutation = threads.spawn(|| {
@@ -861,6 +864,7 @@ fn account_playability_decides_premium_launches_without_the_membership_service()
         );
     });
     let (service, path) = premium_service(&url);
+    let service = std::sync::Arc::new(service);
     let result = service
         .catalog_launch_inspect(&json!({"appId":"parent-app","variantId":"123"}), &json!({}))
         .unwrap();

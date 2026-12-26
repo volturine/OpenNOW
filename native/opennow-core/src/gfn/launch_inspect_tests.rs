@@ -5,6 +5,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::{Arc, Condvar};
 
 const WAIT: Duration = Duration::from_secs(5);
+/// Shorter than the client's 5 s limit, so an inspection that waits does see the reply.
+const SLOW_MEMBERSHIP: Duration = Duration::from_secs(4);
 
 #[derive(Clone, Copy)]
 struct Scenario {
@@ -14,6 +16,9 @@ struct Scenario {
     variant_status: &'static str,
     /// Hold the connections and membership replies until both requests have arrived.
     overlap: bool,
+    /// Answer the membership request only after `SLOW_MEMBERSHIP`.
+    slow_membership: bool,
+    link_required: bool,
     connections_status: u16,
     subscription_status: u16,
 }
@@ -24,6 +29,8 @@ const PAID: Scenario = Scenario {
     ownership: "MANUAL",
     variant_status: "AVAILABLE",
     overlap: true,
+    slow_membership: false,
+    link_required: false,
     connections_status: 200,
     subscription_status: 200,
 };
@@ -68,7 +75,7 @@ impl Upstream {
                 "definitions",
                 200,
                 json!({"data":{"appStoreDefinitions":[{"store":"STEAM","label":"Steam","features":[],
-                    "accountLinkingMetadata":{"isRequired":false}}]}}),
+                    "accountLinkingMetadata":{"isRequired":scenario.link_required}}]}}),
             )
         } else if request.contains("genreDefinitions") {
             ("definitions", 200, json!({"data":{"genreDefinitions":[]}}))
@@ -103,6 +110,10 @@ impl Upstream {
             if name == "connections" {
                 held();
             }
+        }
+        if scenario.slow_membership && name == "subscription" {
+            std::thread::sleep(SLOW_MEMBERSHIP);
+            self.requests.lock().unwrap().push("membership answered");
         }
         (status, body)
     }
@@ -267,4 +278,37 @@ fn overlapping_reads_are_fenced_by_account_changes_and_cancellation() {
     let cancel = move |_: &GfnService| requests.cancel("inspect");
     let error = inspect(PAID, cancel, permit.token.clone()).0.unwrap_err();
     assert_eq!(error.code, "cancelled");
+}
+
+#[test]
+fn a_store_account_that_settles_the_launch_does_not_wait_for_the_membership() {
+    let slow = Scenario {
+        slow_membership: true,
+        ..PAID
+    };
+    let unlinked = Scenario {
+        link_required: true,
+        ..slow
+    };
+    let failed = Scenario {
+        connections_status: 500,
+        ..slow
+    };
+    for (scenario, expected) in [
+        (unlinked, Ok("link_required")),
+        (failed, Err("upstream_error")),
+    ] {
+        let (result, upstream) = inspect(scenario, |_| {}, Default::default());
+        assert_eq!(upstream.count("subscription"), 1);
+        assert_eq!(upstream.count("membership answered"), 0, "{expected:?}");
+        match expected {
+            Ok(status) => assert_eq!(result.unwrap()["decision"]["status"], status),
+            Err(code) => assert_eq!(result.unwrap_err().code, code),
+        }
+    }
+
+    // A launch the store account allows still needs the reply.
+    let (result, upstream) = inspect(slow, |_| {}, Default::default());
+    assert_eq!(result.unwrap()["decision"]["status"], "ready");
+    assert_eq!(upstream.count("membership answered"), 1);
 }

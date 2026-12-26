@@ -135,7 +135,7 @@ fn read_request(stream: &mut std::net::TcpStream) -> Option<String> {
 }
 
 struct Fixture {
-    service: GfnService,
+    service: std::sync::Arc<GfnService>,
     upstream: Arc<Upstream>,
     path: PathBuf,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -190,7 +190,7 @@ impl Fixture {
             state.restore_attempted = true;
         }
         Self {
-            service,
+            service: std::sync::Arc::new(service),
             upstream,
             path,
             worker: Some(worker),
