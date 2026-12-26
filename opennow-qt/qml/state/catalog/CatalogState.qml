@@ -775,9 +775,16 @@ QtObject {
         return String(game.uuid || game.id || game.launchAppId || "")
     }
 
+    // Every settings change replaces the whole settings object. Screens ask these questions
+    // once per game, so they depend on sets that change only with their own list of games.
+    readonly property var favoriteGameIds: settings.favoriteGameIds
+    readonly property var favoriteGameIdSet: new Set(favoriteGameIds || [])
+    readonly property var hiddenGameIds: settings.hiddenGameIds
+    readonly property var hiddenGameIdSet: new Set(hiddenGameIds || [])
+
     function isFavorite(game) {
         const id = gameIdentity(game)
-        return id !== "" && (settings.favoriteGameIds || []).indexOf(id) >= 0
+        return id !== "" && favoriteGameIdSet.has(id)
     }
 
     function toggleFavorite(game) {
@@ -795,7 +802,7 @@ QtObject {
 
     function isHidden(game) {
         const id = gameIdentity(game)
-        return id !== "" && (settings.hiddenGameIds || []).indexOf(id) >= 0
+        return id !== "" && hiddenGameIdSet.has(id)
     }
 
     function hiddenGameCount() {
