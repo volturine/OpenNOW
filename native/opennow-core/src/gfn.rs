@@ -2094,7 +2094,11 @@ impl GfnService {
                 session,
                 &self.device_id,
                 Some(&hint.session_id),
-                || self.check_scope(session, generation),
+                // This caller already holds `auth_operation`.
+                crate::cloudmatch::AccountFence {
+                    check: || self.check_scope(session, generation),
+                    hold: || self.check_scope(session, generation),
+                },
             )?;
             self.check_scope(session, generation)?;
             routing.discovery_owner = Some((
@@ -2152,8 +2156,8 @@ impl GfnService {
         let mut routing = crate::store_requests::lock(&self.session_routing)?;
         let session_hint = params["sessionId"].as_str();
         let mut discovery_owner = None;
-        // The sweep can take seconds, so it must not hold `auth_operation`: that would stall every
-        // account-scoped read and any account change. The account is rechecked instead.
+        // The sweep can take seconds, so it holds `auth_operation` only to record its result:
+        // holding it throughout would stall every account-scoped read and any account change.
         let result = self.authenticated_read(|session, generation| {
             let (mut params, settings) = self.scoped_session_route(params, settings, session)?;
             if routing.active_owner.as_ref().is_none_or(|owner| {
@@ -2168,7 +2172,14 @@ impl GfnService {
                 session,
                 &self.device_id,
                 session_hint,
-                || self.check_scope(session, generation),
+                crate::cloudmatch::AccountFence {
+                    check: || self.check_scope(session, generation),
+                    hold: || {
+                        let operation = crate::store_requests::lock(&self.auth_operation)?;
+                        self.check_scope(session, generation)?;
+                        Ok(operation)
+                    },
+                },
             )?;
             discovery_owner = Some((
                 session.provider.idp_id.clone(),
@@ -2769,7 +2780,17 @@ impl GfnService {
                     .expect("GFN auth operation poisoned");
                 // An account selected since the read must not have its credential renewed here.
                 self.check_scope(&session, generation)?;
-                self.authenticated_snapshot_locked(TokenPurpose::ServiceId, true)?
+                // Another request may have renewed the rejected credential already.
+                let rejected = self
+                    .state
+                    .lock()
+                    .expect("GFN state poisoned")
+                    .session
+                    .as_ref()
+                    .is_some_and(|current| {
+                        current.tokens.service_token() == session.tokens.service_token()
+                    });
+                self.authenticated_snapshot_locked(TokenPurpose::ServiceId, rejected)?
             };
             self.check_scope(&session, generation)?;
             if renewed_generation != generation

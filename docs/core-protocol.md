@@ -990,9 +990,12 @@ ad, or prepare its stream serialize with account changes. The `session.remote.li
 region sweep does not: it serializes with those seat operations but leaves account
 changes and account-scoped reads free to run. It uses only the credentials of the
 account that was selected when it started, and rechecks that account and its
-generation before each regional request and before recording or returning anything.
-After a switch, logout, or other generation change, including A to B to A, it
-contacts no further region, authorizes no seat, and fails with `stale_account`.
+generation before each regional request. It records its findings only while holding
+off account changes, after one more recheck. A switch or logout during the sweep,
+including A to B to A, therefore stops further regional requests, leaves recorded
+seats and cleanup state as they were, and makes the sweep fail with `stale_account`.
+Clearing the cache has the same effect, except that a clear landing while findings are
+being recorded for that same account may only fail the response.
 
 An active seat belongs to
 its exact session ID, user ID, and provider IDP, independently of the account

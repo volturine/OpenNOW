@@ -122,6 +122,14 @@ struct ActiveSession {
     client: Client,
 }
 
+/// Ties a region sweep to the account it started with.
+pub(crate) struct AccountFence<C, H> {
+    /// Fails once that account is no longer selected.
+    pub check: C,
+    /// Checks it and returns a guard that keeps the selected account from changing.
+    pub hold: H,
+}
+
 struct SessionConflict {
     owner: (String, String),
     received: Instant,
@@ -1215,16 +1223,19 @@ impl CloudMatchService {
             .map(|conflict| conflict.sessions)
     }
 
-    /// Finds the account's existing sessions. `check` fails once `auth` is no longer the selected
-    /// account; no further region is contacted and no state changes after that.
-    pub fn remote_sessions(
+    /// Finds the account's existing sessions. No region is contacted once `account.check` fails,
+    /// and state changes only under `account.hold`, which is never held across a request.
+    pub fn remote_sessions<G>(
         &self,
         params: &Value,
         settings: &Value,
         auth: &AuthSession,
         device_id: &str,
         session_hint: Option<&str>,
-        check: impl Fn() -> Result<(), ServiceError> + Sync,
+        account: AccountFence<
+            impl Fn() -> Result<(), ServiceError> + Sync,
+            impl Fn() -> Result<G, ServiceError>,
+        >,
     ) -> Result<Value, ServiceError> {
         let _admission = self
             .allocation_admission
@@ -1232,6 +1243,7 @@ impl CloudMatchService {
             .map_err(|_| allocation_in_progress())?;
         let client = client_for_settings(&self.client, settings).map_err(invalid)?;
         crate::requests::check()?;
+        let held = (account.hold)()?;
         let conflict = self.take_conflict_sessions(auth);
         let retry = match session_hint.filter(|id| valid_session_id(id)) {
             Some(id) => DiscoveryRetry::Seat(id),
@@ -1244,6 +1256,7 @@ impl CloudMatchService {
             self.store_discovered(&sessions);
             return Ok(json!({"sessions":sessions}));
         }
+        drop(held);
         let deadline = Instant::now() + DISCOVERY_TIMEOUT;
         let current = self
             .active
@@ -1275,9 +1288,15 @@ impl CloudMatchService {
         {
             bases.push(base);
         }
-        let discovery =
-            self.discover_remote_sessions(&client, &headers, bases, deadline, retry, &check);
-        check()?;
+        let discovery = self.discover_remote_sessions(
+            &client,
+            &headers,
+            bases,
+            deadline,
+            retry,
+            &account.check,
+        );
+        let _held = (account.hold)()?;
         let (mut sessions, complete, bases) = discovery?;
         let owner = (auth.provider.idp_id.clone(), auth.user.user_id.clone());
         if let Some(record) = unresolved
@@ -3921,6 +3940,16 @@ fn network(context: &str, error: impl std::fmt::Display) -> ServiceError {
 mod tests {
     use super::*;
 
+    fn same_account() -> AccountFence<
+        impl Fn() -> Result<(), ServiceError> + Sync,
+        impl Fn() -> Result<(), ServiceError>,
+    > {
+        AccountFence {
+            check: || Ok(()),
+            hold: || Ok(()),
+        }
+    }
+
     #[test]
     fn malformed_create_retains_unresolved_ownership_across_restart() {
         let directory = tempfile::tempdir().unwrap();
@@ -4156,7 +4185,7 @@ mod tests {
                     "device"
                 },
                 None,
-                || Ok(()),
+                same_account(),
             );
             if matches!(scenario, "partial" | "malformed" | "queue-unreachable") {
                 assert_eq!(result.unwrap_err().code, "session_discovery_failed");
@@ -4241,8 +4270,14 @@ mod tests {
                 std::fs::remove_file(&path).unwrap();
                 std::fs::create_dir(&path).unwrap();
             }
-            let result =
-                service.remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()));
+            let result = service.remote_sessions(
+                &json!({}),
+                &json!({}),
+                &auth,
+                "device",
+                None,
+                same_account(),
+            );
             if scenario == "remove-failure" {
                 assert_eq!(result.unwrap_err().code, "session_cleanup_pending");
                 std::fs::remove_dir(&path).unwrap();
@@ -4264,7 +4299,14 @@ mod tests {
                 "session_cleanup_pending"
             );
             service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()))
+                .remote_sessions(
+                    &json!({}),
+                    &json!({}),
+                    &auth,
+                    "device",
+                    None,
+                    same_account(),
+                )
                 .unwrap();
             assert!(!path.exists());
             assert!(service.admit_create().is_ok());
@@ -6141,7 +6183,14 @@ mod tests {
             assert!(!error.message.contains("4AF1201E"));
             assert!(service.active()["session"].is_null());
             let response = service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()))
+                .remote_sessions(
+                    &json!({}),
+                    &json!({}),
+                    &auth,
+                    "device",
+                    None,
+                    same_account(),
+                )
                 .unwrap();
             assert_eq!(response["sessions"][0]["sessionId"], "existing-seat");
             assert_eq!(response["sessions"][0]["appId"], 456);
@@ -6179,7 +6228,14 @@ mod tests {
                 )
                 .unwrap();
             service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()))
+                .remote_sessions(
+                    &json!({}),
+                    &json!({}),
+                    &auth,
+                    "device",
+                    None,
+                    same_account(),
+                )
                 .unwrap();
             let discovered = service.discovered.lock().unwrap();
             let session = discovered.get("existing-seat");
@@ -6761,7 +6817,7 @@ mod tests {
                 &conflict_auth(),
                 "device",
                 Some("seat"),
-                || Ok(()),
+                same_account(),
             );
             assert_eq!(result.map_err(|error| error.code), expected);
             let paths = paths.iter().map(|path| format!("GET /v2/{path} HTTP/1.1"));
@@ -6799,7 +6855,7 @@ mod tests {
                 &auth,
                 "device",
                 None,
-                || Ok(()),
+                same_account(),
             );
             let mut paths = vec!["GET /v2/serverInfo HTTP/1.1", "GET /v2/session HTTP/1.1"];
             if known_conflict {

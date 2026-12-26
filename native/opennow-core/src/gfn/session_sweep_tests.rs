@@ -301,10 +301,22 @@ fn account_changes_during_a_sweep_discard_it_and_stop_contacting_regions() {
         // An earlier sweep of the same account and generation succeeded.
         fixture.sweep(|| {}).unwrap();
         let before = fixture.upstream.sent("GET /v2/session ").len();
+        let service = &fixture.service;
+        service
+            .cloudmatch
+            .seed_discovered_sessions(&[json!({"sessionId":"earlier-seat"})]);
         // The change itself completes while the sweep is still waiting for its regions.
         let error = fixture.sweep(|| change(&fixture)).unwrap_err();
         assert_eq!(error.code, "stale_account", "{name}");
         assert_eq!(fixture.discovery_owner(), owner("account-a", 7), "{name}");
+        // The regions that did answer listed `seat-a`; none of that was recorded.
+        assert!(
+            service
+                .cloudmatch
+                .discovered_session("earlier-seat")
+                .is_some(),
+            "{name}"
+        );
         let requests = fixture.upstream.sent("GET /v2/session ");
         assert_eq!(requests.len() - before, 4, "{name}");
         assert!(
@@ -393,6 +405,68 @@ fn rejected_sweep_never_renews_the_account_selected_while_it_waited() {
         assert_eq!(sweep.join().unwrap().unwrap_err().code, "stale_account");
     });
     assert!(fixture.upstream.sent("POST /token ").is_empty());
+}
+
+#[test]
+fn rejected_sweep_reuses_a_credential_another_request_already_renewed() {
+    let fixture = Fixture::new();
+    *fixture.upstream.rejected_token.lock().unwrap() = Some("access-a");
+    fixture
+        .sweep(|| {
+            fixture
+                .service
+                .authenticated_snapshot(TokenPurpose::ServiceId, true)
+                .unwrap();
+        })
+        .unwrap();
+    assert_eq!(fixture.discovery_owner(), owner("account-a", 7));
+    assert_eq!(fixture.upstream.sent("POST /token ").len(), 1);
+}
+
+#[test]
+fn sweep_records_nothing_while_an_account_change_is_in_progress() {
+    let fixture = Fixture::new();
+    let service = &fixture.service;
+    service
+        .cloudmatch
+        .seed_discovered_sessions(&[json!({"sessionId":"earlier-seat"})]);
+    std::thread::scope(|threads| {
+        let sweep = threads.spawn(|| service.remote_sessions(&json!({}), &json!({})));
+        fixture.upstream.wait_for("GET /v2/session ", 4);
+        // Every region answers while a switch holds the account but has not changed it yet.
+        let operation = service.auth_operation.lock().unwrap();
+        fixture.upstream.release();
+        fixture.upstream.wait_for("GET /v2/session ", REGIONS + 1);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!sweep.is_finished());
+        assert!(service.cloudmatch.discovered_session("seat-a").is_none());
+        {
+            let mut state = service.state.lock().unwrap();
+            state.session = service.vault.load("account-b").unwrap();
+            state.generation += 1;
+        }
+        drop(operation);
+        assert_eq!(sweep.join().unwrap().unwrap_err().code, "stale_account");
+    });
+    assert!(service.cloudmatch.discovered_session("seat-a").is_none());
+    assert!(
+        service
+            .cloudmatch
+            .discovered_session("earlier-seat")
+            .is_some()
+    );
+    assert_eq!(fixture.discovery_owner(), None);
+}
+
+#[test]
+fn sweep_still_needs_the_signed_in_provider_in_a_loaded_directory() {
+    let fixture = Fixture::new();
+    fixture.upstream.release();
+    let service = &fixture.service;
+    let sweep = || service.remote_sessions(&json!({}), &json!({}));
+    service.state.lock().unwrap().providers[0].idp_id = "another-provider".into();
+    assert_eq!(sweep().unwrap_err().code, "provider_unavailable");
+    assert!(fixture.upstream.sent("GET /v2/").is_empty());
 }
 
 #[test]
