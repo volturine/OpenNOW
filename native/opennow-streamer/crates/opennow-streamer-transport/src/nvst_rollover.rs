@@ -56,6 +56,13 @@ impl RolloverSearch {
             return None;
         }
         self.failures = self.failures.saturating_add(1);
+        if self.failures == FAILURES_BEFORE_SEARCH + 1 {
+            opennow_streamer_protocol::log::log_async(
+                "INFO",
+                "nvst-video",
+                &format!("SRTP rollover search started highest={highest}"),
+            );
+        }
         if self.failures <= FAILURES_BEFORE_SEARCH || self.next_attempt.is_some_and(|at| now < at) {
             return None;
         }
