@@ -86,29 +86,32 @@ FocusScope {
 
             Flow {
                 width: parent.width
-                spacing: 14
-                GlassButton {
+                spacing: DesktopTokens.px(12)
+                DesktopSettingsButton {
                     id: resumeButton
+                    implicitHeight: DesktopTokens.px(42)
+                    leftPadding: DesktopTokens.px(20); rightPadding: DesktopTokens.px(20)
                     text: qsTr("Return to game")
-                    glyph: "A"
                     primary: true
                     focus: true
                     onClicked: ShellStore.resolveSessionConflict("resume")
                     KeyNavigation.right: newButton
                 }
-                GlassButton {
+                DesktopSettingsButton {
                     id: newButton
+                    implicitHeight: DesktopTokens.px(42)
+                    leftPadding: DesktopTokens.px(20); rightPadding: DesktopTokens.px(20)
                     text: ShellStore.pendingLaunchParams ? qsTr("End game and start new") : qsTr("End game")
-                    glyph: "X"
                     danger: true
                     onClicked: ShellStore.resolveSessionConflict("new")
                     KeyNavigation.left: resumeButton
                     KeyNavigation.right: cancelButton
                 }
-                GlassButton {
+                DesktopSettingsButton {
                     id: cancelButton
+                    implicitHeight: DesktopTokens.px(42)
+                    leftPadding: DesktopTokens.px(20); rightPadding: DesktopTokens.px(20)
                     text: qsTr("Cancel")
-                    glyph: "B"
                     onClicked: ShellStore.resolveSessionConflict("cancel")
                     KeyNavigation.left: newButton
                 }

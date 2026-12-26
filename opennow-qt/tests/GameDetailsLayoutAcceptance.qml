@@ -418,6 +418,13 @@ OwnershipAcceptance {
             inside(notice, panel)
             inside(done, panel)
             inside(find(report, "sessionReportDiagnosticsButton"), panel)
+            function verifyNoControllerGlyphs(item) {
+                if (item.visible && item.hasOwnProperty("glyph")
+                        && typeof item.glyph === "string" && item.glyph !== "")
+                    check(false, "desktop session report displays controller glyph " + item.glyph)
+                for (const child of item.children || []) verifyNoControllerGlyphs(child)
+            }
+            verifyNoControllerGlyphs(report)
             function verifyMetricBounds(item) {
                 if (item.objectName === "sessionReportMetricValue") {
                     inside(item, item.parent.parent)
