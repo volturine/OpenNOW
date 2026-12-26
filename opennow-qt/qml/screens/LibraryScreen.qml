@@ -142,6 +142,8 @@ FocusScope {
                 ShellStore.refreshCloudFavorites()
         }
         catalog.currentIndex = 0
+        // The grid only starts over by itself when the number of games changes.
+        catalog.positionViewAtBeginning()
     }
 
     function resetFilters() {
@@ -150,6 +152,7 @@ FocusScope {
         root.genreIndex = 0
         root.cloudFavoritesOnly = false
         catalog.currentIndex = 0
+        catalog.positionViewAtBeginning()
     }
 
     function closeFilterSheet() {
@@ -326,7 +329,8 @@ FocusScope {
             cellWidth: 172
             cellHeight: 269
             clip: false
-            model: root.games
+            // An array model is copied in full on every change; rows look their game up instead.
+            model: root.games.length
             focus: true
             keyNavigationWraps: false
             highlightFollowsCurrentItem: false
@@ -354,23 +358,24 @@ FocusScope {
             }
             delegate: Item {
                 id: gameDelegate
-                required property var modelData
                 required property int index
+                // A row can outlive its game while the list shrinks.
+                readonly property var game: root.games[index] || null
                 width: catalog.cellWidth; height: catalog.cellHeight
                 PosterTile {
                     width: 156
                     height: 234
-                    title: gameDelegate.modelData.title
-                    artwork: gameDelegate.modelData.imageUrl || ""
+                    title: gameDelegate.game ? String(gameDelegate.game.title || "") : ""
+                    artwork: gameDelegate.game ? (gameDelegate.game.imageUrl || "") : ""
                     showLabel: false
                     focusPolicy: Qt.NoFocus
-                    pinned: ShellStore.isFavorite(gameDelegate.modelData)
+                    pinned: ShellStore.isFavorite(gameDelegate.game)
                     currentItem: catalog.activeFocus && gameDelegate.GridView.isCurrentItem
                     parked: !catalog.activeFocus && gameDelegate.GridView.isCurrentItem
                     onClicked: {
                         catalog.currentIndex = gameDelegate.index
                         catalog.forceActiveFocus()
-                        ShellStore.openGame(gameDelegate.modelData)
+                        ShellStore.openGame(gameDelegate.game)
                     }
                 }
             }

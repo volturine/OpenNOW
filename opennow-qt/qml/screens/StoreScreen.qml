@@ -123,22 +123,24 @@ FocusScope {
             height: parent.height - 16
             cellWidth: width / root.columnCount
             cellHeight: 256
-            model: root.games
+            // An array model is copied in full on every change; rows look their game up instead.
+            model: root.games.length
             currentIndex: root.currentIndex
             highlightFollowsCurrentItem: false
             boundsBehavior: Flickable.StopAtBounds
             delegate: Item {
                 id: posterCell
                 required property int index
-                required property var modelData
+                // A row can outlive its game while the list shrinks.
+                readonly property var game: root.games[index] || null
                 width: catalogGrid.cellWidth
                 height: catalogGrid.cellHeight
                 PosterTile {
                     width: Math.min(156, catalogGrid.cellWidth - 18)
                     height: Math.round(width * 234 / 156)
-                    title: posterCell.modelData && posterCell.modelData.title ? posterCell.modelData.title : qsTr("Game")
-                    artwork: posterCell.modelData ? (posterCell.modelData.imageUrl || posterCell.modelData.heroImageUrl || "") : ""
-                    stores: ConsoleStores.stores(posterCell.modelData)
+                    title: posterCell.game && posterCell.game.title ? posterCell.game.title : qsTr("Game")
+                    artwork: posterCell.game ? (posterCell.game.imageUrl || posterCell.game.heroImageUrl || "") : ""
+                    stores: ConsoleStores.stores(posterCell.game)
                     showLabel: false
                     focusPolicy: Qt.NoFocus
                     currentItem: root.activeFocus && root.currentIndex === posterCell.index
