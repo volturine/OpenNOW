@@ -2688,6 +2688,15 @@ impl SrtpReceiver {
     fn unprotect(&mut self, datagram: &[u8]) -> Result<RtpPacket, NvstDropReason> {
         let header = RtpHeader::parse(datagram).map_err(NvstDropReason::MalformedRtp)?;
         let packet_index = self.replay.guess_packet_index(header.sequence_number)?;
+        self.unprotect_at(datagram, header, packet_index)
+    }
+
+    fn unprotect_at(
+        &mut self,
+        datagram: &[u8],
+        header: RtpHeader,
+        packet_index: u64,
+    ) -> Result<RtpPacket, NvstDropReason> {
         let roc = u32::try_from(packet_index >> 16).map_err(|_| NvstDropReason::ReplayRejected)?;
         let plaintext = match &self.cipher {
             SrtpCipher::AeadAes128Gcm {
@@ -4599,6 +4608,7 @@ impl SrtcpSender {
 pub struct NvstVideoReceiver {
     config: NvstVideoConfig,
     srtp: SrtpReceiver,
+    rollover: RolloverSearch,
     srtcp: Option<SrtcpSender>,
     reorder: RtpReorderBuffer,
     fec_reorder: FecReorderBuffer,
@@ -4635,6 +4645,7 @@ impl NvstVideoReceiver {
         Self {
             config,
             srtp,
+            rollover: RolloverSearch::default(),
             srtcp,
             reorder,
             fec_reorder,
@@ -4820,13 +4831,23 @@ impl NvstVideoReceiver {
             }
             NvstReceiverState::Running => {}
         }
+        let expected_ssrc = self.config.expected_ssrc.or(self.bound_ssrc);
         let packet = match self.srtp.unprotect(datagram) {
-            Ok(packet) => packet,
+            Ok(packet) => {
+                self.rollover.authenticated();
+                packet
+            }
             Err(reason) => {
-                if reason == NvstDropReason::ReplayRejected {
-                    self.replay_rejections += 1;
-                }
-                return vec![NvstReceiveEvent::Dropped(reason)];
+                let recovered =
+                    self.rollover
+                        .recover(&mut self.srtp, datagram, &reason, expected_ssrc, now);
+                let Some(packet) = recovered else {
+                    if reason == NvstDropReason::ReplayRejected {
+                        self.replay_rejections += 1;
+                    }
+                    return vec![NvstReceiveEvent::Dropped(reason)];
+                };
+                packet
             }
         };
         if let Some(expected) = self.config.expected_payload_type
@@ -4839,7 +4860,6 @@ impl NvstVideoReceiver {
                 },
             )];
         }
-        let expected_ssrc = self.config.expected_ssrc.or(self.bound_ssrc);
         if let Some(expected) = expected_ssrc
             && packet.header.ssrc != expected
         {
@@ -5391,6 +5411,10 @@ fn handle_stun_datagram(
         _ => StunDatagram::Invalid,
     }
 }
+
+#[path = "nvst_rollover.rs"]
+mod rollover;
+use rollover::RolloverSearch;
 
 #[path = "nvst_receive_wait.rs"]
 mod receive_wait;
@@ -9727,6 +9751,9 @@ mod tests {
     }
     mod recovery_tests {
         include!("nvst_recovery_tests.rs");
+    }
+    mod rollover_tests {
+        include!("nvst_rollover_tests.rs");
     }
     mod progress_tests {
         include!("nvst_progress_tests.rs");
