@@ -556,6 +556,10 @@ impl VideoDecoder for VaApiDecoder {
         self.finish_pictures(0)
     }
 
+    fn poll(&mut self) -> Result<Vec<DecodedVideoFrame>> {
+        self.finish_pictures(0)
+    }
+
     fn set_input_waiting(&mut self, waiting: bool) {
         self.input_waiting = waiting;
     }

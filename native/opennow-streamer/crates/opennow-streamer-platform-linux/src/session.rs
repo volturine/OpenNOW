@@ -849,6 +849,12 @@ fn run_video_worker(
                                 count: backlog.dropped,
                             },
                         );
+                        // The input a held picture was waiting for is gone; show it
+                        // now, not after the keyframe. A failure resurfaces there.
+                        if let Ok(frames) = poll_decoder(&mut decoder) {
+                            record_decoded_outputs(&decode_timings, &frames);
+                            enqueue_frames(&decoded, &events, frames);
+                        }
                         if !backlog.recovery_queued {
                             need_keyframe = true;
                             emit(&events, BackendEvent::NeedKeyframe);
