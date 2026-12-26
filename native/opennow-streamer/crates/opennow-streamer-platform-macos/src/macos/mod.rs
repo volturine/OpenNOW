@@ -645,16 +645,18 @@ impl MacOsBackend {
             mailbox: Arc::clone(frame_producer.mailbox()),
             frame_available,
         };
+        let start_audio = make_start_audio(Arc::clone(&counters), Arc::clone(&failures));
+        let audio = Arc::new(LateAudio::new(None, start_audio));
+        // Creating the decoder takes a while too, so both start side by side.
+        audio.begin(config.audio)?;
         let video = VideoDecoder::new(
             &config.video,
             video_output.clone(),
             Arc::clone(&counters),
             Arc::clone(&failures),
             config.queues.video_frames_in_flight,
-        )?;
-        let start_audio = make_start_audio(Arc::clone(&counters), Arc::clone(&failures));
-        let audio = Arc::new(LateAudio::new(None, start_audio));
-        audio.begin(config.audio)?;
+        )
+        .inspect_err(|_| audio.stop())?;
         let shared = Arc::new(Shared {
             lifecycle: Lifecycle::running(),
             paused: AtomicBool::new(false),
@@ -945,5 +947,50 @@ mod tests {
         host.join().unwrap();
         assert_eq!(sink.state(), BackendState::Stopped);
         drop(release_audio);
+    }
+
+    #[test]
+    fn a_rejected_video_format_stops_the_audio_start_it_raced() {
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+
+        let (entered, start_entered) = channel();
+        let (release_audio, audio_released) = channel::<()>();
+        let channels = Mutex::new((entered, audio_released));
+        // Held by the injected start, so it dies with the audio and its thread.
+        let owned = Arc::new(());
+        let alive = Arc::downgrade(&owned);
+        let result = MacOsBackend::start_embedded_inner(
+            EmbeddedBackendConfig {
+                audio_muted: Arc::new(AtomicBool::new(true)),
+                video: H264Format::new(
+                    H264ParameterSets::new([0x67, 0xff], [0x68, 0xff]).unwrap(),
+                    VideoColorSpace::Bt709,
+                )
+                .into(),
+                audio: AudioFormat::OPUS_STEREO_48KHZ,
+                audio_output_device: None,
+                queues: QueueLimits::default(),
+            },
+            None::<fn(MetalFrame) -> bool>,
+            move |_, _| {
+                move |_| {
+                    let _owned = &owned;
+                    let channels = channels.lock().unwrap();
+                    let _ = channels.0.send(());
+                    let _ = channels.1.recv();
+                    Err(BackendError::Stopped)
+                }
+            },
+        );
+        assert!(result.is_err());
+        drop(release_audio);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive.strong_count() > 0 {
+            assert!(Instant::now() < deadline, "the audio start outlived it");
+            std::thread::yield_now();
+        }
+        // It never started, or it was asked exactly once.
+        assert!(start_entered.try_iter().count() <= 1);
     }
 }
