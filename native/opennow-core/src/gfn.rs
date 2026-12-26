@@ -36,6 +36,8 @@ mod catalog_tests;
 #[cfg(test)]
 mod routing_tests;
 #[cfg(test)]
+mod session_sweep_tests;
+#[cfg(test)]
 mod store_launch_tests;
 
 pub(crate) const DEFAULT_IDP_ID: &str = "PDiAhv2kJTFeQ7WOPqiQ2tRZ7lGhR2X11dXvM4TZSxg";
@@ -2092,6 +2094,11 @@ impl GfnService {
                 session,
                 &self.device_id,
                 Some(&hint.session_id),
+                // This caller already holds `auth_operation`.
+                crate::cloudmatch::AccountFence {
+                    check: || self.check_scope(session, generation),
+                    hold: || self.check_scope(session, generation),
+                },
             )?;
             self.check_scope(session, generation)?;
             routing.discovery_owner = Some((
@@ -2147,9 +2154,11 @@ impl GfnService {
     pub fn remote_sessions(&self, params: &Value, settings: &Value) -> Result<Value, ServiceError> {
         self.providers()?;
         let mut routing = crate::store_requests::lock(&self.session_routing)?;
-        let _operation = crate::store_requests::lock(&self.auth_operation)?;
         let session_hint = params["sessionId"].as_str();
-        let (result, session, generation) = self.session_read_locked(|session, _| {
+        let mut discovery_owner = None;
+        // The sweep can take seconds, so it holds `auth_operation` only to record its result:
+        // holding it throughout would stall every account-scoped read and any account change.
+        let result = self.authenticated_read(|session, generation| {
             let (mut params, settings) = self.scoped_session_route(params, settings, session)?;
             if routing.active_owner.as_ref().is_none_or(|owner| {
                 !owner.matches(session, params["sessionId"].as_str().unwrap_or(""))
@@ -2157,15 +2166,29 @@ impl GfnService {
             {
                 params.remove("sessionId");
             }
-            self.cloudmatch.remote_sessions(
+            let result = self.cloudmatch.remote_sessions(
                 &params,
                 &settings,
                 session,
                 &self.device_id,
                 session_hint,
-            )
+                crate::cloudmatch::AccountFence {
+                    check: || self.check_scope(session, generation),
+                    hold: || {
+                        let operation = crate::store_requests::lock(&self.auth_operation)?;
+                        self.check_scope(session, generation)?;
+                        Ok(operation)
+                    },
+                },
+            )?;
+            discovery_owner = Some((
+                session.provider.idp_id.clone(),
+                session.user.user_id.clone(),
+                generation,
+            ));
+            Ok(result)
         })?;
-        routing.discovery_owner = Some((session.provider.idp_id, session.user.user_id, generation));
+        routing.discovery_owner = discovery_owner;
         Ok(result)
     }
 
@@ -2750,8 +2773,25 @@ impl GfnService {
             .as_ref()
             .is_err_and(|error| error.code == "http_unauthorized")
         {
-            let (renewed, renewed_generation) =
-                self.authenticated_snapshot(TokenPurpose::ServiceId, true)?;
+            let (renewed, renewed_generation) = {
+                let _operation = self
+                    .auth_operation
+                    .lock()
+                    .expect("GFN auth operation poisoned");
+                // An account selected since the read must not have its credential renewed here.
+                self.check_scope(&session, generation)?;
+                // Another request may have renewed the rejected credential already.
+                let rejected = self
+                    .state
+                    .lock()
+                    .expect("GFN state poisoned")
+                    .session
+                    .as_ref()
+                    .is_some_and(|current| {
+                        current.tokens.service_token() == session.tokens.service_token()
+                    });
+                self.authenticated_snapshot_locked(TokenPurpose::ServiceId, rejected)?
+            };
             self.check_scope(&session, generation)?;
             if renewed_generation != generation
                 || renewed.provider.idp_id != session.provider.idp_id

@@ -1762,7 +1762,7 @@ if(BUILD_TESTING)
         endforeach()
     endif()
 
-    foreach(route home library store theme-store controllers settings settings-account settings-streaming settings-video settings-video-dropdown settings-input settings-network settings-themes settings-advanced settings-advanced-dropdown game-detail game-detail-platform-dropdown sign-in joining inserting stream accounts profile-pin game-accounts persistent-storage media diagnostics updates feedback)
+    foreach(route home library store theme-store controllers settings settings-account settings-streaming settings-video settings-video-dropdown settings-input settings-network settings-themes settings-advanced settings-advanced-dropdown game-detail game-detail-platform-dropdown sign-in joining inserting stream accounts profile-pin game-accounts persistent-storage media updates feedback)
         add_test(NAME "qml-route-${route}"
                  COMMAND opennow-qt --smoke-test --allow-multiple-instances
                          --console --route "${route}" --reduced-motion)
@@ -1771,6 +1771,20 @@ if(BUILD_TESTING)
             TIMEOUT ${OPENNOW_QT_SMOKE_TIMEOUT}
         )
     endforeach()
+    add_test(NAME "qml-route-diagnostics"
+             COMMAND opennow-qt --smoke-test --allow-multiple-instances
+                     --desktop --route "diagnostics" --reduced-motion)
+    set_tests_properties("qml-route-diagnostics" PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT ${OPENNOW_QT_SMOKE_TIMEOUT}
+    )
+    add_test(NAME "qml-route-diagnostics-console"
+             COMMAND opennow-qt --smoke-test --allow-multiple-instances
+                     --console --route "diagnostics" --reduced-motion)
+    set_tests_properties("qml-route-diagnostics-console" PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT ${OPENNOW_QT_SMOKE_TIMEOUT}
+    )
     foreach(surface desktop console)
         foreach(resume_state conflict unavailable resuming finished not-found)
             add_test(NAME "qml-session-resume-${surface}-${resume_state}"

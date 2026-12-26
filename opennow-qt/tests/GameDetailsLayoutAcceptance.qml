@@ -452,9 +452,53 @@ OwnershipAcceptance {
             phase++
             return 0
         }
-        check(phase === 3 && AppController.route === "diagnostics" && AppController.overlay === "",
-              "the focused report Diagnostics action did not navigate")
-        check(playCount === 0 && loader.enabled, "report input leaked to the game modal")
+        if (phase === 3) {
+            check(AppController.route === "diagnostics" && AppController.overlay === "",
+                  "the focused report Diagnostics action did not navigate")
+            const diagnostics = find(host, "desktopDiagnosticsScreen")
+            check(window.desktopSurfaceActive && diagnostics,
+                  "desktop Diagnostics switched to the console shell")
+            const exportReport = find(diagnostics, "diagnosticsExportReportButton")
+            const exportEvidence = find(diagnostics, "diagnosticsExportEvidenceButton")
+            check(exportReport && exportReport.visible && exportReport.enabled,
+                  "desktop Diagnostics redacted report export is unavailable")
+            check(exportEvidence && exportEvidence.visible && exportEvidence.enabled,
+                  "desktop Diagnostics live evidence export is unavailable")
+            check(playCount === 0 && loader.enabled, "report input leaked to the game modal")
+            AppController.navigate("settings")
+            window.applyConsoleSurface(true)
+            phase++
+            return 0
+        }
+        if (phase === 4) {
+            if (window.desktopSurfaceActive || !window.consoleLaunchInputReady)
+                return 0
+            check(AppController.route === "settings", "console mode did not open settings")
+            AppController.goBack()
+            check(AppController.route === "game-detail" && !find(host, "desktopDiagnosticsScreen"),
+                  "console Back did not skip Diagnostics")
+            AppController.navigate("diagnostics")
+            check(AppController.route !== "diagnostics" && !window.desktopSurfaceActive
+                  && !find(host, "desktopDiagnosticsScreen"),
+                  "console mode stayed on Diagnostics after direct navigation")
+            AppController.navigate("home")
+            AppController.showOverlay("session-report")
+            const consoleReport = find(host, "consoleSessionReport")
+            check(consoleReport && !find(consoleReport, "sessionReportDiagnosticsButton"),
+                  "console session report offers Diagnostics")
+            key = Qt.Key_X
+            phase++
+            return 0
+        }
+        if (phase === 5) {
+            check(AppController.route === "home" && AppController.overlay === "session-report",
+                  "X left the console session report")
+            key = Qt.Key_Return
+            phase++
+            return 0
+        }
+        check(AppController.route === "home" && AppController.overlay === "",
+              "Done did not dismiss the console session report")
         return 1
     }
 }

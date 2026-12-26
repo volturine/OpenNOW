@@ -23,16 +23,16 @@ license = "MIT"
 rust-version = "1.85"
 
 [workspace.dependencies]
-aes = "0.8"
+aes = "0.9.4"
 aes-gcm = "0.10"
 audiopus_sys = { version = "0.2.2", features = ["static"] }
 base64 = "0.22"
-ctr = "0.9"
+ctr = "0.10"
 crc32fast = "1"
 getrandom = "0.3"
-ghash = "0.5"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "png"] }
+memchr = "2"
 mtu = "0.3"
 openh264 = { version = "0.9.8", default-features = false, features = ["source"] }
 oxideav-core = "0.1.34"
