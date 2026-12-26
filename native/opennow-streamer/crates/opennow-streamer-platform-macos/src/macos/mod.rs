@@ -1,6 +1,7 @@
 mod audio;
 mod audio_devices;
 mod embedded;
+mod late_audio;
 mod mailbox;
 mod metalfx;
 mod presentation;
@@ -20,17 +21,18 @@ use thiserror::Error;
 use crate::failure::{BackendFailure, FailureReporter, VideoDecodeLoss};
 use crate::format::{
     AudioFormat, Av1Format, BackendConfig, EmbeddedBackendConfig, FormatError, FrameTiming,
-    H264Format, H264Framing, H265Format, RendererRect, ScreenRect, VideoFormat,
+    H264Format, H264Framing, H265Format, QueueLimits, RendererRect, ScreenRect, VideoFormat,
     access_unit_to_avcc,
 };
 use crate::lifecycle::{BackendState, Lifecycle};
-use crate::queue::{BoundedQueue, PushResult};
+use crate::queue::BoundedQueue;
 
 use self::audio::AudioPipeline;
 pub use self::audio_devices::audio_output_devices;
 pub use self::embedded::{
     AdoptedMetalContext, EmbeddedFrameProducer, MetalFrame, MetalRecordedFrame,
 };
+use self::late_audio::LateAudio;
 use self::mailbox::LatestMailbox;
 use self::presentation::PresenterHandle;
 pub use self::profile_probe::{
@@ -99,6 +101,8 @@ pub enum BackendError {
     AppleApi { api: &'static str, status: i32 },
     #[error("CoreAudio output device is unavailable: {0}")]
     AudioOutputDeviceUnavailable(String),
+    #[error("{0}")]
+    AudioUnavailable(String),
     #[error("CoreAudio returned invalid or oversized audio device data")]
     InvalidAudioDeviceData,
     #[error("{0}")]
@@ -339,6 +343,8 @@ impl StreamSink {
         Ok(SubmitOutcome::Accepted)
     }
 
+    /// Drops the packet and returns [`SubmitOutcome::Backpressured`] while CoreAudio is starting, and
+    /// fails with [`BackendError::AudioUnavailable`] once it could not start.
     pub fn submit_opus(&self, packet: &[u8]) -> Result<SubmitOutcome, BackendError> {
         if packet.is_empty() {
             return Err(BackendError::EmptyOpusPacket);
@@ -356,33 +362,25 @@ impl StreamSink {
         if self.shared.paused.load(Ordering::Acquire) {
             return Ok(SubmitOutcome::Paused);
         }
-        let audio = self
-            .shared
-            .audio
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if self.shared.lifecycle.state() != BackendState::Running {
-            return Err(BackendError::Stopped);
+        let outcome = self.shared.audio.submit(packet)?;
+        if matches!(
+            outcome,
+            SubmitOutcome::Backpressured | SubmitOutcome::ReplacedOldest
+        ) {
+            self.shared
+                .counters
+                .opus_packets_dropped
+                .fetch_add(1, Ordering::Relaxed);
         }
-        if self.shared.paused.load(Ordering::Acquire) {
-            return Ok(SubmitOutcome::Paused);
+        if matches!(
+            outcome,
+            SubmitOutcome::Accepted | SubmitOutcome::ReplacedOldest
+        ) {
+            self.shared
+                .counters
+                .opus_submitted
+                .fetch_add(1, Ordering::Relaxed);
         }
-        let audio = audio.as_ref().ok_or(BackendError::Stopped)?;
-        let outcome = match audio.submit(packet) {
-            PushResult::Pushed => SubmitOutcome::Accepted,
-            PushResult::Replaced(_) => {
-                self.shared
-                    .counters
-                    .opus_packets_dropped
-                    .fetch_add(1, Ordering::Relaxed);
-                SubmitOutcome::ReplacedOldest
-            }
-            PushResult::Closed(_) => return Err(BackendError::Stopped),
-        };
-        self.shared
-            .counters
-            .opus_submitted
-            .fetch_add(1, Ordering::Relaxed);
         Ok(outcome)
     }
 
@@ -429,32 +427,13 @@ impl StreamSink {
         Ok(())
     }
 
+    /// Returns before CoreAudio has restarted; [`Self::submit_opus`] reports a failure.
     pub fn reconfigure_audio(&self, format: AudioFormat) -> Result<(), BackendError> {
         format.validate()?;
         if self.shared.lifecycle.state() != BackendState::Running {
             return Err(BackendError::Stopped);
         }
-        let mut audio = self
-            .shared
-            .audio
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if self.shared.lifecycle.state() != BackendState::Running {
-            return Err(BackendError::Stopped);
-        }
-        if let Some(previous) = audio.take() {
-            previous.stop();
-        }
-        *audio = Some(AudioPipeline::start(
-            format,
-            self.shared.audio_output_device.as_deref(),
-            Arc::clone(&self.shared.audio_muted),
-            self.shared.opus_packets,
-            self.shared.pcm_milliseconds,
-            Arc::clone(&self.shared.counters),
-            Arc::clone(&self.shared.failures),
-        )?);
-        Ok(())
+        self.shared.audio.reconfigure(format)
     }
 
     pub fn state(&self) -> BackendState {
@@ -475,19 +454,15 @@ impl StreamSink {
 }
 
 struct Shared {
-    audio_muted: Arc<AtomicBool>,
     lifecycle: Lifecycle,
     paused: AtomicBool,
     counters: Arc<Counters>,
     failures: Arc<FailureReporter>,
     video_output: DecodedFrameOutput,
     video: Mutex<Option<VideoDecoder>>,
-    audio: Mutex<Option<AudioPipeline>>,
+    audio: Arc<LateAudio<AudioPipeline>>,
     presenter: Mutex<Option<PresenterHandle>>,
     video_frames_in_flight: usize,
-    opus_packets: usize,
-    pcm_milliseconds: u32,
-    audio_output_device: Option<String>,
     max_video_access_unit_bytes: usize,
 }
 
@@ -506,14 +481,7 @@ impl Shared {
         self.counters
             .video_frames_dropped
             .fetch_add(discarded as u64, Ordering::Relaxed);
-        if let Some(audio) = self
-            .audio
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
-            audio.stop();
-        }
+        self.audio.stop();
         if let Some(presenter) = self
             .presenter
             .lock()
@@ -523,6 +491,26 @@ impl Shared {
             presenter.stop();
         }
         self.lifecycle.finish_stop();
+    }
+}
+
+fn audio_starter(
+    device: Option<String>,
+    muted: Arc<AtomicBool>,
+    queues: QueueLimits,
+    counters: Arc<Counters>,
+    failures: Arc<FailureReporter>,
+) -> impl Fn(AudioFormat) -> Result<AudioPipeline, BackendError> + Send + Sync + 'static {
+    move |format| {
+        AudioPipeline::start(
+            format,
+            device.as_deref(),
+            Arc::clone(&muted),
+            queues.opus_packets,
+            queues.pcm_milliseconds,
+            Arc::clone(&counters),
+            Arc::clone(&failures),
+        )
     }
 }
 
@@ -557,29 +545,25 @@ impl MacOsBackend {
             Arc::clone(&failures),
             config.queues.video_frames_in_flight,
         )?;
-        let audio = AudioPipeline::start(
-            config.audio,
-            config.audio_output_device.as_deref(),
-            Arc::clone(&config.audio_muted),
-            config.queues.opus_packets,
-            config.queues.pcm_milliseconds,
+        let start_audio = audio_starter(
+            config.audio_output_device,
+            config.audio_muted,
+            config.queues,
             Arc::clone(&counters),
             Arc::clone(&failures),
-        )?;
+        );
+        let audio = start_audio(config.audio)?;
+        let audio = Arc::new(LateAudio::new(Some(audio), start_audio));
         let shared = Arc::new(Shared {
-            audio_muted: config.audio_muted,
             lifecycle: Lifecycle::running(),
             paused: AtomicBool::new(false),
             counters,
             failures,
             video_output,
             video: Mutex::new(Some(video)),
-            audio: Mutex::new(Some(audio)),
+            audio,
             presenter: Mutex::new(Some(presenter)),
             video_frames_in_flight: config.queues.video_frames_in_flight,
-            opus_packets: config.queues.opus_packets,
-            pcm_milliseconds: config.queues.pcm_milliseconds,
-            audio_output_device: config.audio_output_device,
             max_video_access_unit_bytes: config.queues.max_video_access_unit_bytes,
         });
         Ok(Self {
@@ -592,12 +576,15 @@ impl MacOsBackend {
 
     /// Starts VideoToolbox and CoreAudio for a shell-owned Qt/Metal renderer.
     ///
+    /// CoreAudio starts in the background, so video never waits for the output device. Failing to
+    /// start it does not end the session; [`StreamSink::submit_opus`] reports it.
+    ///
     /// This path creates no AppKit object, SDL window, `CAMetalLayer`, `CVDisplayLink`, Metal
     /// device, or Metal command queue. Decoded IOSurface-backed frames are retained in a
     /// latest-frame mailbox until [`EmbeddedFrameProducer::acquire_latest`] transfers them to Qt's
     /// render thread.
     pub fn start_embedded(config: EmbeddedBackendConfig) -> Result<Self, BackendError> {
-        Self::start_embedded_inner(config, None::<fn(MetalFrame) -> bool>)
+        Self::start_embedded_with_audio(config, None::<fn(MetalFrame) -> bool>)
     }
 
     /// Starts embedded output and forwards each newest retained frame to a shell mailbox.
@@ -608,13 +595,29 @@ impl MacOsBackend {
         config: EmbeddedBackendConfig,
         publish: impl Fn(MetalFrame) -> bool + Send + Sync + 'static,
     ) -> Result<Self, BackendError> {
-        Self::start_embedded_inner(config, Some(publish))
+        Self::start_embedded_with_audio(config, Some(publish))
     }
 
-    fn start_embedded_inner(
+    fn start_embedded_with_audio(
         config: EmbeddedBackendConfig,
         publish: Option<impl Fn(MetalFrame) -> bool + Send + Sync + 'static>,
     ) -> Result<Self, BackendError> {
+        let device = config.audio_output_device.clone();
+        let muted = Arc::clone(&config.audio_muted);
+        let queues = config.queues;
+        Self::start_embedded_inner(config, publish, move |counters, failures| {
+            audio_starter(device, muted, queues, counters, failures)
+        })
+    }
+
+    fn start_embedded_inner<StartAudio>(
+        config: EmbeddedBackendConfig,
+        publish: Option<impl Fn(MetalFrame) -> bool + Send + Sync + 'static>,
+        make_start_audio: impl FnOnce(Arc<Counters>, Arc<FailureReporter>) -> StartAudio,
+    ) -> Result<Self, BackendError>
+    where
+        StartAudio: Fn(AudioFormat) -> Result<AudioPipeline, BackendError> + Send + Sync + 'static,
+    {
         config.validate()?;
         let counters = Arc::new(Counters::default());
         let failures = Arc::new(FailureReporter::default());
@@ -642,36 +645,28 @@ impl MacOsBackend {
             mailbox: Arc::clone(frame_producer.mailbox()),
             frame_available,
         };
+        let start_audio = make_start_audio(Arc::clone(&counters), Arc::clone(&failures));
+        let audio = Arc::new(LateAudio::new(None, start_audio));
+        // Creating the decoder takes a while too, so both start side by side.
+        audio.begin(config.audio)?;
         let video = VideoDecoder::new(
             &config.video,
             video_output.clone(),
             Arc::clone(&counters),
             Arc::clone(&failures),
             config.queues.video_frames_in_flight,
-        )?;
-        let audio = AudioPipeline::start(
-            config.audio,
-            config.audio_output_device.as_deref(),
-            Arc::clone(&config.audio_muted),
-            config.queues.opus_packets,
-            config.queues.pcm_milliseconds,
-            Arc::clone(&counters),
-            Arc::clone(&failures),
-        )?;
+        )
+        .inspect_err(|_| audio.stop())?;
         let shared = Arc::new(Shared {
-            audio_muted: config.audio_muted,
             lifecycle: Lifecycle::running(),
             paused: AtomicBool::new(false),
             counters,
             failures,
             video_output,
             video: Mutex::new(Some(video)),
-            audio: Mutex::new(Some(audio)),
+            audio,
             presenter: Mutex::new(None),
             video_frames_in_flight: config.queues.video_frames_in_flight,
-            opus_packets: config.queues.opus_packets,
-            pcm_milliseconds: config.queues.pcm_milliseconds,
-            audio_output_device: config.audio_output_device,
             max_video_access_unit_bytes: config.queues.max_video_access_unit_bytes,
         });
         Ok(Self {
@@ -771,15 +766,7 @@ impl MacOsBackend {
             .counters
             .video_frames_dropped
             .fetch_add(discarded as u64, Ordering::Relaxed);
-        if let Some(audio) = self
-            .shared
-            .audio
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .as_mut()
-        {
-            audio.set_paused(paused)?;
-        }
+        self.shared.audio.set_paused(paused)?;
         if !paused {
             self.shared.paused.store(false, Ordering::Release);
         }
@@ -841,19 +828,15 @@ mod tests {
         .expect("hardware VideoToolbox session");
         let sink = StreamSink {
             shared: Arc::new(Shared {
-                audio_muted: Arc::new(AtomicBool::new(false)),
                 lifecycle: Lifecycle::running(),
                 paused: AtomicBool::new(false),
                 counters,
                 failures: Arc::clone(&failures),
                 video_output,
                 video: Mutex::new(Some(video)),
-                audio: Mutex::new(None),
+                audio: Arc::new(LateAudio::new(None, |_| Err(BackendError::Stopped))),
                 presenter: Mutex::new(None),
                 video_frames_in_flight: 3,
-                opus_packets: 1,
-                pcm_milliseconds: 1,
-                audio_output_device: None,
                 max_video_access_unit_bytes: 1024,
             }),
         };
@@ -867,5 +850,147 @@ mod tests {
         assert_eq!(sink.fatal_failure(), None);
         failures.video_decode_failed(Some(-12_909));
         assert!(sink.fatal_failure().is_some());
+    }
+
+    /// Annex B access units of the shared 64x64 clip; every slice NAL is one frame.
+    fn clip() -> (H264ParameterSets, Vec<Vec<u8>>) {
+        let data = include_bytes!(
+            "../../../opennow-streamer-platform-linux/tests/fixtures/software_decode_64x64.h264"
+        );
+        let mut starts: Vec<usize> = data
+            .windows(3)
+            .enumerate()
+            .filter_map(|(index, bytes)| (bytes == [0, 0, 1]).then_some(index + 3))
+            .collect();
+        starts.push(data.len() + 3);
+        let (mut sps, mut pps, mut units) = (None, None, Vec::new());
+        for range in starts.windows(2) {
+            let mut nal = &data[range[0]..range[1] - 3];
+            while let [rest @ .., 0] = nal {
+                nal = rest;
+            }
+            match nal[0] & 0x1f {
+                1 | 5 => units.push([&[0, 0, 0, 1], nal].concat()),
+                7 => sps = Some(nal.to_vec()),
+                8 => pps = Some(nal.to_vec()),
+                _ => {}
+            }
+        }
+        (
+            H264ParameterSets::new(sps.unwrap(), pps.unwrap()).unwrap(),
+            units,
+        )
+    }
+
+    #[test]
+    #[ignore = "requires a Mac with VideoToolbox hardware decode"]
+    fn video_starts_and_keeps_every_frame_while_audio_start_blocks() {
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        const GUARD: Duration = Duration::from_secs(10);
+        let (parameter_sets, units) = clip();
+        assert_eq!(units.len(), 30);
+        let (release_audio, audio_released) = channel::<()>();
+        let audio_released = Mutex::new(audio_released);
+        let (sink, sink_ready) = channel();
+        let (decoded, frame_decoded) = channel();
+        let (finish, finished) = channel::<()>();
+        let host = std::thread::spawn(move || {
+            let mut backend = MacOsBackend::start_embedded_inner(
+                EmbeddedBackendConfig {
+                    audio_muted: Arc::new(AtomicBool::new(true)),
+                    video: H264Format::new(parameter_sets, VideoColorSpace::Bt709).into(),
+                    audio: AudioFormat::OPUS_STEREO_48KHZ,
+                    audio_output_device: None,
+                    queues: QueueLimits::default(),
+                },
+                Some(move |_frame| {
+                    let _ = decoded.send(());
+                    false
+                }),
+                move |_, _| {
+                    move |_| {
+                        let _ = audio_released.lock().unwrap().recv();
+                        Err(BackendError::AudioOutputDeviceUnavailable("test".into()))
+                    }
+                },
+            )
+            .unwrap();
+            backend.set_paused(false).unwrap();
+            sink.send(backend.sink()).unwrap();
+            let _ = finished.recv_timeout(GUARD);
+            backend.stop();
+        });
+
+        let sink = sink_ready
+            .recv_timeout(GUARD)
+            .expect("the video sink must not wait for audio");
+        for (index, unit) in units.iter().enumerate() {
+            let timing = FrameTiming::new(index as i64 * 1_500, 1_500, 90_000);
+            assert_eq!(
+                sink.submit_h264(unit, H264Framing::AnnexB, timing).unwrap(),
+                SubmitOutcome::Accepted
+            );
+            assert_eq!(
+                sink.submit_opus(&[0xf8]).unwrap(),
+                SubmitOutcome::Backpressured
+            );
+            frame_decoded.recv_timeout(GUARD).expect("decoded frame");
+        }
+        let stats = sink.stats();
+        assert_eq!(stats.video_decoded, 30);
+        assert_eq!(stats.video_frames_dropped, 0);
+        assert_eq!(stats.opus_packets_dropped, 30);
+        // Shutdown does not wait for the blocked start either.
+        finish.send(()).unwrap();
+        host.join().unwrap();
+        assert_eq!(sink.state(), BackendState::Stopped);
+        drop(release_audio);
+    }
+
+    #[test]
+    fn a_rejected_video_format_stops_the_audio_start_it_raced() {
+        use std::sync::mpsc::channel;
+        use std::time::{Duration, Instant};
+
+        let (entered, start_entered) = channel();
+        let (release_audio, audio_released) = channel::<()>();
+        let channels = Mutex::new((entered, audio_released));
+        // Held by the injected start, so it dies with the audio and its thread.
+        let owned = Arc::new(());
+        let alive = Arc::downgrade(&owned);
+        let result = MacOsBackend::start_embedded_inner(
+            EmbeddedBackendConfig {
+                audio_muted: Arc::new(AtomicBool::new(true)),
+                video: H264Format::new(
+                    H264ParameterSets::new([0x67, 0xff], [0x68, 0xff]).unwrap(),
+                    VideoColorSpace::Bt709,
+                )
+                .into(),
+                audio: AudioFormat::OPUS_STEREO_48KHZ,
+                audio_output_device: None,
+                queues: QueueLimits::default(),
+            },
+            None::<fn(MetalFrame) -> bool>,
+            move |_, _| {
+                move |_| {
+                    let _owned = &owned;
+                    let channels = channels.lock().unwrap();
+                    let _ = channels.0.send(());
+                    let _ = channels.1.recv();
+                    Err(BackendError::Stopped)
+                }
+            },
+        );
+        assert!(result.is_err());
+        drop(release_audio);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while alive.strong_count() > 0 {
+            assert!(Instant::now() < deadline, "the audio start outlived it");
+            std::thread::yield_now();
+        }
+        // It never started, or it was asked exactly once.
+        assert!(start_entered.try_iter().count() <= 1);
     }
 }

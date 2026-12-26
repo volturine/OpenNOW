@@ -16,10 +16,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::nvst_audio_jitter::{AudioJitterBuffer, AudioPacket};
-use aes::cipher::{BlockEncrypt, KeyIvInit, StreamCipher};
+use aes::cipher::{BlockCipherEncrypt, InnerIvInit, KeyIvInit, StreamCipher};
 use aes::{Aes128, Aes256};
 use crc32fast::hash as crc32;
-use ctr::{Ctr32BE, Ctr128BE};
+use ctr::{Ctr32BE, Ctr128BE, CtrCore};
 use ghash::{GHash, universal_hash::UniversalHash};
 use hmac::{Hmac, Mac};
 use serde_json::Value;
@@ -56,8 +56,8 @@ use super::nvst_cursor::{
 };
 use super::nvst_haptics::NvstHaptics;
 use super::nvst_input::{
-    BITMAP_CURSORS, COMMAND_BITMAP_CURSOR, GenericHidMessage, NvstEncodedInput,
-    NvstInputChannelState, NvstInputChannels, NvstInputCodec, NvstInputWrite, SonyDeviceControl,
+    COMMAND_BITMAP_CURSOR, GenericHidMessage, NvstEncodedInput, NvstInputChannelState,
+    NvstInputChannels, NvstInputCodec, NvstInputWrite, SonyDeviceControl,
     for_each_generic_hid_message, for_each_sony_output, generic_hid_command,
     native_input_type_is_motion, native_input_type_name, native_input_types,
     next_control_keepalive, server_cursor_messages, sony_device_change_command,
@@ -2833,7 +2833,7 @@ fn aes_gcm_tag_and_ctr(
             let key: &[u8; 16] = encryption_key.try_into().expect("16-byte GCM key");
             let aes = <Aes128 as aes::cipher::KeyInit>::new(key.into());
             aes.encrypt_block((&mut hash_key).into());
-            let mut ctr = Ctr32BE::<Aes128>::new(key.into(), (&j0).into());
+            let mut ctr = Ctr32BE::from_core(CtrCore::inner_iv_init(aes, (&j0).into()));
             ctr.apply_keystream(&mut tag_mask);
             GcmCtr::Aes128(Box::new(ctr))
         }
@@ -2841,7 +2841,7 @@ fn aes_gcm_tag_and_ctr(
             let key: &[u8; 32] = encryption_key.try_into().expect("32-byte GCM key");
             let aes = <Aes256 as aes::cipher::KeyInit>::new(key.into());
             aes.encrypt_block((&mut hash_key).into());
-            let mut ctr = Ctr32BE::<Aes256>::new(key.into(), (&j0).into());
+            let mut ctr = Ctr32BE::from_core(CtrCore::inner_iv_init(aes, (&j0).into()));
             ctr.apply_keystream(&mut tag_mask);
             GcmCtr::Aes256(Box::new(ctr))
         }
@@ -3674,15 +3674,12 @@ fn video_access_unit_is_keyframe(
 }
 
 fn find_annex_b_start_code(bytes: &[u8]) -> Option<(usize, usize)> {
-    for (offset, prefix) in bytes.windows(3).enumerate() {
-        if prefix == [0, 0, 1] {
-            return Some((offset, 3));
-        }
-        if prefix == [0, 0, 0] && bytes.get(offset + 3) == Some(&1) {
-            return Some((offset, 4));
-        }
+    let offset = memchr::memmem::find(bytes, &[0, 0, 1])?;
+    if offset > 0 && bytes[offset - 1] == 0 {
+        Some((offset - 1, 4))
+    } else {
+        Some((offset, 3))
     }
-    None
 }
 
 struct RtpReorderBuffer {
@@ -3942,6 +3939,39 @@ fn gf256_scale(bytes: &mut [u8], coefficient: u8) {
     }
 }
 
+/// Writes the sum of `coefficient * shard` over `terms` to `output`. Shorter shards count as
+/// zero padded.
+///
+/// Shards are first XORed into one partial sum per coefficient bit, and the partial sums are then
+/// weighted by doubling. That leaves only plain XORs per shard, which the compiler vectorizes on
+/// every target, and one round of field arithmetic per output. `bit_sums` is scratch space.
+fn gf256_sum_products<'a>(
+    output: &mut [u8],
+    bit_sums: &mut [Vec<u8>; 8],
+    terms: impl Iterator<Item = (u8, &'a [u8])>,
+) {
+    for sum in bit_sums.iter_mut() {
+        sum.clear();
+        sum.resize(output.len(), 0);
+    }
+    for (coefficient, shard) in terms {
+        for (bit, sum) in bit_sums.iter_mut().enumerate() {
+            if coefficient >> bit & 1 != 0 {
+                for (sum, byte) in sum.iter_mut().zip(shard) {
+                    *sum ^= *byte;
+                }
+            }
+        }
+    }
+    output.fill(0);
+    for sum in bit_sums.iter().rev() {
+        for (output, sum) in output.iter_mut().zip(sum) {
+            let reduction = if *output & 0x80 != 0 { 0x1d } else { 0 };
+            *output = (*output << 1) ^ reduction ^ *sum;
+        }
+    }
+}
+
 fn nvst_cauchy_coefficient(
     data_index: usize,
     parity_index: usize,
@@ -3955,12 +3985,14 @@ fn nvst_cauchy_coefficient(
 /// Reconstructs GameStream's systematic Cauchy Reed-Solomon data shards. Common generic Reed-
 /// Solomon crates use a different Vandermonde generator matrix; feeding NVIDIA parity to one
 /// produces mathematically valid but corrupt H.264 packets.
+///
+/// Returns each missing data shard with its index, padded to `shard_len`.
 fn reconstruct_nvst_cauchy_data(
-    shards: &mut [Option<Vec<u8>>],
+    shards: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
     shard_len: usize,
-) -> Result<(), NvstDropReason> {
+) -> Result<Vec<(usize, Vec<u8>)>, NvstDropReason> {
     if data_shards == 0
         || parity_shards == 0
         || data_shards + parity_shards > u8::MAX as usize
@@ -3976,7 +4008,7 @@ fn reconstruct_nvst_cauchy_data(
         .filter_map(|(index, shard)| shard.is_none().then_some(index))
         .collect::<Vec<_>>();
     if missing.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let parity_rows = shards[data_shards..]
         .iter()
@@ -3990,99 +4022,78 @@ fn reconstruct_nvst_cauchy_data(
         ));
     }
 
+    let coefficient = |data_index, parity_index| {
+        nvst_cauchy_coefficient(data_index, parity_index, parity_shards).ok_or(
+            NvstDropReason::Unsupported(NvstUnsupportedFeature::FecRepair),
+        )
+    };
+    // Missing-data coefficients of each parity row, followed by an identity row that elimination
+    // turns into the inverse.
+    let count = missing.len();
     let mut matrix = parity_rows
         .iter()
-        .map(|&parity_index| {
+        .enumerate()
+        .map(|(row, &parity_index)| {
             missing
                 .iter()
-                .map(|&data_index| {
-                    nvst_cauchy_coefficient(data_index, parity_index, parity_shards).ok_or(
-                        NvstDropReason::Unsupported(NvstUnsupportedFeature::FecRepair),
-                    )
-                })
+                .map(|&data_index| coefficient(data_index, parity_index))
+                .chain((0..count).map(|column| Ok(u8::from(column == row))))
                 .collect::<Result<Vec<_>, _>>()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut recovered = parity_rows
-        .iter()
-        .map(|&parity_index| {
-            let mut bytes = shards[data_shards + parity_index]
-                .as_ref()
-                .expect("selected parity shard is present")
-                .clone();
-            bytes.resize(shard_len, 0);
-            bytes
-        })
-        .collect::<Vec<_>>();
-
-    for (row, &parity_index) in parity_rows.iter().enumerate() {
-        for (data_index, known) in shards[..data_shards].iter().enumerate() {
-            let Some(known) = known.as_ref() else {
-                continue;
-            };
-            let coefficient = nvst_cauchy_coefficient(data_index, parity_index, parity_shards)
-                .ok_or(NvstDropReason::Unsupported(
-                    NvstUnsupportedFeature::FecRepair,
-                ))?;
-            let known_len = known.len().min(shard_len);
-            gf256_axpy(
-                &mut recovered[row][..known_len],
-                &known[..known_len],
-                coefficient,
-            );
-        }
-    }
-
-    // Reduce the missing-data coefficient matrix to identity while applying the same row
-    // operations to whole packet shards.
-    for column in 0..missing.len() {
-        let pivot = (column..missing.len())
+    for column in 0..count {
+        let pivot = (column..count)
             .find(|&row| matrix[row][column] != 0)
             .ok_or(NvstDropReason::Unsupported(
                 NvstUnsupportedFeature::FecRepair,
             ))?;
         matrix.swap(column, pivot);
-        recovered.swap(column, pivot);
         let inverse = gf256_inverse(matrix[column][column]).ok_or(NvstDropReason::Unsupported(
             NvstUnsupportedFeature::FecRepair,
         ))?;
-        gf256_scale(&mut matrix[column][column..], inverse);
-        gf256_scale(&mut recovered[column], inverse);
-        for row in 0..missing.len() {
-            if row == column {
-                continue;
+        gf256_scale(&mut matrix[column], inverse);
+        let pivot_row = matrix[column].clone();
+        for (row, target) in matrix.iter_mut().enumerate() {
+            if row != column {
+                let factor = target[column];
+                gf256_axpy(target, &pivot_row, factor);
             }
-            let coefficient = matrix[row][column];
-            if coefficient == 0 {
-                continue;
-            }
-            let (target_matrix, pivot_matrix) = if row < column {
-                let (before, after) = matrix.split_at_mut(column);
-                (&mut before[row], &after[0])
-            } else {
-                let (before, after) = matrix.split_at_mut(row);
-                (&mut after[0], &before[column])
-            };
-            gf256_axpy(
-                &mut target_matrix[column..],
-                &pivot_matrix[column..],
-                coefficient,
-            );
-            let (target_shard, pivot_shard) = if row < column {
-                let (before, after) = recovered.split_at_mut(column);
-                (&mut before[row], &after[0])
-            } else {
-                let (before, after) = recovered.split_at_mut(row);
-                (&mut after[0], &before[column])
-            };
-            gf256_axpy(target_shard, pivot_shard, coefficient);
         }
     }
 
-    for (data_index, bytes) in missing.into_iter().zip(recovered) {
-        shards[data_index] = Some(bytes);
+    // Remove the known data from each parity shard; what is left depends on the missing data only.
+    let mut bit_sums = std::array::from_fn(|_| Vec::with_capacity(shard_len));
+    let mut remainders = Vec::with_capacity(count);
+    for &parity_index in &parity_rows {
+        let parity = shards[data_shards + parity_index].ok_or(NvstDropReason::Unsupported(
+            NvstUnsupportedFeature::FecRepair,
+        ))?;
+        let mut terms = Vec::with_capacity(data_shards + 1);
+        for (data_index, known) in shards[..data_shards].iter().enumerate() {
+            if let Some(known) = known {
+                terms.push((coefficient(data_index, parity_index)?, *known));
+            }
+        }
+        terms.push((1, parity));
+        let mut remainder = vec![0; shard_len];
+        gf256_sum_products(&mut remainder, &mut bit_sums, terms.into_iter());
+        remainders.push(remainder);
     }
-    Ok(())
+
+    Ok(missing
+        .into_iter()
+        .zip(matrix)
+        .map(|(data_index, row)| {
+            let mut recovered = vec![0; shard_len];
+            let terms = row[count..].iter().copied();
+            gf256_sum_products(
+                &mut recovered,
+                &mut bit_sums,
+                terms.zip(remainders.iter().map(Vec::as_slice)),
+            );
+            (data_index, recovered)
+        })
+        .collect())
 }
 
 impl FecBlock {
@@ -4208,19 +4219,13 @@ impl FecBlock {
                 NvstUnsupportedFeature::FecRepair,
             ))?;
         let template_header = template.header;
-        let mut shard_bytes = self
+        let shard_bytes = self
             .shards
             .iter()
-            .map(|shard| {
-                shard.as_ref().map(|packet| {
-                    let mut bytes = packet.plaintext.clone();
-                    bytes.resize(shard_len, 0);
-                    bytes
-                })
-            })
+            .map(|shard| shard.as_ref().map(|packet| packet.plaintext.as_slice()))
             .collect::<Vec<_>>();
-        reconstruct_nvst_cauchy_data(
-            &mut shard_bytes,
+        let recovered_shards = reconstruct_nvst_cauchy_data(
+            &shard_bytes,
             self.layout.data_shards,
             self.layout.parity_shards,
             shard_len,
@@ -4233,16 +4238,7 @@ impl FecBlock {
                 RtpParseError::InvalidExtensionLength,
             ))?;
         let template_rtp_envelope = template.plaintext[..extension_start].to_vec();
-        for (index, shard) in shard_bytes[..self.layout.data_shards]
-            .iter_mut()
-            .enumerate()
-        {
-            if self.shards[index].is_some() {
-                continue;
-            }
-            let plaintext = shard.as_mut().ok_or(NvstDropReason::Unsupported(
-                NvstUnsupportedFeature::FecRepair,
-            ))?;
+        for (index, mut plaintext) in recovered_shards {
             if plaintext.len() < extension_start + NV_VIDEO_PACKET_LEN {
                 return Err(NvstDropReason::MalformedRtp(
                     RtpParseError::InvalidExtensionLength,
@@ -4260,7 +4256,7 @@ impl FecBlock {
                 .copy_from_slice(&self.layout.frame_index.to_le_bytes());
             plaintext[extension_start + 11] =
                 (self.layout.last_block_index << 6) | (self.layout.block_index << 4);
-            let header = RtpHeader::parse(plaintext).map_err(NvstDropReason::MalformedRtp)?;
+            let header = RtpHeader::parse(&plaintext).map_err(NvstDropReason::MalformedRtp)?;
             let flags = header.gs_video_header.ok_or(NvstDropReason::MalformedRtp(
                 RtpParseError::MissingNvVideoHeader,
             ))?[8]
@@ -4274,7 +4270,7 @@ impl FecBlock {
             let recovered = RtpPacket {
                 index: self.base_index + index as u64,
                 header,
-                plaintext: std::mem::take(plaintext),
+                plaintext,
                 origin: RtpPacketOrigin::RecoveredData,
             };
             // Do not validate the reconstructed FEC word. NVIDIA's reference-compatible
@@ -8575,12 +8571,11 @@ fn run_nvst_webrtc_bundle(
                                     message.raw.len(),
                                     diagnostic_hex(&message.raw, 512),
                                 );
-                                let cursor =
-                                    if BITMAP_CURSORS && message.command == COMMAND_BITMAP_CURSOR {
-                                        cursor_bitmaps.normalize(&message.raw[4..])
-                                    } else {
-                                        message.normalized
-                                    };
+                                let cursor = if message.command == COMMAND_BITMAP_CURSOR {
+                                    cursor_bitmaps.normalize(&message.raw[4..])
+                                } else {
+                                    message.normalized
+                                };
                                 if let Some(cursor) = cursor {
                                     eprintln!(
                                         "NVST cursor dispatch: source={label} type={} id={} bytes={} raw={}",
@@ -9774,6 +9769,10 @@ mod tests {
     }
     mod nack_tests {
         include!("nvst_nack_tests.rs");
+    }
+
+    mod fec_arithmetic {
+        include!("nvst_fec_tests.rs");
     }
 
     mod sender_timing_tests {
@@ -11711,11 +11710,19 @@ mod tests {
         let attempts = attempts.lock().unwrap();
         assert!(attempts.len() > 1);
         assert!(attempts.last().unwrap().duration_since(attempts[0]) >= budget);
+        let mut gaps: Vec<_> = attempts
+            .windows(2)
+            .map(|pair| pair[1].duration_since(pair[0]))
+            .collect();
+        gaps.sort();
+        // A stall while recording one attempt shortens the gap after it, so check the median gap and
+        // the overall rate instead of every gap.
+        let shortest = PING_INTERVAL_BEFORE_CONNECTION - CONTROL_RECEIVE_POLL_INTERVAL;
+        let elapsed: Duration = gaps.iter().sum();
         assert!(
-            attempts
-                .windows(2)
-                .all(|pair| pair[1].duration_since(pair[0])
-                    >= PING_INTERVAL_BEFORE_CONNECTION - CONTROL_RECEIVE_POLL_INTERVAL)
+            gaps[gaps.len() / 2] >= shortest
+                && shortest * gaps.len() as u32 <= elapsed + PING_INTERVAL_BEFORE_CONNECTION,
+            "attempts were sent too often: {gaps:?}"
         );
     }
 
@@ -12682,6 +12689,145 @@ mod tests {
             receiver.unprotect(&tampered),
             Err(NvstDropReason::AuthenticationFailed)
         ));
+    }
+
+    /// NIST GCM test cases 4 and 16, then OpenSSL tags for lengths around the cipher's
+    /// one-block and multi-block paths. The tag covers the ciphertext, so it also pins the keystream.
+    #[test]
+    fn aes_gcm_matches_known_answers_at_every_block_boundary() {
+        fn sealed(key: &[u8], iv: &[u8], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
+            let mut packet = [aad, plaintext].concat();
+            let iv = iv.try_into().expect("12-byte IV");
+            protect_aes_gcm(&mut packet, aad.len(), key, iv, 16);
+            packet.split_off(aad.len())
+        }
+
+        let key = hex_bytes("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
+        let iv = hex_bytes("cafebabefacedbaddecaf888");
+        let aad = hex_bytes("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+        let plaintext = hex_bytes(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+        );
+        assert_eq!(
+            sealed(&key[..16], &iv, &aad, &plaintext),
+            hex_bytes(
+                "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"
+            )
+        );
+        assert_eq!(
+            sealed(&key, &iv, &aad, &plaintext),
+            hex_bytes(
+                "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b"
+            )
+        );
+
+        let key: Vec<u8> = (0..32).collect();
+        let iv: Vec<u8> = (0xa0..0xac).collect();
+        let aad: Vec<u8> = (0x80..0x8c).collect();
+        for (length, aes128_tag, aes256_tag) in [
+            (
+                0,
+                "91f82642ae0a22b23b1d0db09b8803ae",
+                "3f9e26dff290cb14cfa9fcaf707e0b9d",
+            ),
+            (
+                1,
+                "c4bf3ed7415e814b266197b634040dbf",
+                "eafb083b6a8b8bda4c0a234d76e04ad6",
+            ),
+            (
+                15,
+                "408aba196bf433995b9e23f0395f9c5c",
+                "fa6e283596216e66a3d9203a8e9aef88",
+            ),
+            (
+                16,
+                "97108ad5e99fd0fef27eb9b6d4c90f02",
+                "cef01ca6428ecf701591aad806c3a8db",
+            ),
+            (
+                17,
+                "1af45521968fe9c7ae5c4538c779824d",
+                "0107788c3d6eb147f0486a7d64e31f73",
+            ),
+            (
+                64,
+                "1b2029a9ecb1902e416a4e11a48fdae5",
+                "67791bcb57781347fa888d3736931179",
+            ),
+            (
+                127,
+                "b6728697b2d9817a0636173b0d2ef090",
+                "cb3f6b58a3837cc42e061c692f585c67",
+            ),
+            (
+                128,
+                "fb4478b1c9c6beb2d8a5f4d5464f4450",
+                "1ab16c2537665a699a092ecef4464faf",
+            ),
+            (
+                129,
+                "4332e4f4d0c4ebb106fdd38167826c23",
+                "9aa6e86acac6b5f05a159688213b5f1c",
+            ),
+            (
+                1284,
+                "f22e6f23a6365d10f4172436e7526057",
+                "4950f6407b6baf3d3d0c34895fc7fa0a",
+            ),
+            (
+                1500,
+                "518fb21bacc844741f0b6b3f2ae502df",
+                "478b04ea6913eda51c3a19465929203d",
+            ),
+        ] {
+            let plaintext: Vec<u8> = (0..length).map(|i| (i * 7 + 3) as u8).collect();
+            for (key, tag) in [(&key[..16], aes128_tag), (&key[..], aes256_tag)] {
+                let sealed = sealed(key, &iv, &aad, &plaintext);
+                assert_eq!(sealed[length..], hex_bytes(tag), "{length} bytes");
+            }
+        }
+    }
+
+    #[test]
+    fn srtp_aead_aes_gcm_rejects_any_changed_byte_for_every_tag_length() {
+        let session_salt = [0x5a; 12];
+        for authentication_tag_len in [8, 12, 16] {
+            for cipher in [
+                SrtpCipher::AeadAes128Gcm {
+                    encryption_key: [0x11; 16],
+                    session_salt,
+                    authentication_tag_len,
+                },
+                SrtpCipher::AeadAes256Gcm {
+                    encryption_key: [0x22; 32],
+                    session_salt,
+                    authentication_tag_len,
+                },
+            ] {
+                let receiver = SrtpReceiver {
+                    cipher,
+                    replay: ReplayWindow::default(),
+                };
+                let packet = build_plaintext_rtp(7, FLAG_CONTAINS_PIC_DATA, 1, &[0xc3; 150]);
+                let protected = protect_for_test(&receiver, packet.clone(), 0);
+                assert_eq!(protected.len(), packet.len() + authentication_tag_len);
+                let opened = receiver.clone().unprotect(&protected).expect("intact");
+                assert_eq!(opened.plaintext, packet);
+                for index in 0..protected.len() {
+                    let mut tampered = protected.clone();
+                    tampered[index] ^= 0x01;
+                    let result = receiver.clone().unprotect(&tampered);
+                    // The parser checks the extension length in bytes 14 and 15 before the tag.
+                    let rejected = if matches!(index, 14 | 15) {
+                        matches!(result, Err(NvstDropReason::MalformedRtp(_)))
+                    } else {
+                        matches!(result, Err(NvstDropReason::AuthenticationFailed))
+                    };
+                    assert!(rejected, "byte {index}, {authentication_tag_len}-byte tag");
+                }
+            }
+        }
     }
 
     #[test]
@@ -13863,9 +14009,10 @@ mod tests {
         shards[1] = None;
         shards[3] = None;
 
-        reconstruct_nvst_cauchy_data(&mut shards, 5, 2, data[0].len()).expect("two-shard repair");
-        assert_eq!(shards[1].as_deref(), Some(data[1].as_slice()));
-        assert_eq!(shards[3].as_deref(), Some(data[3].as_slice()));
+        let shards = shards.iter().map(Option::as_deref).collect::<Vec<_>>();
+        let recovered =
+            reconstruct_nvst_cauchy_data(&shards, 5, 2, data[0].len()).expect("two-shard repair");
+        assert_eq!(recovered, [(1, data[1].clone()), (3, data[3].clone())]);
     }
 
     #[test]

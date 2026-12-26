@@ -29,6 +29,7 @@ use crate::playout_level::{Playout, RenderTiming};
 use crate::queue::{BoundedQueue, PushResult};
 use crate::ring::PcmRing;
 
+use super::late_audio::AudioEngine;
 use super::{BackendError, Counters};
 
 const MAX_OPUS_FRAME_SAMPLES_PER_CHANNEL: usize = 5_760;
@@ -132,12 +133,14 @@ impl AudioPipeline {
             worker: Some(worker),
         })
     }
+}
 
-    pub(super) fn submit(&self, packet: Vec<u8>) -> PushResult<Vec<u8>> {
+impl AudioEngine for AudioPipeline {
+    fn submit(&self, packet: Vec<u8>) -> PushResult<Vec<u8>> {
         self.packets.push_drop_oldest(packet)
     }
 
-    pub(super) fn set_paused(&mut self, paused: bool) -> Result<(), BackendError> {
+    fn set_paused(&mut self, paused: bool) -> Result<(), BackendError> {
         if paused && let Some(output) = self.output.as_mut() {
             output.set_paused(true)?;
         }
@@ -147,14 +150,6 @@ impl AudioPipeline {
             output.set_paused(false)?;
         }
         Ok(())
-    }
-
-    pub(super) fn stop(mut self) {
-        drop(self.output.take());
-        self.packets.close_and_discard();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
     }
 }
 
@@ -187,8 +182,9 @@ struct AudioOutput {
     callback_context: Box<AudioCallbackContext>,
 }
 
-// Audio Unit control calls have no thread affinity and AudioOutput is always owned behind Shared's
-// audio Mutex. CoreAudio's concurrent render callback touches only the stable callback context.
+// Audio Unit control calls have no thread affinity and AudioOutput is owned by the thread that
+// starts it, then behind LateAudio's Mutex. CoreAudio's concurrent render callback touches only the
+// stable callback context.
 unsafe impl Send for AudioOutput {}
 
 impl AudioOutput {

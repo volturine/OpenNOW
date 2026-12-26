@@ -268,6 +268,32 @@ mod tests {
     }
 
     #[test]
+    fn a_pointer_shown_again_without_a_position_replaces_the_current_one() {
+        let mut bitmaps = NvstCursorBitmaps::default();
+        let mut show = |payload: &[u8]| {
+            let mut wire = vec![0x10, 0x01];
+            wire.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+            wire.extend_from_slice(payload);
+            let messages = crate::nvst_input::server_cursor_messages(&wire);
+            assert_eq!(messages.len(), 1, "payload {payload:02x?}");
+            bitmaps.normalize(&messages[0].raw[4..]).unwrap()
+        };
+        let arrow = show(&bitmap_payload(1000, (0, 0), b"BM-arrow", TRAILER));
+        let attack = show(&bitmap_payload(1001, (0, 0), b"BM-attack", TRAILER));
+        // The image and its scale are omitted, and without a position so are its 4 bytes.
+        for trailer in [&[0xff][..], &[]] {
+            let again = show(&bitmap_payload(1000, (0, 0), b"", trailer));
+            assert_eq!(again[..], arrow[..arrow.len() - 2]);
+            assert!(valid_cursor_channel_message(&again));
+            let again = show(&bitmap_payload(1001, (0, 0), b"", trailer));
+            assert_eq!(again[..], attack[..attack.len() - 2]);
+        }
+        // Captured from a live host: shown again with a position.
+        let moved = show(&[0xe8, 3, 0, 0, 0, 0, 0x9c, 0x1e, 0xbf, 0xd9, 1]);
+        assert_eq!(moved[arrow.len() - 2..], [0x9c, 0x1e, 0xbf, 0xd9]);
+    }
+
+    #[test]
     fn unusable_bitmap_cursors_become_an_arrow() {
         let mut bitmaps = NvstCursorBitmaps::default();
         // Too large for the 16-bit image length of the cursor-channel message.
@@ -316,7 +342,7 @@ mod tests {
         let now = Instant::now();
         let mut capture = NvstCursorCapture::default();
         capture.activate(now);
-        for length in 0..8_u8 {
+        for length in 0..6_u8 {
             let mut bytes = vec![0x10, 0x01, length, 0];
             bytes.resize(4 + usize::from(length), 0);
             assert!(crate::nvst_input::server_cursor_messages(&bytes).is_empty());

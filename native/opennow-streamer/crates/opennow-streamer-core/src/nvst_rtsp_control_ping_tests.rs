@@ -2,6 +2,11 @@ use super::*;
 use std::net::TcpListener;
 
 fn socket_pair() -> (RtspClient, WebSocket<TcpStream>) {
+    // Other tests in this process ask for the decoders, and the first time that loads every Vulkan
+    // driver. glibc starts no thread while it maps them, which takes seconds from a cold disk.
+    // The result is kept, so asking here gets it done before these tests time anything.
+    #[cfg(target_os = "linux")]
+    opennow_streamer_platform::video_backends();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = thread::spawn(move || {
@@ -320,8 +325,17 @@ fn unanswered_websocket_ping_does_not_end_the_session() {
     assert_ne!(first, second);
     assert_eq!(ping.ping_ms(Instant::now()), None);
     assert!(!active.worker.as_ref().unwrap().is_finished());
-    let shutdown = thread::spawn(move || active.shutdown());
-    assert!(matches!(server.read().unwrap(), Message::Close(_)));
+    let requested = Instant::now();
+    let shutdown = thread::spawn(move || {
+        eprintln!("shutdown thread started after {:?}", requested.elapsed());
+        active.shutdown();
+    });
+    let message = server.read().unwrap();
+    assert!(
+        matches!(message, Message::Close(_)),
+        "received {message:?} {:?} after shutdown was requested",
+        requested.elapsed()
+    );
     shutdown.join().unwrap();
 }
 

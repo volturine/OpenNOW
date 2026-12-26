@@ -1214,6 +1214,7 @@
     "idleWarningRemaining": "Your session will end in %1 seconds due to inactivity.",
     "idleWarningInput": "Use your keyboard, mouse, or controller to keep playing.",
     "serverEnded": "The server ended the session.",
+    "audioUnavailable": "Audio is unavailable for the rest of this session: %1",
     "textInputRetry": "Text input could not be delivered. Try pasting again.",
     "textInputUnavailable": "Text input unavailable",
     "sessionStarted": {
@@ -3058,6 +3059,7 @@
       "s_session_first_frame": "First frame",
       "s_session_media_backend": "Media backend",
       "s_session_native_clean": "The native media path completed without decoder or presentation errors.",
+      "s_session_native_errors": "This session reported decoder or presentation errors.",
       "s_session_open_diagnostics": "Open diagnostics",
       "s_session_open_diagnostics_hint": "Open Diagnostics for the redacted recovery timeline.",
       "s_session_played_for": "Played for %1",

@@ -39,6 +39,7 @@ FocusScope {
         if (value === "library" || value === "game-detail") return qsTr("Library")
         if (value === "store") return qsTr("Store")
         if (value === "friends") return qsTr("Friends")
+        if (value === "diagnostics") return qsTr("Diagnostics")
         if (value.indexOf("settings") === 0 || value === "controllers") return qsTr("Settings")
         return qsTr("Home")
     }
@@ -48,6 +49,7 @@ FocusScope {
         if (value === "library" || value === "game-detail") return qsTr("%1 games").arg(ShellStore.catalogTotalCount || ShellStore.catalogGames.length)
         if (value === "store") return qsTr("%1 in catalog").arg(ShellStore.storeTotalCount || ShellStore.storeGames.length)
         if (value === "friends") return qsTr("Coming soon")
+        if (value === "diagnostics") return ""
         if (value.indexOf("settings") === 0 || value === "controllers") return settingsSubtitle
         return ShellStore.catalogTotalCount
             ? qsTr("%1 games").arg(ShellStore.catalogTotalCount)
@@ -84,6 +86,7 @@ FocusScope {
     function contentForRoute(value) {
         if (value === "store") return storeComponent
         if (value === "friends") return friendsComponent
+        if (value === "diagnostics") return diagnosticsComponent
         if (value.indexOf("settings") === 0 || value === "controllers") return settingsComponent
         if (value === "library" || value === "game-detail") return libraryComponent
         return homeComponent
@@ -373,6 +376,7 @@ FocusScope {
         }
     }
     Component { id: friendsComponent; DesktopFriendsScreen {} }
+    Component { id: diagnosticsComponent; DiagnosticsScreen {} }
     Component {
         id: settingsComponent
         DesktopSettingsScreen {

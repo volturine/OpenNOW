@@ -39,12 +39,9 @@ const COMMAND_MOUSE_CURSOR_CAPTURE: u16 = 0x0308;
 // capture. Bifrost keeps this enabled after it turns capture back off so the
 // server continues publishing cursor shape and mode changes.
 const COMMAND_TRACK_REMOTE_CURSOR_IMAGE: u16 = 0x030d;
-/// Whether this client draws the game's own bitmap pointers. Only the Windows client has been
-/// checked against live hosts.
-pub(crate) const BITMAP_CURSORS: bool = cfg!(target_os = "windows");
 /// Level 1 covers the predefined system shapes; the host hides any other pointer and draws it
 /// into the video, where it lags by the full stream delay. Level 2 sends those as bitmaps.
-const REMOTE_CURSOR_TRACKING: u8 = if BITMAP_CURSORS { 2 } else { 1 };
+const REMOTE_CURSOR_TRACKING: u8 = 2;
 const COMMAND_WINDOW_STATE: u16 = 0x0320;
 const COMMAND_SYSTEM_STATE: u16 = 0x0321;
 
@@ -539,7 +536,8 @@ pub(crate) fn server_cursor_messages(bytes: &[u8]) -> Vec<NvstServerCursorMessag
                     normalized,
                 });
             }
-            COMMAND_BITMAP_CURSOR if payload.len() >= 8 => {
+            // An image shown again without a position is only its ID and a zero length.
+            COMMAND_BITMAP_CURSOR if payload.len() >= 6 => {
                 // `NvstCursorBitmaps` decodes these; it needs the session's earlier images.
                 updates.push(NvstServerCursorMessage {
                     command: code,
@@ -1906,12 +1904,7 @@ mod tests {
             )
         );
         assert_eq!(chain[2], hex("0803010001"));
-        let tracking = if cfg!(target_os = "windows") {
-            "0d03010002"
-        } else {
-            "0d03010001"
-        };
-        assert_eq!(chain[3], hex(tracking));
+        assert_eq!(chain[3], hex("0d03010002"));
         assert_eq!(chain[4], hex("20030c00000000001300000000000000"));
         assert_eq!(chain[5], hex("21030c00000000000000000000000000"));
         assert_eq!(chain[6], hex("0b020c00000000000100000001000000"));
@@ -1973,7 +1966,7 @@ mod tests {
 
     #[test]
     fn short_cursor_payloads_do_not_consume_following_commands() {
-        for (code, minimum_length) in [(COMMAND_SYSTEM_CURSOR, 4), (COMMAND_BITMAP_CURSOR, 8)] {
+        for (code, minimum_length) in [(COMMAND_SYSTEM_CURSOR, 4), (COMMAND_BITMAP_CURSOR, 6)] {
             for length in 0..minimum_length {
                 let mut bytes = control_command(code, &vec![0x0f; length]);
                 let visible_offset = bytes.len();

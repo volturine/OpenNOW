@@ -4690,9 +4690,10 @@ fn report_video_frame_accepted(shared: &SharedPipeline, frame: &EncodedFrame) {
 
 #[cfg(target_os = "macos")]
 fn run_macos_audio(shared: Arc<SharedPipeline>) {
-    use opennow_streamer_platform_macos::{AudioFormat, SubmitOutcome};
+    use opennow_streamer_platform_macos::{AudioFormat, BackendError, SubmitOutcome};
 
     let mut configured_channels = 2;
+    let mut unavailable_reported = false;
     while let Some(frame) = shared.audio.pop() {
         if shared.paused.load(Ordering::Acquire) {
             continue;
@@ -4745,6 +4746,17 @@ fn run_macos_audio(shared: Arc<SharedPipeline>) {
                     media: "coreaudio",
                     count: 1,
                 });
+            }
+            // Video does not need audio, so the session goes on without sound, as it does when
+            // the output device disappears during a stream.
+            Err(BackendError::AudioUnavailable(reason)) => {
+                if !std::mem::replace(&mut unavailable_reported, true) {
+                    let _ = shared.feedback.send(MediaFeedback::AudioUnavailable {
+                        backend: "CoreAudio",
+                        reason,
+                        rejected: 0,
+                    });
+                }
             }
             Err(error) => {
                 if !shared.stopped.load(Ordering::Acquire) {
@@ -6375,5 +6387,87 @@ mod tests {
         assert_eq!(media_timestamp_us(48_000, 48_000), 1_000_000);
         assert_eq!(media_timestamp_us(u64::MAX, 90_000), u64::MAX / 90_000);
         assert_eq!(media_timestamp_us(42, 0), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires a Mac with VideoToolbox hardware decode"]
+    fn macos_missing_audio_device_keeps_video_and_is_reported_once() {
+        let clip = include_bytes!(
+            "../../opennow-streamer-platform-linux/tests/fixtures/software_decode_64x64.h264"
+        );
+        let mut starts: Vec<usize> = clip
+            .windows(5)
+            .enumerate()
+            .filter_map(|(index, bytes)| {
+                (bytes[..4] == [0, 0, 0, 1] && bytes[4] & 0x1f == 7
+                    || bytes[..3] == [0, 0, 1] && bytes[3] & 0x1f == 1)
+                    .then_some(index)
+            })
+            .collect();
+        starts.push(clip.len());
+        let (_graphics, frames) = crate::RenderThreadGraphics::new(|| {});
+        let (feedback, received) = std::sync::mpsc::channel();
+        let (host_commands, _host) = std::sync::mpsc::channel();
+        let session = MediaSession::spawn_embedded_macos(
+            Arc::new(OutputBuffers::new()),
+            feedback,
+            host_commands,
+            MediaStreamConfig::default(),
+            &opennow_streamer_protocol::AudioOutputDevice::new(
+                "coreaudio:opennow-test-missing-output".to_owned(),
+            )
+            .unwrap(),
+            frames,
+        )
+        .unwrap();
+        let sink = session.sink();
+        let frame = |codec, data: &[u8], index: u64, keyframe| EncodedFrame {
+            mid: "test".to_owned(),
+            codec,
+            data: Arc::from(data),
+            frame_index: None,
+            timestamp: index * 1_500,
+            clock_rate_hz: 90_000,
+            keyframe,
+            contiguous: true,
+            ssrc: None,
+        };
+        let mut unavailable = 0;
+        let mut audio_packets = 0;
+        // Audio keeps arriving after the failure so that a repeated report would be seen.
+        for (index, range) in starts.windows(2).enumerate() {
+            let data = &clip[range[0]..range[1]];
+            sink.push(frame(MediaCodec::H264, data, index as u64, index == 0));
+            let mut accepted = false;
+            while !accepted || unavailable == 0 {
+                sink.push(frame(
+                    MediaCodec::Opus { channels: 2 },
+                    &[0xf8],
+                    audio_packets,
+                    true,
+                ));
+                audio_packets += 1;
+                match received.recv_timeout(std::time::Duration::from_millis(10)) {
+                    Ok(MediaFeedback::VideoFrameAccepted { .. }) => accepted = true,
+                    Ok(MediaFeedback::AudioUnavailable {
+                        backend, reason, ..
+                    }) => {
+                        assert_eq!(backend, "CoreAudio");
+                        assert!(reason.contains("opennow-test-missing-output"), "{reason}");
+                        unavailable += 1;
+                    }
+                    Ok(other) => panic!("unexpected feedback: {other:?}"),
+                    Err(_) => assert!(audio_packets < 1_000, "no progress"),
+                }
+            }
+        }
+        session.stop();
+        assert_eq!(unavailable, 1);
+        assert!(
+            !received
+                .try_iter()
+                .any(|event| matches!(event, MediaFeedback::AudioUnavailable { .. }))
+        );
     }
 }

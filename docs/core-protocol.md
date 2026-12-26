@@ -86,6 +86,11 @@ Store-link requirements use the store definitions and fresh account state.
 Recorded store-subscription IDs must match the account's active subscriptions.
 App playability, variant readiness, patch metadata, and membership restrictions
 remain independent checks. Unknown metadata is not a positive authorization.
+An inspection reads the game first. When that game is owned, ready, and needs a paid
+membership, the store accounts and the membership are then read side by side; otherwise
+only the reads the decision needs are sent. A store-account error takes precedence.
+When the two reads overlap, the inspection waits for both replies, even if the
+store-account reply alone already fails the inspection or blocks the launch.
 
 `catalog.launch.store.inspect({store?})` resolves the platform-client apps for the
 current streaming region with a `PLATFORM_CLIENT` type filter and returns
@@ -386,6 +391,11 @@ termination with `source: "cloudmatch-http"`, `httpStatus: 404`, `sessionId`, an
 and native transport closure are not terminal evidence. Recovery first polls the exact
 seat before claiming it. `session.poll` with `recoveryMode: true` does not broadcast a
 session change while the recovery owner is deciding whether to claim.
+Its first attempt is limited to five seconds, because a pooled connection that the
+network change silently broke never answers. The retry keeps the ordinary 20-second limit
+and opens a new connection, unless another kept connection to that host is idle: it then
+uses that one, and if it is also dead, can still wait up to 20 seconds. Ordinary polls keep
+the 20-second limit for every attempt.
 
 Negotiated profiles retain normalized `bitDepth` (8 or 10), CloudMatch `chromaFormat`
 (0 or 1), and per-component `*Source` fields. `request`, `finalized`, `server`, and
@@ -517,6 +527,13 @@ before validating and accepting this replacement as a first page. A replacement
 may reuse a previously seen cursor. Growth after the consumed prefix continues
 without replacement. This contract keeps newly discovered higher-ranked matches
 reachable without retaining per-search snapshots in the core.
+
+Unsearched results, with or without filters, list games in the order the core
+saved them: a shelf's games follow the pages saved before the shelf, and later
+pages append. A page that repeats a shelf game does not move it, so saving pages
+while the user scrolls does not cause a replacement. If the saved shelves expire
+after their games were returned, those games leave or move and the next request
+replaces the list once. Search order is by rank and is unaffected.
 
 The result includes `games`, `count`, `totalCount` (matching games),
 `catalogTotalCount`, `hasNextPage`, `nextCursor`, `source:"store-local"`,
@@ -978,7 +995,19 @@ request fails or is cancelled. Pre-allocation failure releases the guard; after
 an allocation exists, the existing receipt and exact-seat cleanup state continue
 to prevent another allocation.
 
-CloudMatch requests serialize with account changes. An active seat belongs to
+CloudMatch requests that create, claim, reconcile, poll, or stop a seat, report an
+ad, or prepare its stream serialize with account changes. The `session.remote.list`
+region sweep does not: it serializes with those seat operations but leaves account
+changes and account-scoped reads free to run. It uses only the credentials of the
+account that was selected when it started, and rechecks that account and its
+generation before each regional request. It records its findings only while holding
+off account changes, after one more recheck. A switch or logout during the sweep,
+including A to B to A, therefore stops further regional requests, leaves recorded
+seats and cleanup state as they were, and makes the sweep fail with `stale_account`.
+Clearing the cache has the same effect, except that a clear landing while findings are
+being recorded for that same account may only fail the response.
+
+An active seat belongs to
 its exact session ID, user ID, and provider IDP, independently of the account
 generation. Returning from account A to B to A, clearing caches, or signing in
 again as A does not revoke A's ownership. New owned-seat operations publish the

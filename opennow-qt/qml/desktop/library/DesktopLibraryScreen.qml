@@ -14,7 +14,11 @@ FocusScope {
     onSelectedCollectionIdChanged: {
         activeFilter = "all"
         closeContext()
+        grid.positionViewAtBeginning()
     }
+    // The grid only starts over by itself when the number of games changes.
+    onActiveFilterChanged: grid.positionViewAtBeginning()
+    onSearchQueryChanged: grid.positionViewAtBeginning()
     property var contextGame: null
     property var presentedContextGame: null
     onContextGameChanged: if (contextGame) presentedContextGame = contextGame
@@ -48,25 +52,24 @@ FocusScope {
             return qsTr("Unhide from library")
         return qsTr("Hide from library")
     }
-    function countHidden() {
-        return root.countWhere(root.isHiddenGame)
-    }
-    function isHiddenGame(game) {
-        return ShellStore.isHidden(game)
-    }
-    function countStore(name) {
-        return root.countWhere(function(game) { return root.storeBlob(game).indexOf(name) >= 0 })
-    }
-    function countWhere(predicate) {
+    readonly property var filterCounts: {
+        const counts = {all: 0, ready: 0, rtx: 0, controller: 0, steam: 0, epic: 0, gog: 0, hidden: 0}
         const source = ShellStore.catalogGames || []
-        let count = 0
-        for (let i = 0; i < source.length; ++i) {
-            if (root.collection && !root.collectionGameIds.has(ShellStore.gameIdentity(source[i])))
+        for (let index = 0; index < source.length; ++index) {
+            const game = source[index]
+            if (root.collection && !root.collectionGameIds.has(ShellStore.gameIdentity(game)))
                 continue
-            if (predicate(source[i]))
-                count += 1
+            const stores = root.storeBlob(game)
+            if (ShellStore.isHidden(game)) ++counts.hidden
+            else ++counts.all
+            if (root.isReady(game)) ++counts.ready
+            if (root.hasRtx(game)) ++counts.rtx
+            if (root.hasController(game)) ++counts.controller
+            if (stores.indexOf("steam") >= 0) ++counts.steam
+            if (stores.indexOf("epic") >= 0) ++counts.epic
+            if (stores.indexOf("gog") >= 0) ++counts.gog
         }
-        return count
+        return counts
     }
     function filteredGames() {
         const query = searchQuery.trim().toLocaleLowerCase()
@@ -78,7 +81,7 @@ FocusScope {
                 continue
             if (query !== "" && String(game.title || "").toLocaleLowerCase().indexOf(query) < 0)
                 continue
-            const hidden = root.isHiddenGame(game)
+            const hidden = ShellStore.isHidden(game)
             if (activeFilter === "hidden") {
                 if (!hidden)
                     continue
@@ -107,15 +110,15 @@ FocusScope {
         && (root.activeFilter === "cloud-favorites" ? ShellStore.remoteFavoritesState === "loading"
             : ShellStore.catalogInitialLoading)
     readonly property var filters: [
-        {key:"all", label:qsTr("All"), count:root.countWhere(function(game) { return !root.isHiddenGame(game) })},
+        {key:"all", label:qsTr("All"), count:root.filterCounts.all},
         {key:"cloud-favorites", label:qsTr("GeForce NOW favorites"), count:ShellStore.remoteFavorites.length},
-        {key:"ready", label:qsTr("Available versions"), count:root.countWhere(root.isReady)},
-        {key:"rtx", label:"RTX", count:root.countWhere(root.hasRtx)},
-        {key:"controller", label:qsTr("Controller"), count:root.countWhere(root.hasController)},
-        {key:"steam", label:"Steam", count:root.countStore("steam")},
-        {key:"epic", label:"Epic", count:root.countStore("epic")},
-        {key:"gog", label:"GOG", count:root.countStore("gog")},
-        {key:"hidden", label:qsTr("Hidden"), count:root.countHidden()}
+        {key:"ready", label:qsTr("Available versions"), count:root.filterCounts.ready},
+        {key:"rtx", label:"RTX", count:root.filterCounts.rtx},
+        {key:"controller", label:qsTr("Controller"), count:root.filterCounts.controller},
+        {key:"steam", label:"Steam", count:root.filterCounts.steam},
+        {key:"epic", label:"Epic", count:root.filterCounts.epic},
+        {key:"gog", label:"GOG", count:root.filterCounts.gog},
+        {key:"hidden", label:qsTr("Hidden"), count:root.filterCounts.hidden}
     ]
     readonly property real tileScale: Math.max(0.75, Math.min(1.5, Number(ShellStore.settings.posterSizeScale || 1.05))) / 1.05
     readonly property int libraryColumns: Math.max(1, Math.floor((grid.width + 10) / (156 * tileScale)))
@@ -306,6 +309,7 @@ FocusScope {
 
     GridView {
         id: grid
+        objectName: "desktopLibraryGrid"
         // The delegate keeps a six-pixel focus/scale gutter. Offset the view by
         // that gutter so the artwork remains on Paper's 24/64 alignment lane.
         x: 18
@@ -315,26 +319,29 @@ FocusScope {
         clip: true
         cellWidth: root.libraryCellW
         cellHeight: root.libraryCellH
-        model: root.games
+        // An array model is copied in full and rebuilds every tile whenever it is
+        // replaced. Rows look their game up instead, so tiles update in place.
+        model: root.games.length
         focus: true
         boundsBehavior: Flickable.StopAtBounds
         Accessible.description: root.waitingForGames ? qsTr("Loading…") : ""
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
         delegate: DesktopPoster {
-            required property var modelData
-            game: modelData
+            required property int index
+            // A row can outlive its game while the list shrinks.
+            game: root.games[index] || null
             tileWidth: root.libraryCellW
             tileHeight: root.libraryCellH
             onClicked: {
-                ShellStore.selectedGame = modelData
-                root.detailsRequested(modelData)
+                ShellStore.selectedGame = game
+                root.detailsRequested(game)
             }
             onDoubleClicked: {
-                ShellStore.selectedGame = modelData
-                root.playRequested(modelData)
+                ShellStore.selectedGame = game
+                root.playRequested(game)
             }
             onContextRequested: (sceneX, sceneY) => {
-                root.contextGame = modelData
+                root.contextGame = game
                 const local = root.mapFromItem(null, sceneX, sceneY)
                 root.contextPoint = Qt.point(Math.min(root.width - 470, Math.max(16, local.x)), Math.min(root.height - 300, Math.max(16, local.y)))
                 root.collectionOpen = false

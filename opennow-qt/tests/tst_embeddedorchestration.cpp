@@ -278,6 +278,31 @@ private slots:
         QVERIFY(result.toBool());
     }
 
+    void unavailableAudioIsAnnouncedWithoutEndingTheStream()
+    {
+        QJSEngine engine;
+        QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
+            var activeSession={sessionId:'seat'}, streamer={status:'streaming'};
+            var streamControlMessage='', accessibilityMessage='', lastError='';
+            var reports=0, updated=null, announced=[];
+            var bugReports={reportStreamError:function(){reports++;}};
+            function updateStreamerFields(fields) {updated=fields;}
+            function streamCaptureAnnounced(message) {announced.push(message);}
+            function qsTr(text) {return {arg:function(value) {return text.replace('%1', value);}};}
+        )JS")).isError());
+        QVERIFY(loadShellFunction(engine, QStringLiteral("acceptNativeEvent")));
+        const auto result = engine.evaluate(QStringLiteral(R"JS(
+            acceptNativeEvent({type:'log',event:'audio-unavailable',backend:'CoreAudio',
+                               reason:'the device is gone',level:'warn',message:'ignored'});
+            announced.length === 1
+                && announced[0] === 'Audio is unavailable for the rest of this session: the device is gone'
+                && streamControlMessage === announced[0] && accessibilityMessage === announced[0]
+                && updated.status === undefined && reports === 0 && lastError === '';
+        )JS"));
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QVERIFY(result.toBool());
+    }
+
     void nativeErrorReportingExcludesAuthoritativeSessionEnds_data()
     {
         QTest::addColumn<QString>("termination");
@@ -3737,12 +3762,17 @@ private slots:
     void cursorModeTransitionsCloseThePreviousButtonOwner()
     {
         const auto streamVideoSource = source(QStringLiteral("src/streaming/StreamVideoItemInput.cpp"));
-        const auto transition = streamVideoSource.indexOf(
-            QStringLiteral("if (relative && !m_rawInputActive) releaseQtMouseButtons();"));
-        const auto switchMode = streamVideoSource.indexOf(
-            QStringLiteral("m_relativeMouse = relative;"), transition);
-        QVERIFY(transition >= 0);
-        QVERIFY(switchMode > transition);
+        // Whoever pressed a button on the host releases it: Qt records only its own
+        // presses, and raw input ignores releases it has no press for.
+        const auto rawGate = streamVideoSource.indexOf(QStringLiteral("if (!m_rawInputActive) {"));
+        const auto recorded = streamVideoSource.indexOf(
+            QStringLiteral("m_submittedMouseButtons.insert(button);"), rawGate);
+        QVERIFY(rawGate >= 0);
+        QVERIFY(recorded > rawGate);
+        QVERIFY(streamVideoSource.contains(QStringLiteral(
+            "if (m_submittedMouseButtons.remove(button) && s_nativeRuntime)")));
+        QVERIFY(streamVideoSource.contains(QStringLiteral(
+            "for (const auto button : std::as_const(m_submittedMouseButtons))")));
 
         const auto embedded = source(QStringLiteral(
             "../native/opennow-streamer/crates/opennow-streamer-platform/src/embedded_input.rs"));

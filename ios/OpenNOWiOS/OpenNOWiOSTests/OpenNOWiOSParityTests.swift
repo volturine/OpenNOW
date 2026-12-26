@@ -7329,6 +7329,63 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertFalse(redacted.contains("2001:db8::1"))
     }
 
+    func testDiagnosticsRedactPathsAndAddressesInKeyNames() async throws {
+        let log = await storedDiagnostics(forJSON: #"""
+        {"files":{"/Users/exampleana/one":1,"\/Users\/examplebob":2,"/Users/examplezo\u00eb/two":3},
+         "hosts":{"https://192.0.2.17/a":4,"http://198.51.100.23:8080":5},
+         "supportedDevices/tablet":6,"releaseNotes":"/Users/examplecat/three"}
+        """#)
+
+        for secret in ["exampleana", "examplebob", "examplezo", "examplecat", "192.0.2.17", "198.51.100.23"] {
+            XCTAssertFalse(log.contains(secret), secret)
+        }
+        XCTAssertTrue(log.contains(#""supportedDevices\/tablet" : 6"#))
+        XCTAssertTrue(log.contains(#""releaseNotes" : "\/Users\/[REDACTED_USER]\/three""#))
+    }
+
+    func testDiagnosticsRedactEscapedPathsAndAddressesInCutOffJSON() async throws {
+        let complete = #"{"path":"\/Users\/exampleana\/one","title":"Example Game","host":"https:\/\/192.0.2.17\/a","nested":"{\"path\":\"\\\/Users\\\/examplebob\\\/two\",\"host\":\"https:\\\/\\\/198.51.100.23\\\/b\"}","twice":"{\"inner\":\"{\\\"path\\\":\\\"\\\\\\\/Users\\\\\\\/examplefay\\\\\\\/four\\\",\\\"host\\\":\\\"https:\\\\\\\/\\\\\\\/203.0.113.40\\\\\\\/c\\\"}\"}","end":0}"#
+        XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(complete.utf8)))
+        let log = await storedDiagnostics(forJSON: String(complete.dropLast(3)))
+
+        for secret in ["exampleana", "examplebob", "examplefay", "192.0.2.17", "198.51.100.23", "203.0.113.40"] {
+            XCTAssertFalse(log.contains(secret), secret)
+        }
+        XCTAssertTrue(log.contains(#""title":"Example Game""#))
+    }
+
+    func testDiagnosticsKeepEntriesWhoseKeyNamesRedactToTheSameText() async throws {
+        let log = await storedDiagnostics(
+            forJSON: #"{"/Users/exampleana":"first entry","/Users/examplebob":"second entry"}"#
+        )
+
+        XCTAssertEqual(log.components(separatedBy: #""\/Users\/[REDACTED_USER]"#).count - 1, 2)
+        XCTAssertTrue(log.contains("first entry"))
+        XCTAssertTrue(log.contains("second entry"))
+    }
+
+    /// The stored log entry for one JSON answer, which must not change when it is redacted again.
+    private func storedDiagnostics(forJSON json: String) async -> String {
+        let store = DiagnosticsHTTPTraceStore()
+        let url = URL(string: "https://example.invalid/answer")!
+        store.record(
+            source: "redaction-test",
+            request: URLRequest(url: url),
+            response: HTTPURLResponse(
+                url: url,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ),
+            responseData: Data(json.utf8),
+            duration: 0,
+            error: nil
+        )
+        let log = await store.export()
+        XCTAssertEqual(DiagnosticsSanitizer.sanitize(log), log)
+        return log
+    }
+
     func testPlaybackAudioPolicyNeverUsesCallAudio() {
         XCTAssertEqual(NativeStreamAudioSessionPolicy.category(enableMic: false), .playback)
         XCTAssertEqual(NativeStreamAudioSessionPolicy.mode(enableMic: false), .moviePlayback)
