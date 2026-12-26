@@ -177,7 +177,14 @@ QtObject {
             && !grid.itemAtIndex(1).children[0].pinned, "a console pin did not update the grid")
         ShellStore.applySetting("favoriteGameIds", [])
         check(library.games[0].id === "row-0" && !tile.children[0].pinned, "a console pin was not removed")
-        library.sortIndex = 0
+        // Scrolled with the wheel, so the first game is still the selected one.
+        grid.contentY = 600
+        library.applyFilter(0, 1)
+        check(library.games.length === 60 && grid.currentIndex === 0 && grid.contentY === 0,
+            "a console sort kept the previous scroll position")
+        grid.contentY = 600
+        library.resetFilters()
+        check(grid.currentIndex === 0 && grid.contentY === 0, "resetting console filters kept the previous scroll position")
         grid.currentIndex = 12
         library.searchQuery = "Row 01"
         checkTiles(grid, library.games, "console search")

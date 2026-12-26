@@ -142,6 +142,8 @@ FocusScope {
                 ShellStore.refreshCloudFavorites()
         }
         catalog.currentIndex = 0
+        // The grid only starts over by itself when the number of games changes.
+        catalog.positionViewAtBeginning()
     }
 
     function resetFilters() {
@@ -150,6 +152,7 @@ FocusScope {
         root.genreIndex = 0
         root.cloudFavoritesOnly = false
         catalog.currentIndex = 0
+        catalog.positionViewAtBeginning()
     }
 
     function closeFilterSheet() {
