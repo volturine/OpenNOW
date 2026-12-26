@@ -387,8 +387,10 @@ and native transport closure are not terminal evidence. Recovery first polls the
 seat before claiming it. `session.poll` with `recoveryMode: true` does not broadcast a
 session change while the recovery owner is deciding whether to claim.
 Its first attempt is limited to five seconds, because a pooled connection that the
-network change silently broke never answers; the retry opens a new connection and keeps
-the ordinary 20-second limit. Ordinary polls keep that limit for every attempt.
+network change silently broke never answers. The retry keeps the ordinary 20-second limit
+and opens a new connection, unless another kept connection to that host is idle: it then
+uses that one, and if it is also dead, can still wait up to 20 seconds. Ordinary polls keep
+the 20-second limit for every attempt.
 
 Negotiated profiles retain normalized `bitDepth` (8 or 10), CloudMatch `chromaFormat`
 (0 or 1), and per-component `*Source` fields. `request`, `finalized`, `server`, and

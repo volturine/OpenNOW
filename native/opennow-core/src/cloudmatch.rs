@@ -3958,7 +3958,7 @@ fn network(context: &str, error: impl std::fmt::Display) -> ServiceError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -5323,7 +5323,7 @@ mod tests {
     /// Answers session reads over keep-alive connections. `answer` gets the connection and the
     /// request's number on it, and returns the delays before the headers and before the body, or
     /// `None` to stay silent. Returns the connection number of every request received.
-    fn keep_alive_session_server(
+    pub(crate) fn keep_alive_session_server(
         answer: impl Fn(usize, usize) -> Option<(u64, u64)> + Send + Clone + 'static,
     ) -> (Url, std::sync::Arc<Mutex<Vec<usize>>>) {
         use std::io::{BufRead, BufReader, Write};
