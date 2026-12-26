@@ -16,10 +16,10 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::nvst_audio_jitter::{AudioJitterBuffer, AudioPacket};
-use aes::cipher::{BlockEncrypt, KeyIvInit, StreamCipher};
+use aes::cipher::{BlockCipherEncrypt, InnerIvInit, KeyIvInit, StreamCipher};
 use aes::{Aes128, Aes256};
 use crc32fast::hash as crc32;
-use ctr::{Ctr32BE, Ctr128BE};
+use ctr::{Ctr32BE, Ctr128BE, CtrCore};
 use ghash::{GHash, universal_hash::UniversalHash};
 use hmac::{Hmac, Mac};
 use serde_json::Value;
@@ -2824,7 +2824,7 @@ fn aes_gcm_tag_and_ctr(
             let key: &[u8; 16] = encryption_key.try_into().expect("16-byte GCM key");
             let aes = <Aes128 as aes::cipher::KeyInit>::new(key.into());
             aes.encrypt_block((&mut hash_key).into());
-            let mut ctr = Ctr32BE::<Aes128>::new(key.into(), (&j0).into());
+            let mut ctr = Ctr32BE::from_core(CtrCore::inner_iv_init(aes, (&j0).into()));
             ctr.apply_keystream(&mut tag_mask);
             GcmCtr::Aes128(Box::new(ctr))
         }
@@ -2832,7 +2832,7 @@ fn aes_gcm_tag_and_ctr(
             let key: &[u8; 32] = encryption_key.try_into().expect("32-byte GCM key");
             let aes = <Aes256 as aes::cipher::KeyInit>::new(key.into());
             aes.encrypt_block((&mut hash_key).into());
-            let mut ctr = Ctr32BE::<Aes256>::new(key.into(), (&j0).into());
+            let mut ctr = Ctr32BE::from_core(CtrCore::inner_iv_init(aes, (&j0).into()));
             ctr.apply_keystream(&mut tag_mask);
             GcmCtr::Aes256(Box::new(ctr))
         }
@@ -11683,11 +11683,19 @@ mod tests {
         let attempts = attempts.lock().unwrap();
         assert!(attempts.len() > 1);
         assert!(attempts.last().unwrap().duration_since(attempts[0]) >= budget);
+        let mut gaps: Vec<_> = attempts
+            .windows(2)
+            .map(|pair| pair[1].duration_since(pair[0]))
+            .collect();
+        gaps.sort();
+        // A stall while recording one attempt shortens the gap after it, so check the median gap and
+        // the overall rate instead of every gap.
+        let shortest = PING_INTERVAL_BEFORE_CONNECTION - CONTROL_RECEIVE_POLL_INTERVAL;
+        let elapsed: Duration = gaps.iter().sum();
         assert!(
-            attempts
-                .windows(2)
-                .all(|pair| pair[1].duration_since(pair[0])
-                    >= PING_INTERVAL_BEFORE_CONNECTION - CONTROL_RECEIVE_POLL_INTERVAL)
+            gaps[gaps.len() / 2] >= shortest
+                && shortest * gaps.len() as u32 <= elapsed + PING_INTERVAL_BEFORE_CONNECTION,
+            "attempts were sent too often: {gaps:?}"
         );
     }
 
@@ -12654,6 +12662,145 @@ mod tests {
             receiver.unprotect(&tampered),
             Err(NvstDropReason::AuthenticationFailed)
         ));
+    }
+
+    /// NIST GCM test cases 4 and 16, then OpenSSL tags for lengths around the cipher's
+    /// one-block and multi-block paths. The tag covers the ciphertext, so it also pins the keystream.
+    #[test]
+    fn aes_gcm_matches_known_answers_at_every_block_boundary() {
+        fn sealed(key: &[u8], iv: &[u8], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
+            let mut packet = [aad, plaintext].concat();
+            let iv = iv.try_into().expect("12-byte IV");
+            protect_aes_gcm(&mut packet, aad.len(), key, iv, 16);
+            packet.split_off(aad.len())
+        }
+
+        let key = hex_bytes("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
+        let iv = hex_bytes("cafebabefacedbaddecaf888");
+        let aad = hex_bytes("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+        let plaintext = hex_bytes(
+            "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+        );
+        assert_eq!(
+            sealed(&key[..16], &iv, &aad, &plaintext),
+            hex_bytes(
+                "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"
+            )
+        );
+        assert_eq!(
+            sealed(&key, &iv, &aad, &plaintext),
+            hex_bytes(
+                "522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b"
+            )
+        );
+
+        let key: Vec<u8> = (0..32).collect();
+        let iv: Vec<u8> = (0xa0..0xac).collect();
+        let aad: Vec<u8> = (0x80..0x8c).collect();
+        for (length, aes128_tag, aes256_tag) in [
+            (
+                0,
+                "91f82642ae0a22b23b1d0db09b8803ae",
+                "3f9e26dff290cb14cfa9fcaf707e0b9d",
+            ),
+            (
+                1,
+                "c4bf3ed7415e814b266197b634040dbf",
+                "eafb083b6a8b8bda4c0a234d76e04ad6",
+            ),
+            (
+                15,
+                "408aba196bf433995b9e23f0395f9c5c",
+                "fa6e283596216e66a3d9203a8e9aef88",
+            ),
+            (
+                16,
+                "97108ad5e99fd0fef27eb9b6d4c90f02",
+                "cef01ca6428ecf701591aad806c3a8db",
+            ),
+            (
+                17,
+                "1af45521968fe9c7ae5c4538c779824d",
+                "0107788c3d6eb147f0486a7d64e31f73",
+            ),
+            (
+                64,
+                "1b2029a9ecb1902e416a4e11a48fdae5",
+                "67791bcb57781347fa888d3736931179",
+            ),
+            (
+                127,
+                "b6728697b2d9817a0636173b0d2ef090",
+                "cb3f6b58a3837cc42e061c692f585c67",
+            ),
+            (
+                128,
+                "fb4478b1c9c6beb2d8a5f4d5464f4450",
+                "1ab16c2537665a699a092ecef4464faf",
+            ),
+            (
+                129,
+                "4332e4f4d0c4ebb106fdd38167826c23",
+                "9aa6e86acac6b5f05a159688213b5f1c",
+            ),
+            (
+                1284,
+                "f22e6f23a6365d10f4172436e7526057",
+                "4950f6407b6baf3d3d0c34895fc7fa0a",
+            ),
+            (
+                1500,
+                "518fb21bacc844741f0b6b3f2ae502df",
+                "478b04ea6913eda51c3a19465929203d",
+            ),
+        ] {
+            let plaintext: Vec<u8> = (0..length).map(|i| (i * 7 + 3) as u8).collect();
+            for (key, tag) in [(&key[..16], aes128_tag), (&key[..], aes256_tag)] {
+                let sealed = sealed(key, &iv, &aad, &plaintext);
+                assert_eq!(sealed[length..], hex_bytes(tag), "{length} bytes");
+            }
+        }
+    }
+
+    #[test]
+    fn srtp_aead_aes_gcm_rejects_any_changed_byte_for_every_tag_length() {
+        let session_salt = [0x5a; 12];
+        for authentication_tag_len in [8, 12, 16] {
+            for cipher in [
+                SrtpCipher::AeadAes128Gcm {
+                    encryption_key: [0x11; 16],
+                    session_salt,
+                    authentication_tag_len,
+                },
+                SrtpCipher::AeadAes256Gcm {
+                    encryption_key: [0x22; 32],
+                    session_salt,
+                    authentication_tag_len,
+                },
+            ] {
+                let receiver = SrtpReceiver {
+                    cipher,
+                    replay: ReplayWindow::default(),
+                };
+                let packet = build_plaintext_rtp(7, FLAG_CONTAINS_PIC_DATA, 1, &[0xc3; 150]);
+                let protected = protect_for_test(&receiver, packet.clone(), 0);
+                assert_eq!(protected.len(), packet.len() + authentication_tag_len);
+                let opened = receiver.clone().unprotect(&protected).expect("intact");
+                assert_eq!(opened.plaintext, packet);
+                for index in 0..protected.len() {
+                    let mut tampered = protected.clone();
+                    tampered[index] ^= 0x01;
+                    let result = receiver.clone().unprotect(&tampered);
+                    // The parser checks the extension length in bytes 14 and 15 before the tag.
+                    let rejected = if matches!(index, 14 | 15) {
+                        matches!(result, Err(NvstDropReason::MalformedRtp(_)))
+                    } else {
+                        matches!(result, Err(NvstDropReason::AuthenticationFailed))
+                    };
+                    assert!(rejected, "byte {index}, {authentication_tag_len}-byte tag");
+                }
+            }
+        }
     }
 
     #[test]

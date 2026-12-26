@@ -11,7 +11,6 @@ base64.workspace = true
 ctr.workspace = true
 crc32fast.workspace = true
 getrandom.workspace = true
-ghash.workspace = true
 hmac.workspace = true
 memchr.workspace = true
 mtu.workspace = true
@@ -23,6 +22,14 @@ sha1.workspace = true
 socket2.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
+
+# ghash 0.6 finds the ARM instructions at run time; 0.5 needs a build flag for them.
+# On x86, 0.6 needs AVX and is otherwise software-only, so CPUs without AVX would get slower.
+[target.'cfg(any(target_arch = "x86", target_arch = "x86_64"))'.dependencies]
+ghash = "0.5"
+
+[target.'cfg(not(any(target_arch = "x86", target_arch = "x86_64")))'.dependencies]
+ghash = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 str0m = { workspace = true, features = ["wincrypto-dimpl"] }
