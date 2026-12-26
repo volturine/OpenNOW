@@ -822,6 +822,7 @@ fn fresh_create_provenance_failure_keeps_public_owner_and_durable_cleanup() {
         service
             .cloudmatch
             .set_test_control_base(url::Url::parse(&url).unwrap());
+        let service = std::sync::Arc::new(service);
         std::fs::create_dir(path.join("webrtc-session.json")).unwrap();
         let result = service.create_session(
             &launch_params("123"),
@@ -900,6 +901,7 @@ fn fresh_create_write_ahead_record_survives_handoff_and_acceptance_until_stop() 
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     service
         .create_session(&launch_params("123"), &json!({}), |settings| {
             Ok(settings.clone())
@@ -995,6 +997,7 @@ fn failed_fresh_seat_identification_keeps_original_write_ahead_and_exact_cleanup
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     let result = service.create_session(&launch_params("123"), &json!({}), |settings| {
         Ok(settings.clone())
     });
@@ -1040,6 +1043,7 @@ fn unrelated_terminal_poll_preserves_the_durable_allocation_obligation() {
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     service
         .create_session(&launch_params("123"), &json!({}), |settings| {
             Ok(settings.clone())
@@ -1092,6 +1096,7 @@ fn accepted_fresh_seat_authoritative_termination_clears_durable_obligation() {
         service
             .cloudmatch
             .set_test_control_base(url::Url::parse(&url).unwrap());
+        let service = std::sync::Arc::new(service);
         service
             .create_session(&launch_params("123"), &json!({}), |settings| {
                 Ok(settings.clone())
@@ -1156,6 +1161,7 @@ fn create_uses_the_launched_variant_hdr_metadata_without_saving_settings() {
         service
             .cloudmatch
             .set_test_control_base(url::Url::parse(&url).unwrap());
+        let service = std::sync::Arc::new(service);
         let mut params = launch_params("123");
         params["runtimeCapabilities"] = capabilities.clone();
         let settings =
@@ -1211,6 +1217,7 @@ fn native_session_end_releases_owned_seat_before_next_allocation() {
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     let seat = json!({"sessionId":"ended-seat","status":3});
     service.cloudmatch.seed_owned_session(seat.clone());
     service.session_routing.lock().unwrap().active_owner =
@@ -1291,7 +1298,7 @@ fn native_session_end_clears_the_same_seat_after_control_generation_changes() {
     std::fs::remove_dir_all(path).unwrap();
 }
 
-fn created_native_session() -> (GfnService, PathBuf, Value) {
+fn created_native_session() -> (std::sync::Arc<GfnService>, PathBuf, Value) {
     let mut responses = launch_metadata();
     responses.push((
         200,
@@ -1309,6 +1316,7 @@ fn created_native_session() -> (GfnService, PathBuf, Value) {
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     let created = service
         .create_session(&launch_params("123"), &json!({}), |settings| {
             Ok(settings.clone())
@@ -1686,6 +1694,7 @@ fn reject_concurrent_create_during(discovery: bool) {
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     if discovery {
         expire_discovery(&service);
     }
@@ -2667,6 +2676,7 @@ fn durable_seat_republication_does_not_renew_allocation_receipt_authority() {
     service
         .cloudmatch
         .set_test_control_base(url::Url::parse(&url).unwrap());
+    let service = std::sync::Arc::new(service);
     service
         .create_session(&launch_params("123"), &json!({}), |settings| {
             Ok(settings.clone())

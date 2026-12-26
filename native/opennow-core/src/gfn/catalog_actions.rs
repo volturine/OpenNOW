@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
@@ -380,7 +381,7 @@ impl GfnService {
         })
     }
     pub fn catalog_launch_inspect(
-        &self,
+        self: &Arc<Self>,
         params: &Value,
         settings: &Value,
     ) -> Result<Value, ServiceError> {
@@ -390,16 +391,6 @@ impl GfnService {
             return self.store_launch_inspect(params, Some((&app_id, &variant_id)), settings);
         }
         let mut result = self.catalog_game(&json!({"appId":app_id}), settings)?;
-        let read_subscription = || {
-            let subscription = self.subscription(settings)?;
-            if subscription["scope"] != result["scope"] {
-                return Err(ServiceError {
-                    code: "stale_account",
-                    message: "The membership account changed.".into(),
-                });
-            }
-            Ok(subscription["subscription"].clone())
-        };
         let game = &result["game"];
         let owned = selected_variant(game, &variant_id).filter(|variant| {
             matches!(
@@ -413,29 +404,48 @@ impl GfnService {
             requires_paid_membership(game)
                 && readiness_decision(game, variant, PlayabilityMetadata::Required).is_none()
         });
-        let request = crate::requests::current();
-        let (access, subscription) = std::thread::scope(|threads| {
-            let subscription = needs_both
-                .then(|| threads.spawn(|| crate::requests::scope(request, read_subscription)));
-            let access = owned.map(|_| self.account_connections(settings));
-            let subscription =
-                subscription.map(|worker| worker.join().expect("membership worker panicked"));
-            (access.transpose(), subscription)
+        // Not a scoped thread: when the store account alone settles the launch, the answer must not
+        // wait for the membership service. The read then ends by itself and its reply is dropped.
+        let membership = needs_both.then(|| {
+            let (service, request) = (self.clone(), crate::requests::current());
+            let (scope, settings) = (result["scope"].clone(), settings.clone());
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            std::thread::spawn(move || {
+                let _ = sender.send(crate::requests::scope(request, || {
+                    service.launch_membership(&scope, &settings)
+                }));
+            });
+            receiver
         });
-        let access = access?.unwrap_or(Value::Null);
+        let access = owned
+            .map(|_| self.account_connections(settings))
+            .transpose()?
+            .unwrap_or(Value::Null);
         if owned.is_some() && access["scope"] != result["scope"] {
             return Err(ServiceError {
                 code: "stale_account",
                 message: "The store account changed.".into(),
             });
         }
-        let decision = launch_decision(game, &app_id, &variant_id, &access, || {
-            subscription.unwrap_or_else(read_subscription)
+        let decision = launch_decision(game, &app_id, &variant_id, &access, || match membership {
+            Some(reply) => reply.recv().expect("membership worker panicked"),
+            None => self.launch_membership(&result["scope"], settings),
         })?;
         result["decision"] = serde_json::to_value(decision).expect("launch decision serializable");
         result["appId"] = json!(app_id);
         result["variantId"] = json!(variant_id);
         Ok(result)
+    }
+
+    fn launch_membership(&self, scope: &Value, settings: &Value) -> Result<Value, ServiceError> {
+        let mut subscription = self.subscription(settings)?;
+        if subscription["scope"] != *scope {
+            return Err(ServiceError {
+                code: "stale_account",
+                message: "The membership account changed.".into(),
+            });
+        }
+        Ok(subscription["subscription"].take())
     }
 
     pub fn catalog_mutate(

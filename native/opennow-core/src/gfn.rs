@@ -1780,7 +1780,7 @@ impl GfnService {
     }
 
     pub fn create_session(
-        &self,
+        self: &std::sync::Arc<Self>,
         params: &Value,
         settings: &Value,
         resolve_profile: impl FnOnce(&Value) -> Result<Value, ServiceError>,
