@@ -19,6 +19,10 @@ const DEFAULT_STREAMING_BASE: &str = "https://prod.cloudmatchbeta.nvidiagrid.net
 const DEFAULT_STUN_SERVER: &str = "stun:s1.stun.gamestream.nvidia.com:19308";
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(12);
 const DISCOVERY_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+/// First attempt of a poll made to recover a stream. The network change that broke the stream often
+/// leaves a pooled connection that never answers; giving up on it makes the retry open a new one.
+/// The later attempts keep the client's own timeout, so a slow answer still arrives.
+const RECOVERY_FIRST_POLL_TIMEOUT: Duration = Duration::from_secs(5);
 const NETWORK_TEST_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const MAXIMUM_NETWORK_TEST_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_DISCOVERY_REGIONS: usize = 32;
@@ -877,7 +881,14 @@ impl CloudMatchService {
         let base = trusted_cloudmatch_base(&control_base)?;
         let token = session_token(auth);
         let headers = cloudmatch_headers(token, device_id)?;
-        let payload = match self.get_session(&client, &base, &session_id, &headers) {
+        let first_timeout = (params["recoveryMode"] == true).then_some(RECOVERY_FIRST_POLL_TIMEOUT);
+        let payload = match self.get_session_with_first_timeout(
+            &client,
+            &base,
+            &session_id,
+            &headers,
+            first_timeout,
+        ) {
             Ok(payload) => payload,
             Err(error) if error.code == "session_not_found" => {
                 self.complete_stop(&session_id)?;
@@ -1786,6 +1797,17 @@ impl CloudMatchService {
         session_id: &str,
         headers: &HeaderMap,
     ) -> Result<Value, ServiceError> {
+        self.get_session_with_first_timeout(client, base, session_id, headers, None)
+    }
+
+    fn get_session_with_first_timeout(
+        &self,
+        client: &Client,
+        base: &Url,
+        session_id: &str,
+        headers: &HeaderMap,
+        first_timeout: Option<Duration>,
+    ) -> Result<Value, ServiceError> {
         let url = base
             .join(&format!("v2/session/{session_id}"))
             .map_err(|_| invalid("Invalid CloudMatch polling URL"))?;
@@ -1793,7 +1815,13 @@ impl CloudMatchService {
         let url = self.fixture_url(url);
         let mut last_error = None;
         for attempt in 0..=2 {
-            match client.get(url.clone()).headers(headers.clone()).send() {
+            let mut request = client.get(url.clone()).headers(headers.clone());
+            if attempt == 0
+                && let Some(timeout) = first_timeout
+            {
+                request = request.timeout(timeout);
+            }
+            match request.send() {
                 Ok(response) if attempt < 2 && is_transient_status(response.status().as_u16()) => {
                     thread::sleep(Duration::from_millis(if attempt == 0 { 250 } else { 750 }));
                 }
@@ -1805,7 +1833,21 @@ impl CloudMatchService {
                                 .to_owned(),
                         });
                     }
-                    return read_cloudmatch_response("Session polling failed", response, false);
+                    let status = response.status();
+                    let payload = response.json::<Value>();
+                    if attempt == 0
+                        && first_timeout.is_some()
+                        && payload.as_ref().is_err_and(reqwest::Error::is_timeout)
+                    {
+                        // The shorter limit cut a body short. The next attempt has the full one.
+                        continue;
+                    }
+                    return validate_cloudmatch_response(
+                        "Session polling failed",
+                        status,
+                        payload,
+                        false,
+                    );
                 }
                 Err(error) => {
                     last_error = Some(error);
@@ -3937,7 +3979,7 @@ fn network(context: &str, error: impl std::fmt::Display) -> ServiceError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn same_account() -> AccountFence<
@@ -5321,6 +5363,107 @@ mod tests {
                 code
             );
             assert_eq!(server.join().unwrap(), ["GET /v2/session/seat HTTP/1.1"]);
+        }
+    }
+
+    /// Answers session reads over keep-alive connections. `answer` gets the connection and the
+    /// request's number on it, and returns the delays before the headers and before the body, or
+    /// `None` to stay silent. Returns the connection number of every request received.
+    pub(crate) fn keep_alive_session_server(
+        answer: impl Fn(usize, usize) -> Option<(u64, u64)> + Send + Clone + 'static,
+    ) -> (Url, std::sync::Arc<Mutex<Vec<usize>>>) {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let requests = seen.clone();
+        // Ends with the test process: a silent connection is never closed from this side.
+        thread::spawn(move || {
+            for (connection, stream) in listener.incoming().enumerate() {
+                let (mut stream, answer, seen) = (stream.unwrap(), answer.clone(), seen.clone());
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    for request in 0.. {
+                        let mut line = String::new();
+                        while line != "\r\n" {
+                            line.clear();
+                            if !matches!(reader.read_line(&mut line), Ok(read) if read > 0) {
+                                return;
+                            }
+                        }
+                        seen.lock().unwrap().push(connection);
+                        let Some((headers, body)) = answer(connection, request) else {
+                            continue;
+                        };
+                        let payload = json!({"requestStatus":{"statusCode":1},
+                            "session":{"sessionId":"seat","status":2}})
+                        .to_string();
+                        thread::sleep(Duration::from_millis(headers));
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                            payload.len()
+                        );
+                        thread::sleep(Duration::from_millis(body));
+                        let _ = stream.write_all(payload.as_bytes());
+                    }
+                });
+            }
+        });
+        (base, requests)
+    }
+
+    #[test]
+    fn recovery_poll_replaces_a_silent_pooled_connection() {
+        let (base, seen) = keep_alive_session_server(|connection, request| {
+            (connection > 0 || request == 0).then_some((0, 0))
+        });
+        let client = Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap();
+        let mut service = CloudMatchService::new(client);
+        service.set_test_control_base(base);
+        service.seed_owned_session(json!({"sessionId":"seat","status":2}));
+        let auth = conflict_auth();
+        let poll = |params: Value| service.poll(&params, &auth, "device").unwrap();
+        poll(json!({"sessionId":"seat"}));
+        let started = Instant::now();
+        let result = poll(json!({"sessionId":"seat","recoveryMode":true}));
+        assert_eq!(result["session"]["sessionId"], "seat");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // The pooled connection was the one that failed, and its replacement is kept.
+        poll(json!({"sessionId":"seat"}));
+        assert_eq!(*seen.lock().unwrap(), [0, 0, 1, 1]);
+    }
+
+    #[test]
+    fn slow_session_reply_outlives_the_short_first_attempt() {
+        let short = Some(Duration::from_millis(250));
+        for (delays, first_timeout, attempts) in [
+            ((0, 0), short, 1),
+            ((750, 0), short, 2),
+            ((0, 750), short, 2),
+            ((750, 0), None, 1),
+        ] {
+            let (base, seen) = keep_alive_session_server(move |_, _| Some(delays));
+            let client = Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(20))
+                .build()
+                .unwrap();
+            let payload = CloudMatchService::new(client.clone())
+                .get_session_with_first_timeout(
+                    &client,
+                    &base,
+                    "seat",
+                    &HeaderMap::new(),
+                    first_timeout,
+                )
+                .unwrap();
+            assert_eq!(payload["session"]["sessionId"], "seat");
+            assert_eq!(seen.lock().unwrap().len(), attempts, "{delays:?}");
         }
     }
 
