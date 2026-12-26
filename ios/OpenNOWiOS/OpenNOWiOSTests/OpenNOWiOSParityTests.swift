@@ -7368,7 +7368,7 @@ final class OpenNOWiOSParityTests: XCTestCase {
     private func storedDiagnostics(forJSON json: String) async -> String {
         let store = DiagnosticsHTTPTraceStore()
         let url = URL(string: "https://example.invalid/answer")!
-        await store.record(
+        store.record(
             source: "redaction-test",
             request: URLRequest(url: url),
             response: HTTPURLResponse(

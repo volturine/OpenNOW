@@ -69,6 +69,53 @@ final class DiagnosticsRecorderTests: XCTestCase {
         XCTAssertTrue(assertMatchesReference(try JSONSerialization.data(withJSONObject: items), headers: json))
     }
 
+    /// The one accepted difference from the reference. After text such as `secret:` or `password='`, the
+    /// key rule matches up to the next quote, which can be past the cut. The reference then hides all
+    /// that is in between; a cut body shows it, redacted like any other text.
+    func testAQuotePastTheCutShowsOnlyRedactedText() throws {
+        let raw = ["plantedmail@example.com", "Bearer PlantedBearer.abc", "/Users/planteduser/Library",
+                   "eyJPlantedHead.UGxhbnRlZA.c2lnbmF0dXJl", "203.0.113.42", "https://203.0.113.77/x",
+                   "0a1b2c3d-1111-2222-3333-444455556666", "PlantedOpaque_" + String(repeating: "aB3_", count: 12)]
+        let markers = ["plantedmail", "PlantedBearer", "planteduser", "PlantedHead", "203.0.113", "444455556666", "PlantedOpaque",
+                       "PlantedSensitive", "PlantedIdentifier", "PlantedPersonal"]
+        let planted: [String: Any] = [
+            "title": "Shadow Empire", "texts": raw.map { "see \($0) end" }, "exact": raw, "all": raw.joined(separator: " and "),
+            "password": "PlantedSensitive one", "accessToken": ["PlantedSensitive"], "deviceId": "PlantedIdentifier",
+            "sessionId": ["x": "PlantedIdentifier"], "email": "PlantedPersonal", "userName": ["PlantedPersonal"]
+        ]
+        let many = Array(repeating: planted, count: 200)
+
+        // Up to the next `"` there can only be numbers, booleans and nulls.
+        let literals = (0..<3_000).flatMap { [$0, true, NSNull()] as [Any] }
+        for (word, label) in [("secret", "[REDACTED]"), ("device_id", "[REDACTED_ID]"), ("email", "[REDACTED_PII]")] {
+            let bodies: [[String: Any]] = [
+                ["a": planted, "b \(word):": literals, "c": many],
+                ["a": planted, "b": ["my \(word):", literals, many] as [Any]]
+            ]
+            for body in bodies {
+                let (kept, reference) = try keptText(of: body)
+                XCTAssertTrue(kept.contains("\(word):\(label)"))
+                XCTAssertTrue(kept.contains(" 100,\n"))
+                XCTAssertFalse(reference.contains(" 100,\n"))
+                for marker in markers { XCTAssertFalse(kept.contains(marker), "\(word) \(marker)") }
+            }
+
+            // Up to the next `'` there can also be strings.
+            let (kept, reference) = try keptText(of: ["a": planted, "b \(word)='": many, "c": "it's", "d": planted])
+            XCTAssertTrue(kept.contains("\(word)=\(label)"))
+            XCTAssertGreaterThan(kept.components(separatedBy: "Shadow Empire").count, 10)
+            XCTAssertEqual(reference.components(separatedBy: "Shadow Empire").count - 1, 2, "Only `a` and `d`")
+            for marker in markers { XCTAssertFalse(kept.contains(marker), "\(word) \(marker)") }
+        }
+    }
+
+    private func keptText(of body: [String: Any]) throws -> (kept: String, reference: String) {
+        let data = try JSONSerialization.data(withJSONObject: body)
+        let result = DiagnosticsSanitizer.redactedBody(data, headers: json, keepingFirst: limit)
+        XCTAssertFalse(result.isComplete)
+        return (String(result.text.prefix(limit)), String(ReferenceSanitizer.redactedBody(data, headers: json).prefix(limit)))
+    }
+
     func testDeepJSONMatchesReference() throws {
         var value: Any = (0..<4_000).map { "item \($0)" }
         for level in 0..<120 { value = level.isMultiple(of: 2) ? ["level\(level)": value, "z": level] : [value, level] }

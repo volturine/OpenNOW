@@ -575,7 +575,8 @@ final class DiagnosticsHTTPTraceStore: @unchecked Sendable {
         if let next { store(next) }
     }
 
-    /// Runs after every exchange recorded so far. That wait is bounded because `pending` is.
+    /// Runs after every exchange recorded so far. `pending` limits that wait to its bytes and entries,
+    /// not to what is kept of them: a body that is not JSON is still redacted in full.
     private func afterPending<T: Sendable>(_ read: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             worker.async(qos: .userInitiated, flags: .enforceQoS) { continuation.resume(returning: read()) }
