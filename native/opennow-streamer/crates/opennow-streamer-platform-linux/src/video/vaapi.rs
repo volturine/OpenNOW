@@ -19,7 +19,7 @@ use crate::{
 
 const MAX_DECODE_RETRIES: usize = 16;
 
-/// Pictures left decoding on the GPU while more input is already queued.
+/// Pictures left decoding on the GPU when `decode` returns; `poll` finishes them.
 /// Waiting for each one before submitting the next leaves the decode engine
 /// idle in between, which older GPUs cannot afford at 60 fps.
 const PIPELINED_PICTURES: usize = 1;
@@ -257,7 +257,6 @@ pub(crate) struct VaApiDecoder {
     pending_format_change: Option<StreamFormat>,
     /// Submitted pictures not yet waited for, oldest first.
     submitted: VecDeque<(H264VaapiHandle, StreamFormat)>,
-    input_waiting: bool,
 }
 
 impl VaApiDecoder {
@@ -311,7 +310,6 @@ impl VaApiDecoder {
             allocation_coded: resolution,
             pending_format_change: None,
             submitted: VecDeque::new(),
-            input_waiting: false,
         })
     }
 
@@ -539,12 +537,7 @@ impl VideoDecoder for VaApiDecoder {
             }
         }
         self.collect_events()?;
-        let keep = if self.input_waiting {
-            PIPELINED_PICTURES
-        } else {
-            0
-        };
-        output.extend(self.finish_pictures(keep)?);
+        output.extend(self.finish_pictures(PIPELINED_PICTURES)?);
         Ok(output)
     }
 
@@ -560,8 +553,8 @@ impl VideoDecoder for VaApiDecoder {
         self.finish_pictures(0)
     }
 
-    fn set_input_waiting(&mut self, waiting: bool) {
-        self.input_waiting = waiting;
+    fn output_pending(&self) -> bool {
+        !self.submitted.is_empty()
     }
 
     fn take_format_change(&mut self) -> Option<StreamFormat> {
