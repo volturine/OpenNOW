@@ -3762,12 +3762,17 @@ private slots:
     void cursorModeTransitionsCloseThePreviousButtonOwner()
     {
         const auto streamVideoSource = source(QStringLiteral("src/streaming/StreamVideoItemInput.cpp"));
-        const auto transition = streamVideoSource.indexOf(
-            QStringLiteral("if (relative && !m_rawInputActive) releaseQtMouseButtons();"));
-        const auto switchMode = streamVideoSource.indexOf(
-            QStringLiteral("m_relativeMouse = relative;"), transition);
-        QVERIFY(transition >= 0);
-        QVERIFY(switchMode > transition);
+        // Whoever pressed a button on the host releases it: Qt records only its own
+        // presses, and raw input ignores releases it has no press for.
+        const auto rawGate = streamVideoSource.indexOf(QStringLiteral("if (!m_rawInputActive) {"));
+        const auto recorded = streamVideoSource.indexOf(
+            QStringLiteral("m_submittedMouseButtons.insert(button);"), rawGate);
+        QVERIFY(rawGate >= 0);
+        QVERIFY(recorded > rawGate);
+        QVERIFY(streamVideoSource.contains(QStringLiteral(
+            "if (m_submittedMouseButtons.remove(button) && s_nativeRuntime)")));
+        QVERIFY(streamVideoSource.contains(QStringLiteral(
+            "for (const auto button : std::as_const(m_submittedMouseButtons))")));
 
         const auto embedded = source(QStringLiteral(
             "../native/opennow-streamer/crates/opennow-streamer-platform/src/embedded_input.rs"));

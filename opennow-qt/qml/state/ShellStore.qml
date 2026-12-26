@@ -869,6 +869,8 @@ QtObject {
     property bool discordActivityRequested: false
     readonly property bool discordActivityWanted: Boolean(settings.discordRichPresence && activeSession)
     property double streamStartedAtMs: 0
+    // Display scale the host was created with, which sizes its pointer bitmaps; 0 when unknown.
+    property real hostDisplayScale: 0
     property double launchRequestedAtMs: 0
     property string feedbackRequestId: ""
     property string bugReportRequestId: ""
@@ -2222,12 +2224,14 @@ QtObject {
         pendingRequestedColorQuality = String(settings.colorQuality || "8bit_420")
         // The core merges the game's overrides by catalogAppId; entitlement follows that resolution.
         const launchSettings = settingsOwner.effectiveStreamSettings(String(pendingLaunchParams.catalogAppId || ""))
+        const screenDpi = AppController.screenDpi()
+        hostDisplayScale = screenDpi / 96
         streamCreateRequestId = CoreClient.request("session.create",
             Object.assign({}, pendingLaunchParams, {
                 runtimeCapabilities: nativeRuntimeCapabilities,
                 maxEntitledFps: settingsOwner.maxEntitledFps(String(launchSettings.resolution || "")),
-                // Active display physical DPI (auto per screen / OS).
-                screenDpi: AppController.screenDpi(),
+                // Active display desktop scale as DPI (96 at 100%).
+                screenDpi: screenDpi,
                 devicePixelRatio: Screen.devicePixelRatio
             }), 60000)
         if (streamCreateRequestId === "") {
@@ -2266,6 +2270,7 @@ QtObject {
         const catalogAppId = catalogAppIdForSession(conflictSession)
         if (catalogAppId !== "")
             params.catalogAppId = catalogAppId
+        hostDisplayScale = 0
         sessionClaimRequestId = CoreClient.request("session.claim", params, 35000)
         if (sessionClaimRequestId === "") showConflictClaimFailure("")
     }
@@ -4351,6 +4356,10 @@ QtObject {
                     Date.now() - Number(streamer.sessionStartedAtMs || Date.now()))
             }
             fields.mediaBackend = String(event.backend || "")
+            // Errors arrive as events, so a running stream without any has
+            // zero of them; only a stream that never started has no telemetry.
+            fields.decoderErrorCount = Number(streamer && streamer.decoderErrorCount || 0)
+            fields.outputErrorCount = Number(streamer && streamer.outputErrorCount || 0)
             if (!event.sessionId || event.sessionId === String(activeSession.sessionId)) {
                 observeNegotiatedColorFormat()
                 observeHdrDowngrade()

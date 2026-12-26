@@ -127,8 +127,9 @@ enum DiagnosticsSanitizer {
         )
         value = replacing(
             in: value,
-            pattern: #"/Users/[^/\s]+"#,
-            with: "/Users/[REDACTED_USER]"
+            // JSON text can escape slashes (`\/Users\/name`), as `JSONSerialization` does.
+            pattern: #"(/Users/)[^/\s]+|(/Users\\+/)(?!\[REDACTED_USER\])[^/\s"]*[^/\s"\\]"#,
+            with: "$1$2[REDACTED_USER]"
         )
         value = replacingMatches(
             in: value,
@@ -137,7 +138,7 @@ enum DiagnosticsSanitizer {
         )
         value = replacingMatches(
             in: value,
-            pattern: #"(?<=://)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![0-9])"#,
+            pattern: #"(?<=:\\{0,15}/\\{0,15}/)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![0-9])"#,
             label: "IP"
         )
         value = replacingMatches(
