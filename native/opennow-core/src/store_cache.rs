@@ -770,7 +770,7 @@ mod tests {
                 || Ok(page.clone()),
             )
             .unwrap();
-        // Saves are at least 50 ms apart in production; keep their order visible.
+        // Browse order follows `fetchedAt`, so give each save its own millisecond.
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 
@@ -956,6 +956,35 @@ mod tests {
             scroll.assert_every_game_once(0..620);
             fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
         }
+    }
+
+    #[test]
+    fn a_shelf_expiring_mid_scroll_replaces_once_and_reaches_every_game() {
+        let cache = cache();
+        let pages = upstream(620);
+        let all = json!({});
+        let mut scroll = Scroll::default();
+        save_shelf(&cache, &pages, &[3, 150, 333, 444, 555]);
+        for _ in 0..7 {
+            scroll.step(&cache, &pages, &all);
+        }
+        assert_eq!(scroll.resets, 0);
+        let path = cache.root.join(format!(
+            "{}-{}.json",
+            digest(&json!(BROWSE_SCOPE)),
+            digest(&json!(["presentation", "panels"]))
+        ));
+        let mut shelf = cache.read(&path).unwrap();
+        shelf["expiresAt"] = json!(0);
+        cache.write(&path, &shelf).unwrap();
+        *cache.index.lock().unwrap() = None;
+        scroll.step(&cache, &pages, &all);
+        assert_eq!(scroll.resets, 1);
+        save_shelf(&cache, &pages, &[3, 150, 333, 444, 555]);
+        scroll.finish(&cache, &pages, &all);
+        assert_eq!(scroll.resets, 1);
+        scroll.assert_every_game_once(0..620);
+        fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
     }
 
     #[test]
