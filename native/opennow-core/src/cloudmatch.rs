@@ -6771,6 +6771,49 @@ mod tests {
     }
 
     #[test]
+    fn sweep_results_are_recorded_before_the_account_is_let_go() {
+        struct Held<'a>(&'a CloudMatchService, &'a Mutex<Vec<bool>>);
+        impl Drop for Held<'_> {
+            fn drop(&mut self) {
+                let recorded = self.0.discovered_session("seat").is_some();
+                self.1.lock().unwrap().push(recorded);
+            }
+        }
+        let (base, server) = session_server(
+            vec![
+                (200, json!({"metaData":[]})),
+                (
+                    200,
+                    json!({"requestStatus":{"statusCode":1},"sessions":[
+                        {"sessionId":"seat","status":3,"sessionRequestData":{"appId":123}}
+                    ]}),
+                ),
+            ],
+            |_| {},
+        );
+        let mut service = CloudMatchService::new(Client::builder().no_proxy().build().unwrap());
+        service.set_test_control_base(base);
+        let recorded = Mutex::new(Vec::new());
+        let account = AccountFence {
+            check: || Ok(()),
+            hold: || Ok(Held(&service, &recorded)),
+        };
+        service
+            .remote_sessions(
+                &json!({}),
+                &json!({}),
+                &conflict_auth(),
+                "device",
+                None,
+                account,
+            )
+            .unwrap();
+        server.join().unwrap();
+        // Held briefly before the sweep, let go during it, and held again until it is recorded.
+        assert_eq!(*recorded.lock().unwrap(), [false, true]);
+    }
+
+    #[test]
     fn remote_sessions_retry_transient_failures_over_http() {
         let sessions = || (200, json!({"requestStatus":{"statusCode":1},"sessions":[]}));
         let info = |base: &str| {
