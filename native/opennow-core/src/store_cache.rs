@@ -237,6 +237,11 @@ impl StoreCache {
             let mut expires = u64::MAX;
             let mut cursor = String::new();
             let mut seen = std::collections::HashSet::new();
+            let panels_key = serde_json::json!(["presentation", "panels"]);
+            let panels = read_key(&panels_key);
+            let panels_saved = panels
+                .as_ref()
+                .and_then(|value| value["fetchedAt"].as_u64());
             for _ in 0..100 {
                 crate::requests::check()?;
                 let key = serde_json::json!(["page", 100, cursor, ""]);
@@ -246,6 +251,11 @@ impl StoreCache {
                 expires = expires.min(page["expiresAt"].as_u64().unwrap_or(0));
                 for (at, game) in page["games"].as_array().into_iter().flatten().enumerate() {
                     index.add(game, key.clone(), format!("/games/{at}"), None);
+                }
+                // Shelf games are browsed right after the pages that were saved
+                // before them, so pages saved later only append to the list.
+                if page["fetchedAt"].as_u64() <= panels_saved {
+                    index.shelf_page = index.pages;
                 }
                 index.pages += 1;
                 if page["hasNextPage"] == false {
@@ -258,10 +268,9 @@ impl StoreCache {
                     break;
                 }
             }
-            let key = serde_json::json!(["presentation", "panels"]);
-            if let Some(panels) = read_key(&key) {
+            if let Some(panels) = panels {
                 expires = expires.min(panels["expiresAt"].as_u64().unwrap_or(0));
-                index.add_panels(&panels, &key);
+                index.add_panels(&panels, &panels_key);
             }
             *cached = Some((scope_key.clone(), index, expires));
         }
@@ -716,6 +725,294 @@ mod tests {
         }
         cache.prune();
         assert_eq!(fs::read_dir(&cache.root).unwrap().count(), MAX_ENTRIES);
+        fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
+    }
+
+    const BROWSE_SCOPE: &str = "scroll-fixture";
+
+    /// `count` games split over 100-game upstream pages, as (cursor, page).
+    fn upstream(count: usize) -> Vec<(String, Value)> {
+        let pages = count.div_ceil(100);
+        (0..pages)
+            .map(|page| {
+                let games: Vec<_> = (page * 100..count.min(page * 100 + 100))
+                    .map(|at| {
+                        json!({"id":format!("g{at}"),"title":format!("Game {at}"),
+                            "genres":[if at % 2 == 0 {"EVEN"} else {"ODD"}],
+                            "availableStores":[if at % 3 == 0 {"STEAM"} else {"EPIC"}]})
+                    })
+                    .collect();
+                let more = page + 1 < pages;
+                let next = if more {
+                    format!("c{}", page + 1)
+                } else {
+                    String::new()
+                };
+                let cursor = if page == 0 {
+                    String::new()
+                } else {
+                    format!("c{page}")
+                };
+                (
+                    cursor,
+                    json!({"games":games,"hasNextPage":more,"nextCursor":next}),
+                )
+            })
+            .collect()
+    }
+
+    fn save_page(cache: &StoreCache, (cursor, page): &(String, Value)) {
+        cache
+            .load_or_fetch(
+                &json!(BROWSE_SCOPE),
+                &json!(["page", 100, cursor, ""]),
+                false,
+                || Ok(page.clone()),
+            )
+            .unwrap();
+        // Saves are at least 50 ms apart in production; keep their order visible.
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    fn save_shelf(cache: &StoreCache, pages: &[(String, Value)], ids: &[usize]) {
+        let games: Vec<_> = ids
+            .iter()
+            .map(|at| pages[at / 100].1["games"][at % 100].clone())
+            .collect();
+        cache
+            .load_or_fetch(
+                &json!(BROWSE_SCOPE),
+                &json!(["presentation", "panels"]),
+                false,
+                || {
+                    Ok(json!({"section":"panels","items":[
+                        {"sections":[{"title":"Popular","games":games}]}]}))
+                },
+            )
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+
+    #[derive(Default)]
+    struct Scroll {
+        cursor: String,
+        shown: Vec<String>,
+        resets: usize,
+        done: bool,
+    }
+
+    impl Scroll {
+        /// One Store request, growing the cache by one page as `store_local_catalog` does.
+        fn step(&mut self, cache: &StoreCache, pages: &[(String, Value)], filters: &Value) {
+            let mut params = json!({"limit":40,"cursor":self.cursor});
+            for (name, value) in filters.as_object().unwrap() {
+                params[name] = value.clone();
+            }
+            let query = || cache.local_query(&json!(BROWSE_SCOPE), &params);
+            let mut result = match query() {
+                Err(error) if error.code == "store_cache_missing" => {
+                    save_page(cache, &pages[0]);
+                    query().unwrap()
+                }
+                result => result.unwrap(),
+            };
+            if result["count"] == 0 && result["cacheComplete"] == false {
+                let next = pages
+                    .iter()
+                    .find(|(cursor, _)| result["upstreamCursor"] == *cursor)
+                    .unwrap();
+                save_page(cache, next);
+                result = query().unwrap();
+            }
+            if result["replace"] == true {
+                self.resets += 1;
+                self.shown.clear();
+            }
+            self.shown.extend(
+                result["games"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|game| game["id"].as_str().unwrap().to_owned()),
+            );
+            self.cursor = result["nextCursor"].as_str().unwrap().to_owned();
+            self.done = result["hasNextPage"] == false;
+        }
+
+        fn finish(&mut self, cache: &StoreCache, pages: &[(String, Value)], filters: &Value) {
+            for _ in 0..500 {
+                if self.done {
+                    return;
+                }
+                self.step(cache, pages, filters);
+            }
+            panic!("scrolling never reached the end");
+        }
+
+        fn assert_every_game_once(&self, expected: impl Iterator<Item = usize>) {
+            let mut expected: Vec<_> = expected.map(|at| format!("g{at}")).collect();
+            let mut shown = self.shown.clone();
+            expected.sort();
+            shown.sort();
+            assert_eq!(shown, expected);
+        }
+    }
+
+    #[test]
+    fn unsearched_scrolling_keeps_its_place_while_pages_are_saved() {
+        let spread: Vec<_> = (0..24).map(|at| at * 25 + 7).collect();
+        let front: Vec<_> = (0..24).map(|at| at * 5 + 40).collect();
+        for shelf in [spread, front, Vec::new()] {
+            for (filters, step) in [
+                (json!({}), Some(1)),
+                (json!({"categoryId":"all"}), Some(1)),
+                (json!({"genre":"EVEN"}), Some(2)),
+                (json!({"store":"STEAM"}), Some(3)),
+                (json!({"categoryId":"shelf:0:0"}), None),
+            ] {
+                let cache = cache();
+                let pages = upstream(620);
+                let mut scroll = Scroll::default();
+                scroll.step(&cache, &pages, &filters);
+                save_shelf(&cache, &pages, &shelf);
+                scroll.finish(&cache, &pages, &filters);
+                assert_eq!(scroll.resets, 0, "{filters} with shelf {shelf:?}");
+                match step {
+                    Some(step) => scroll.assert_every_game_once((0..620).step_by(step)),
+                    None => scroll.assert_every_game_once(shelf.iter().copied()),
+                }
+                fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_shelf_or_dropped_connection_or_restart_keeps_the_scroll_position() {
+        let mut cache = cache();
+        let pages = upstream(620);
+        let all = json!({});
+        let mut scroll = Scroll::default();
+        for _ in 0..7 {
+            scroll.step(&cache, &pages, &all);
+        }
+        // The shelf request was slow: several pages are already on screen.
+        save_shelf(&cache, &pages, &[3, 150, 333, 444, 555]);
+        for _ in 0..3 {
+            scroll.step(&cache, &pages, &all);
+        }
+        let failed = cache.load_or_fetch(
+            &json!(BROWSE_SCOPE),
+            &json!(["page", 100, "c4", ""]),
+            false,
+            || {
+                Err(ServiceError {
+                    code: "network_error",
+                    message: "offline".into(),
+                })
+            },
+        );
+        assert!(failed.is_err());
+        scroll.step(&cache, &pages, &all);
+        // A new core process rebuilds the same order from the saved files.
+        cache = StoreCache::new(cache.root.parent().unwrap().to_path_buf());
+        scroll.finish(&cache, &pages, &all);
+        assert_eq!(scroll.resets, 0);
+        scroll.assert_every_game_once(0..620);
+        fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn changed_and_expired_pages_still_replace_the_list_once() {
+        for expired in [false, true] {
+            let cache = cache();
+            let mut pages = upstream(620);
+            let all = json!({});
+            let mut scroll = Scroll::default();
+            scroll.step(&cache, &pages, &all);
+            save_shelf(&cache, &pages, &[3, 150, 333, 444, 555]);
+            for _ in 0..7 {
+                scroll.step(&cache, &pages, &all);
+            }
+            assert_eq!(scroll.resets, 0);
+            let scope = json!(BROWSE_SCOPE);
+            let key = json!(["page", 100, "", ""]);
+            if expired {
+                let path = cache
+                    .root
+                    .join(format!("{}-{}.json", digest(&scope), digest(&key)));
+                let mut page = cache.read(&path).unwrap();
+                page["expiresAt"] = json!(0);
+                cache.write(&path, &page).unwrap();
+                *cache.index.lock().unwrap() = None;
+                save_page(&cache, &pages[0]);
+                cache.invalidate_key(&scope, &json!(["page", 100, "c1", ""]));
+            } else {
+                pages[0].1["games"].as_array_mut().unwrap().swap(0, 1);
+                cache.invalidate_key(&scope, &key);
+                save_page(&cache, &pages[0]);
+            }
+            scroll.finish(&cache, &pages, &all);
+            assert_eq!(scroll.resets, 1, "expired: {expired}");
+            scroll.assert_every_game_once(0..620);
+            fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_cursor_from_the_previous_order_replaces_once_and_reaches_every_game() {
+        let cache = cache();
+        let pages = upstream(620);
+        let all = json!({});
+        let mut scroll = Scroll::default();
+        scroll.step(&cache, &pages, &all);
+        save_shelf(&cache, &pages, &[333, 444]);
+        save_page(&cache, &pages[1]);
+        // Older versions listed every saved page before shelf-only games.
+        let mut ids = Sha256::new();
+        for at in (0..200).chain([333]) {
+            let id = format!("g{at}");
+            ids.update((id.len() as u64).to_le_bytes());
+            ids.update(id.as_bytes());
+        }
+        let context: Vec<_> = scroll.cursor.split(':').take(2).collect();
+        scroll.cursor = format!("{}:201:{:x}:2", context.join(":"), ids.finalize());
+        scroll.finish(&cache, &pages, &all);
+        assert_eq!(scroll.resets, 1);
+        scroll.assert_every_game_once(0..620);
+        fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn shelf_position_does_not_change_search_order_records_or_counts() {
+        let cache = cache();
+        let pages = upstream(300);
+        save_page(&cache, &pages[0]);
+        save_shelf(&cache, &pages, &[150, 250]);
+        save_page(&cache, &pages[1]);
+        let query = |params: Value| cache.local_query(&json!(BROWSE_SCOPE), &params).unwrap();
+        let ids = |result: &Value| -> Vec<String> {
+            let games = result["games"].as_array().unwrap().iter();
+            games
+                .map(|game| game["id"].as_str().unwrap().into())
+                .collect()
+        };
+        // Equal search scores keep page order, with shelf-only games last.
+        let first = query(json!({"limit":60,"searchQuery":"game"}));
+        let mut found = ids(&first);
+        let mut cursor = first["nextCursor"].clone();
+        while found.len() < 201 {
+            let next = query(json!({"limit":60,"searchQuery":"game","cursor":cursor}));
+            found.extend(ids(&next));
+            cursor = next["nextCursor"].clone();
+        }
+        let expected: Vec<_> = (0..200).chain([250]).map(|at| format!("g{at}")).collect();
+        assert_eq!(found, expected);
+        let shelf = query(json!({"limit":8,"categoryId":"shelf:0:0"}));
+        assert_eq!(ids(&shelf), ["g150", "g250"]);
+        assert_eq!(shelf["totalCount"], 2);
+        assert_eq!(shelf["catalogTotalCount"], 201);
+        assert_eq!(shelf["facets"]["categories"][0]["count"], 2);
+        assert_eq!(shelf["facets"]["genres"], json!(["EVEN", "ODD"]));
         fs::remove_dir_all(cache.root.parent().unwrap()).unwrap();
     }
 }
