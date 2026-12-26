@@ -78,7 +78,7 @@ GlassPanel {
                     compact: true
                     title: modelData.glyph + "  " + modelData.t
                     description: modelData.d
-                    value: index === 0 ? "A" : ""
+                    value: ""
                     currentItem: ListView.isCurrentItem
                     onClicked: root.explainUnavailable(modelData.t)
                 }
@@ -213,25 +213,44 @@ GlassPanel {
             }
         }
 
-        GlassButton {
+        DesktopButton {
             id: localJoin
             width: parent.width
+            height: 42
+            onMediaBackground: true
             text: AppController.controllerCount >= 2 ? qsTr("Set up local player two") : qsTr("Connect another controller")
-            glyph: "A"
             primary: true
             onClicked: {
                 AppController.showOverlay("")
                 AppController.navigate("joining")
             }
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    if (!event.isAutoRepeat)
+                        click()
+                    event.accepted = true
+                }
+            }
+            KeyNavigation.down: controllerSettingsButton
         }
-        GlassButton {
+        DesktopButton {
+            id: controllerSettingsButton
             width: parent.width
+            height: 42
+            onMediaBackground: true
             text: qsTr("Controller settings")
-            glyph: "›"
             onClicked: {
                 AppController.showOverlay("")
                 AppController.navigate("controllers")
             }
+            Keys.onPressed: event => {
+                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                    if (!event.isAutoRepeat)
+                        click()
+                    event.accepted = true
+                }
+            }
+            KeyNavigation.up: localJoin
         }
     }
 }
