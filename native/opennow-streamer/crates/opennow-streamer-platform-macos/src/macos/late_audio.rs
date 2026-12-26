@@ -65,11 +65,16 @@ impl<E: AudioEngine> LateAudio<E> {
         self.begin_locked(&mut self.lock(), format)
     }
 
-    /// Replaces the engine. Packets are dropped until the new one is installed.
+    /// Replaces the engine. Packets are dropped until the new one is installed. Audio that failed to
+    /// start stays off, because the user was told it is gone for the rest of the session.
     pub(super) fn reconfigure(self: &Arc<Self>, format: AudioFormat) -> Result<(), BackendError> {
         let mut slot = self.lock();
         if matches!(slot.state, State::Stopped) {
             return Err(BackendError::Stopped);
+        }
+        if matches!(slot.state, State::Failed(_)) {
+            // The next submit reports why.
+            return Ok(());
         }
         self.begin_locked(&mut slot, format)
     }

@@ -293,14 +293,14 @@ fn reconfiguring_running_audio_silences_it_before_the_next_start() {
 }
 
 #[test]
-fn reconfiguring_recovers_audio_that_failed_to_start() {
+fn audio_that_failed_to_start_stays_off_when_reconfigured() {
     let harness = Harness::blocked();
     harness.finish.send(Err(BackendError::Stopped)).unwrap();
     harness.join_starter();
-    assert!(harness.submit().is_err());
     harness.audio.reconfigure(MONO).unwrap();
-    assert_eq!(harness.entered.recv_timeout(GUARD), Ok(MONO));
-    harness.finish.send(Ok(())).unwrap();
-    harness.join_starter();
-    assert_eq!(harness.submit().unwrap(), SubmitOutcome::Accepted);
+    assert!(harness.entered.try_recv().is_err());
+    assert!(matches!(
+        harness.submit(),
+        Err(BackendError::AudioUnavailable(_))
+    ));
 }
