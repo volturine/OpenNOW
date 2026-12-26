@@ -2226,7 +2226,7 @@ QtObject {
             Object.assign({}, pendingLaunchParams, {
                 runtimeCapabilities: nativeRuntimeCapabilities,
                 maxEntitledFps: settingsOwner.maxEntitledFps(String(launchSettings.resolution || "")),
-                // Active display physical DPI (auto per screen / OS).
+                // Active display desktop scale as DPI (96 at 100%).
                 screenDpi: AppController.screenDpi(),
                 devicePixelRatio: Screen.devicePixelRatio
             }), 60000)
@@ -4351,6 +4351,10 @@ QtObject {
                     Date.now() - Number(streamer.sessionStartedAtMs || Date.now()))
             }
             fields.mediaBackend = String(event.backend || "")
+            // Errors arrive as events, so a running stream without any has
+            // zero of them; only a stream that never started has no telemetry.
+            fields.decoderErrorCount = Number(streamer && streamer.decoderErrorCount || 0)
+            fields.outputErrorCount = Number(streamer && streamer.outputErrorCount || 0)
             if (!event.sessionId || event.sessionId === String(activeSession.sessionId)) {
                 observeNegotiatedColorFormat()
                 observeHdrDowngrade()
