@@ -762,6 +762,11 @@ mod tests {
         }
     }
 
+    /// A capture time that keeps a frame from expiring, however late the encoder thread starts.
+    fn never_expires() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
     fn wait_for_packet(receiver: &MicrophoneReceiver) -> EncodedMicrophoneFrame {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -944,7 +949,7 @@ mod tests {
         let receiver = session.receiver();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || run_encoder(worker_shared, encoder().unwrap()));
-        shared.push_pcm(&[100; MICROPHONE_FRAME_SAMPLES], 12_345, Instant::now());
+        shared.push_pcm(&[100; MICROPHONE_FRAME_SAMPLES], 12_345, never_expires());
         let packet = wait_for_packet(&receiver);
         assert_eq!(packet.timestamp, 12_345);
         let mut decoder = opus::Decoder::new(MICROPHONE_SAMPLE_RATE, opus::Channels::Mono).unwrap();
@@ -965,7 +970,7 @@ mod tests {
         let receiver = session.receiver();
         let worker_shared = Arc::clone(&shared);
         let worker = thread::spawn(move || run_encoder(worker_shared, encoder().unwrap()));
-        shared.push_pcm(&[0; MICROPHONE_FRAME_SAMPLES], 0, Instant::now());
+        shared.push_pcm(&[0; MICROPHONE_FRAME_SAMPLES], 0, never_expires());
         wait_for_packet(&receiver);
         assert_eq!(
             receiver.take_diagnostics(),
@@ -979,7 +984,7 @@ mod tests {
 
         let mut signal = [0; MICROPHONE_FRAME_SAMPLES];
         signal[37] = i16::MIN;
-        shared.push_pcm(&signal, 480, Instant::now());
+        shared.push_pcm(&signal, 480, never_expires());
         wait_for_packet(&receiver);
         assert_eq!(
             receiver.take_diagnostics(),

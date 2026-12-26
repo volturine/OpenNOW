@@ -1145,10 +1145,8 @@ if(BUILD_TESTING)
         set_tests_properties("qml-region-ping-${width}" PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 10)
     endforeach()
-    set(OPENNOW_QT_SMOKE_TIMEOUT 5)
-    if(APPLE AND "x86_64" IN_LIST CMAKE_OSX_ARCHITECTURES)
-        set(OPENNOW_QT_SMOKE_TIMEOUT 15)
-    endif()
+    # Only a guard against hangs: these take 1 to 2 seconds, but a busy runner can stall for longer.
+    set(OPENNOW_QT_SMOKE_TIMEOUT 20)
 
     add_executable(opennow-fake-core tests/fake_core.cpp)
 
@@ -2081,7 +2079,7 @@ if(BUILD_TESTING)
                      --desktop --route stream --smoke-fullscreen-stats-shortcut --reduced-motion)
     set_tests_properties(qml-fullscreen-stream-stats-shortcut PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 5
+        TIMEOUT ${OPENNOW_QT_SMOKE_TIMEOUT}
     )
     add_test(NAME qml-fullscreen-configured-stats-shortcut
              COMMAND opennow-qt --smoke-test --allow-multiple-instances
@@ -2089,7 +2087,7 @@ if(BUILD_TESTING)
                      --smoke-configured-stats-shortcut --reduced-motion)
     set_tests_properties(qml-fullscreen-configured-stats-shortcut PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 5)
+        TIMEOUT ${OPENNOW_QT_SMOKE_TIMEOUT})
     add_test(NAME qml-console-mode-persistence-rollback
              COMMAND opennow-qt
                      --smoke-test
