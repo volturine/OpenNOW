@@ -22,6 +22,14 @@ Button {
     topPadding: 0
     bottomPadding: 0
 
+    Keys.onPressed: event => {
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            if (!event.isAutoRepeat && control.enabled)
+                control.click()
+            event.accepted = true
+        }
+    }
+
     background: Rectangle {
         radius: control.menu ? height / 2 : DesktopTokens.px(compact ? 9 : 10)
         color: control.primary ? Theme.focus

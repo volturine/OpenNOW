@@ -139,9 +139,26 @@ FocusScope {
                 font.family: Theme.bodyFont; font.pixelSize: 15; wrapMode: Text.Wrap
             }
             Row {
-                anchors.horizontalCenter: parent.horizontalCenter; spacing: 14
-                GlassButton { id: doneButton; objectName: "sessionReportDoneButton"; width: 210; text: qsTr("Done"); glyph: "A"; primary: true; onClicked: AppController.showOverlay("") }
-                GlassButton { objectName: "sessionReportDiagnosticsButton"; width: 250; text: qsTr("Open diagnostics"); glyph: "X"; onClicked: { AppController.showOverlay(""); AppController.navigate("diagnostics") } }
+                anchors.horizontalCenter: parent.horizontalCenter; spacing: DesktopTokens.px(12)
+                DesktopSettingsButton {
+                    id: doneButton
+                    objectName: "sessionReportDoneButton"
+                    implicitHeight: DesktopTokens.px(42)
+                    leftPadding: DesktopTokens.px(22); rightPadding: DesktopTokens.px(22)
+                    text: qsTr("Done")
+                    primary: true
+                    onClicked: AppController.showOverlay("")
+                    KeyNavigation.right: diagnosticsButton
+                }
+                DesktopSettingsButton {
+                    id: diagnosticsButton
+                    objectName: "sessionReportDiagnosticsButton"
+                    implicitHeight: DesktopTokens.px(42)
+                    leftPadding: DesktopTokens.px(22); rightPadding: DesktopTokens.px(22)
+                    text: qsTr("Open diagnostics")
+                    onClicked: { AppController.showOverlay(""); AppController.navigate("diagnostics") }
+                    KeyNavigation.left: doneButton
+                }
             }
         }
         // OverlayHost owns the single reveal transform.

@@ -34,10 +34,20 @@ FocusScope {
         }
     }
 
-    GlassButton {
+    DesktopButton {
         anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 34
-        text: player.playbackState === MediaPlayer.PlayingState ? qsTr("Pause") : qsTr("Resume"); glyph: "A"
+        height: 42
+        leftPadding: 20; rightPadding: 20
+        onMediaBackground: true
+        text: player.playbackState === MediaPlayer.PlayingState ? qsTr("Pause") : qsTr("Resume")
         onClicked: player.toggle()
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                if (!event.isAutoRepeat)
+                    click()
+                event.accepted = true
+            }
+        }
         Component.onCompleted: forceActiveFocus()
     }
 
