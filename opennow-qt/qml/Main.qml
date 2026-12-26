@@ -187,7 +187,7 @@ ApplicationWindow {
         || (effectiveLaunchMode !== "console" && !consolePreferred)
     readonly property bool desktopEligibleRoute: ["joining",
         "profile-pin", "game-accounts", "persistent-storage", "media",
-        "diagnostics", "feedback", "theme-store"].indexOf(activeRoute) < 0
+        "feedback", "theme-store"].indexOf(activeRoute) < 0
     readonly property bool targetDesktopSurface: streamSurfaceLocked
         ? lockedStreamDesktopSurface : onboardingVisible || (desktopRequested && desktopEligibleRoute)
     readonly property bool streamQmlOverlayActive: (activeRoute === "stream" || activeRoute === "inserting")
@@ -616,6 +616,13 @@ ApplicationWindow {
             window.consoleEntryRequested = false
             return
         }
+        if (!window.targetDesktopSurface && AppController.route === "diagnostics") {
+            if (AppController.overlay !== "")
+                AppController.showOverlay("")
+            // The route change runs surface synchronization again.
+            if (AppController.goBack() || AppController.navigateFromLastPrimary("home"))
+                return
+        }
         if (window.desktopSurfaceActive === window.targetDesktopSurface) {
             window.consoleEntryRequested = false
             return
@@ -818,8 +825,6 @@ ApplicationWindow {
             return persistentStorageScreen
         if (route === "media")
             return mediaScreen
-        if (route === "diagnostics")
-            return diagnosticsScreen
         if (route === "updates")
             return updateScreen
         if (route === "feedback")
@@ -1439,7 +1444,6 @@ ApplicationWindow {
     Component { id: gameAccountsScreen; GameAccountsScreen {} }
     Component { id: persistentStorageScreen; PersistentStorageScreen {} }
     Component { id: mediaScreen; MediaScreen {} }
-    Component { id: diagnosticsScreen; DiagnosticsScreen {} }
     Component { id: updateScreen; UpdateScreen {} }
     Component { id: feedbackScreen; FeedbackScreen {} }
 }

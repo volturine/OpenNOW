@@ -270,7 +270,9 @@ QtObject {
         interval: 1
         onTriggered: root.requestLibraryPage()
     }
-    readonly property var gameCollections: settings.gameCollections || []
+    // Keyed by text for the same reason as the hidden and favorite games below.
+    readonly property string gameCollectionsKey: JSON.stringify(settings.gameCollections || [])
+    readonly property var gameCollections: JSON.parse(gameCollectionsKey)
     property string activeCollectionId: ""
     readonly property var activeCollection: collectionById(activeCollectionId)
     property string collectionRequestId: ""
@@ -812,9 +814,17 @@ QtObject {
         return String(game.uuid || game.id || game.launchAppId || "")
     }
 
+    // Every settings change replaces the whole settings object. Screens ask these questions
+    // once per game, so they depend on sets that change only with their own list of games.
+    // The lists pass through text because Qt 6.8 reports an unchanged list as changed.
+    readonly property string favoriteGameIdsKey: JSON.stringify(settings.favoriteGameIds || [])
+    readonly property var favoriteGameIdSet: new Set(JSON.parse(favoriteGameIdsKey))
+    readonly property string hiddenGameIdsKey: JSON.stringify(settings.hiddenGameIds || [])
+    readonly property var hiddenGameIdSet: new Set(JSON.parse(hiddenGameIdsKey))
+
     function isFavorite(game) {
         const id = gameIdentity(game)
-        return id !== "" && (settings.favoriteGameIds || []).indexOf(id) >= 0
+        return id !== "" && favoriteGameIdSet.has(id)
     }
 
     function toggleFavorite(game) {
@@ -832,7 +842,7 @@ QtObject {
 
     function isHidden(game) {
         const id = gameIdentity(game)
-        return id !== "" && (settings.hiddenGameIds || []).indexOf(id) >= 0
+        return id !== "" && hiddenGameIdSet.has(id)
     }
 
     function hiddenGameCount() {

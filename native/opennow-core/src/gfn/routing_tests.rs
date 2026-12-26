@@ -2933,3 +2933,48 @@ fn only_alliance_server_info_dns_failures_explain_the_home_network_requirement()
         }
     }
 }
+
+/// Polls a seat of `account-a` once, lets that kept connection fall silent and polls again to
+/// recover. The client keeps the app's 20-second limit, so only the short first attempt passes.
+fn recovery_poll_replaces_a_silent_connection(signed_in: &str) {
+    let (base, seen) =
+        crate::cloudmatch::tests::keep_alive_session_server(|connection, request| {
+            (connection > 0 || request == 0).then_some((0, 0))
+        });
+    let (mut service, path) = service("http://127.0.0.1:1");
+    service.cloudmatch = CloudMatchService::new(
+        Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap(),
+    );
+    service.cloudmatch.set_test_control_base(base);
+    let seat = json!({"sessionId":"seat","status":2});
+    service.cloudmatch.seed_owned_session(seat.clone());
+    service.session_routing.lock().unwrap().active_owner =
+        Some(ActiveSeatOwner::capture(auth_fixture("account-a"), 7, &seat, None).unwrap());
+    service.state.lock().unwrap().session = Some(auth_fixture(signed_in));
+
+    service.poll_session(&json!({"sessionId":"seat"})).unwrap();
+    let started = Instant::now();
+    let result = service
+        .poll_session(&json!({"sessionId":"seat","recoveryMode":true}))
+        .unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(result["session"]["sessionId"], "seat");
+    assert_eq!(result["scope"]["userId"], "account-a");
+    assert_eq!(*seen.lock().unwrap(), [0, 0, 1]);
+    assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
+    std::fs::remove_dir_all(path).ok();
+}
+
+#[test]
+fn recovery_poll_of_the_signed_in_account_replaces_a_silent_connection() {
+    recovery_poll_replaces_a_silent_connection("account-a");
+}
+
+#[test]
+fn recovery_poll_of_a_previous_accounts_seat_replaces_a_silent_connection() {
+    recovery_poll_replaces_a_silent_connection("account-b");
+}
