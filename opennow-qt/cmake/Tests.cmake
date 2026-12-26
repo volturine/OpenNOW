@@ -78,11 +78,11 @@ if(BUILD_TESTING)
         endif()
         target_link_options(opennow-hdrcolor-tests PRIVATE /DEBUG)
     endif()
-    qt_add_shaders(opennow-hdrcolor-tests "opennow-hdrcolor-test-shaders"
+    opennow_add_shaders(opennow-hdrcolor-tests "opennow-hdrcolor-test-shaders"
         PREFIX "/hdr-test" BASE "tests" FILES tests/hdrcolor_test.vert tests/hdrcolor_test.frag)
-    qt_add_shaders(opennow-hdrcolor-tests "opennow-hdroutput-test-shaders"
+    opennow_add_shaders(opennow-hdrcolor-tests "opennow-hdroutput-test-shaders"
         PREFIX "/opennow/shaders" BASE "shaders" FILES shaders/framegen.vert shaders/hdroutput.frag)
-    qt_add_shaders(opennow-hdrcolor-tests "opennow-hdrchrome-test-shaders"
+    opennow_add_shaders(opennow-hdrcolor-tests "opennow-hdrchrome-test-shaders"
         BATCHABLE PREFIX "/opennow/shaders" BASE "shaders" FILES ${OPENNOW_CHROME_SHADERS})
     find_package(Qt6 6.8 REQUIRED COMPONENTS QuickTest)
     qt_add_executable(opennow-updatefailure-tests tests/tst_updatefailure.cpp)
@@ -405,7 +405,7 @@ if(BUILD_TESTING)
     qt_add_executable(opennow-fsrupscaler-tests tests/tst_fsrupscaler.cpp)
     target_include_directories(opennow-fsrupscaler-tests PRIVATE src)
     target_link_libraries(opennow-fsrupscaler-tests PRIVATE Qt6::Test Qt6::Gui Qt6::GuiPrivate)
-    qt_add_shaders(opennow-fsrupscaler-tests "opennow-fsr-composition-test-shaders"
+    opennow_add_shaders(opennow-fsrupscaler-tests "opennow-fsr-composition-test-shaders"
         PREFIX "/opennow/shaders" BASE "shaders"
         FILES shaders/framegen.vert shaders/streamvideo.vert shaders/streamvideo.frag)
     opennow_add_fsr_shaders(opennow-fsrupscaler-tests)
@@ -426,7 +426,7 @@ if(BUILD_TESTING)
     target_include_directories(opennow-frameinterpolator-tests PRIVATE src)
     target_link_libraries(opennow-frameinterpolator-tests PRIVATE
         Qt6::Test Qt6::Core Qt6::Gui Qt6::GuiPrivate)
-    qt_add_shaders(opennow-frameinterpolator-tests "opennow-framegen-test-shaders"
+    opennow_add_shaders(opennow-frameinterpolator-tests "opennow-framegen-test-shaders"
         PREFIX "/opennow/shaders" BASE "shaders" FILES ${OPENNOW_STREAM_SHADERS})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_program(OPENNOW_XVFB_RUN xvfb-run)
@@ -469,7 +469,7 @@ if(BUILD_TESTING)
     target_include_directories(opennow-framegenerationbenchmark-tests PRIVATE src)
     target_link_libraries(opennow-framegenerationbenchmark-tests PRIVATE
         Qt6::Test Qt6::Core Qt6::Gui Qt6::GuiPrivate)
-    qt_add_shaders(opennow-framegenerationbenchmark-tests "opennow-framegen-benchmark-test-shaders"
+    opennow_add_shaders(opennow-framegenerationbenchmark-tests "opennow-framegen-benchmark-test-shaders"
         PREFIX "/opennow/shaders" BASE "shaders" FILES ${OPENNOW_STREAM_SHADERS})
     if(OPENNOW_XVFB_RUN)
         add_test(NAME opennow-framegenerationbenchmark-tests
@@ -493,7 +493,7 @@ if(BUILD_TESTING)
     target_include_directories(opennow-streamcolor-tests PRIVATE src)
     target_link_libraries(opennow-streamcolor-tests PRIVATE
         Qt6::Test Qt6::Core Qt6::Gui Qt6::GuiPrivate)
-    qt_add_shaders(opennow-streamcolor-tests "opennow-streamcolor-test-shaders"
+    opennow_add_shaders(opennow-streamcolor-tests "opennow-streamcolor-test-shaders"
         PREFIX "/opennow/shaders" BASE "shaders"
         FILES shaders/streamvideo.vert shaders/streamvideo.frag)
     if(OPENNOW_XVFB_RUN)
@@ -1198,7 +1198,7 @@ if(BUILD_TESTING)
     )
     target_include_directories(opennow-streamvideo-tests PRIVATE src)
     opennow_add_fsr_shaders(opennow-streamvideo-tests)
-    qt_add_shaders(opennow-streamvideo-tests "opennow-stream-test-shaders"
+    opennow_add_shaders(opennow-streamvideo-tests "opennow-stream-test-shaders"
         PREFIX "/opennow/shaders"
         BASE "shaders"
         FILES ${OPENNOW_STREAM_SHADERS}
@@ -1232,7 +1232,7 @@ if(BUILD_TESTING)
             target_link_libraries(opennow-nativeframegeneration-tests PRIVATE Vulkan::Vulkan)
         endif()
         add_dependencies(opennow-nativeframegeneration-tests opennow-streamer-ffi-build)
-        qt_add_shaders(opennow-nativeframegeneration-tests "opennow-native-framegen-test-shaders"
+        opennow_add_shaders(opennow-nativeframegeneration-tests "opennow-native-framegen-test-shaders"
             PREFIX "/opennow/shaders" BASE "shaders" FILES ${OPENNOW_STREAM_SHADERS})
         if(OPENNOW_XVFB_RUN)
             add_test(NAME opennow-nativeframegeneration-tests
