@@ -33,6 +33,7 @@ getrandom = "0.3"
 ghash = "0.5"
 hmac = "0.12"
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "png"] }
+memchr = "2"
 mtu = "0.3"
 openh264 = { version = "0.9.8", default-features = false, features = ["source"] }
 oxideav-core = "0.1.34"
