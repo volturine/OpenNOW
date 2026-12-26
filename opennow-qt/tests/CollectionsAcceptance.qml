@@ -81,6 +81,10 @@ QtObject {
         ShellStore.applySetting("windowWidth", 1234)
         ShellStore.settings = Object.assign({}, ShellStore.settings)
         check(screen.games === list && screen.filterCounts === counts, "an unrelated setting recalculated the library")
+        // The core reports each saved setting back as an equal copy.
+        ShellStore.applySetting("hiddenGameIds", [])
+        ShellStore.applySetting("gameCollections", JSON.parse(JSON.stringify(ShellStore.gameCollections)))
+        check(screen.games === list && screen.filterCounts === counts, "an unchanged list recalculated the library")
         ShellStore.applySetting("favoriteGameIds", ["row-20"])
         check(screen.games === list && ShellStore.isFavorite(list[20]) && !ShellStore.isFavorite(list[21]),
             "a Home pin was lost or recalculated the library")
