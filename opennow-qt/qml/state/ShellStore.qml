@@ -2916,7 +2916,6 @@ QtObject {
         if (streamVideoRequest)
             params.videoRequest = {width: streamVideoRequest.width, height: streamVideoRequest.height,
                 fps: streamVideoRequest.fps}
-        hostDisplayScale = 0
         sessionClaimRequestId = CoreClient.request("session.claim", params, 35000)
         if (sessionClaimRequestId === "") scheduleSessionRecovery(qsTr("Waiting to resume the session…"))
     }
