@@ -105,6 +105,11 @@ pub(crate) trait VideoDecoder {
     fn poll(&mut self) -> Result<Vec<DecodedVideoFrame>> {
         Ok(Vec::new())
     }
+    /// Whether a submitted picture is still decoding. The worker polls for it as
+    /// soon as no more input is queued.
+    fn output_pending(&self) -> bool {
+        false
+    }
     /// Drop all decoder state so the next keyframe starts clean, without
     /// reopening the device. Returns false when only a reopen will do.
     fn reset_in_place(&mut self) -> bool {

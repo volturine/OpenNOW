@@ -66,9 +66,9 @@ notifications must contain at least their eight-byte header; dedicated cursor-ch
 messages must have a supported normalized type and complete MIME/image/optional-position
 framing before they can trigger handoff or be forwarded as a shape.
 
-Composition is independent of cursor shape, visibility, and relative-input mode. Except on
-Windows, native bitmap notifications change composition only: they do not synthesize a
-system cursor, unhide a previously hidden cursor, or change its mode. Existing cursor callbacks retain
+Composition is independent of cursor shape, visibility, and relative-input mode. A
+native bitmap notification shows the game's pointer on every desktop platform, and ends
+relative input unless the player has toggled pointer lock. Existing cursor callbacks retain
 their wire format and the predefined system cursor ID 0 hidden/relative rule. When local
 composition starts without a known shape, Qt may use its Arrow fallback without replacing
 known hidden/relative state.
@@ -96,8 +96,8 @@ system shapes only        0d 03 01 00 01
 system shapes and bitmaps 0d 03 01 00 02
 ```
 
-Official Windows sends level 2. Activation sends level 2 on Windows and level 1 elsewhere,
-and leaves it on.
+Official Windows sends level 2. Activation sends level 2 on every desktop platform and
+leaves it on. The iOS app has its own client, which still sends level 1.
 
 With level 1 the host answers a game's own bitmap pointer with system cursor ID 0 (hidden)
 and draws the pointer into the video, where it lags by the full stream delay and the client
@@ -121,7 +121,7 @@ reconnects; the `0x0308` value (1 or 3) made no difference.
 `NvstCursorBitmaps` turns this into the cursor-channel message Qt already reads and keeps the
 images of the session, up to 8 MiB. An image it cannot use becomes an arrow, because the video
 no longer contains a pointer. That includes images above 49,149 bytes (about 110x110 pixels):
-their base64 text does not fit the cursor-channel message's 16-bit length. Only Windows decodes bitmaps (`BITMAP_CURSORS`).
+their base64 text does not fit the cursor-channel message's 16-bit length.
 
 ### Type 6 haptics enable
 
@@ -184,7 +184,7 @@ No capture exists yet. If one disagrees with the serializer-derived frame above,
 | 1. enable input false | `0x020b` | `0b 02 0c 00 00 00 00 00 01 00 00 00 00 00 00 00` |
 | 2. device descriptor index 2 | `0x020d` | `0d 02 30 00 23 00 00 00 00 01 32 bc 31 22 0c 00 00 00 1a 00 00 00 02 00 14 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 55 00 00 00 00 00 00 00 00 00 00 00 00` |
 | 3. cursor capture on | `0x0308` | `08 03 01 00 01` |
-| 4. track cursor on | `0x030d` | `0d 03 01 00 02` on Windows, `0d 03 01 00 01` elsewhere |
+| 4. track cursor on | `0x030d` | `0d 03 01 00 02` |
 | 5. window state 19 | `0x0320` | `20 03 0c 00 00 00 00 00 13 00 00 00 00 00 00 00` |
 | 6. system state 0 | `0x0321` | `21 03 0c 00 00 00 00 00 00 00 00 00 00 00 00 00` |
 | 7. enable input true | `0x020b` | `0b 02 0c 00 00 00 00 00 01 00 00 00 01 00 00 00` |
