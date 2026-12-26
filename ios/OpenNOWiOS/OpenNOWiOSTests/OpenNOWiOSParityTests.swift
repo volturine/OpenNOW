@@ -7344,11 +7344,11 @@ final class OpenNOWiOSParityTests: XCTestCase {
     }
 
     func testDiagnosticsRedactEscapedPathsAndAddressesInCutOffJSON() async throws {
-        let complete = #"{"path":"\/Users\/exampleana\/one","title":"Example Game","host":"https:\/\/192.0.2.17\/a","nested":"{\"path\":\"\\\/Users\\\/examplebob\\\/two\",\"host\":\"https:\\\/\\\/198.51.100.23\\\/b\"}","end":0}"#
+        let complete = #"{"path":"\/Users\/exampleana\/one","title":"Example Game","host":"https:\/\/192.0.2.17\/a","nested":"{\"path\":\"\\\/Users\\\/examplebob\\\/two\",\"host\":\"https:\\\/\\\/198.51.100.23\\\/b\"}","twice":"{\"inner\":\"{\\\"path\\\":\\\"\\\\\\\/Users\\\\\\\/examplefay\\\\\\\/four\\\",\\\"host\\\":\\\"https:\\\\\\\/\\\\\\\/203.0.113.40\\\\\\\/c\\\"}\"}","end":0}"#
         XCTAssertNoThrow(try JSONSerialization.jsonObject(with: Data(complete.utf8)))
         let log = await storedDiagnostics(forJSON: String(complete.dropLast(3)))
 
-        for secret in ["exampleana", "examplebob", "192.0.2.17", "198.51.100.23"] {
+        for secret in ["exampleana", "examplebob", "examplefay", "192.0.2.17", "198.51.100.23", "203.0.113.40"] {
             XCTAssertFalse(log.contains(secret), secret)
         }
         XCTAssertTrue(log.contains(#""title":"Example Game""#))

@@ -138,7 +138,7 @@ enum DiagnosticsSanitizer {
         )
         value = replacingMatches(
             in: value,
-            pattern: #"(?<=:\\{0,3}/\\{0,3}/)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![0-9])"#,
+            pattern: #"(?<=:\\{0,15}/\\{0,15}/)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?![0-9])"#,
             label: "IP"
         )
         value = replacingMatches(
