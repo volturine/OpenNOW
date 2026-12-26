@@ -978,7 +978,16 @@ request fails or is cancelled. Pre-allocation failure releases the guard; after
 an allocation exists, the existing receipt and exact-seat cleanup state continue
 to prevent another allocation.
 
-CloudMatch requests serialize with account changes. An active seat belongs to
+CloudMatch requests that create, claim, reconcile, poll, or stop a seat, report an
+ad, or prepare its stream serialize with account changes. The `session.remote.list`
+region sweep does not: it serializes with those seat operations but leaves account
+changes and account-scoped reads free to run. It uses only the credentials of the
+account that was selected when it started, and rechecks that account and its
+generation before each regional request and before recording or returning anything.
+After a switch, logout, or other generation change, including A to B to A, it
+contacts no further region, authorizes no seat, and fails with `stale_account`.
+
+An active seat belongs to
 its exact session ID, user ID, and provider IDP, independently of the account
 generation. Returning from account A to B to A, clearing caches, or signing in
 again as A does not revoke A's ownership. New owned-seat operations publish the

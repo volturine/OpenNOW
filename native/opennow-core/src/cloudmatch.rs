@@ -1215,6 +1215,8 @@ impl CloudMatchService {
             .map(|conflict| conflict.sessions)
     }
 
+    /// Finds the account's existing sessions. `check` fails once `auth` is no longer the selected
+    /// account; no further region is contacted and no state changes after that.
     pub fn remote_sessions(
         &self,
         params: &Value,
@@ -1222,6 +1224,7 @@ impl CloudMatchService {
         auth: &AuthSession,
         device_id: &str,
         session_hint: Option<&str>,
+        check: impl Fn() -> Result<(), ServiceError> + Sync,
     ) -> Result<Value, ServiceError> {
         let _admission = self
             .allocation_admission
@@ -1272,19 +1275,10 @@ impl CloudMatchService {
         {
             bases.push(base);
         }
-        let server_info_url = requested
-            .join("v2/serverInfo")
-            .map_err(|_| invalid("Invalid server-info URL"))?;
-        #[cfg(test)]
-        let server_info_url = self.fixture_url(server_info_url);
-        let (mut sessions, complete, bases) = self.discover_remote_sessions(
-            &client,
-            &headers,
-            bases,
-            server_info_url,
-            deadline,
-            retry,
-        )?;
+        let discovery =
+            self.discover_remote_sessions(&client, &headers, bases, deadline, retry, &check);
+        check()?;
+        let (mut sessions, complete, bases) = discovery?;
         let owner = (auth.provider.idp_id.clone(), auth.user.user_id.clone());
         if let Some(record) = unresolved
             && complete
@@ -1356,16 +1350,22 @@ impl CloudMatchService {
         }
     }
 
-    /// Returns the sessions found, whether every region was checked, and the endpoints covered.
+    /// Asks `bases[0]` for the regions, then checks them all. Returns the sessions found, whether
+    /// every region was checked, and the endpoints covered.
     fn discover_remote_sessions(
         &self,
         client: &Client,
         headers: &HeaderMap,
         mut bases: Vec<Url>,
-        server_info_url: Url,
         deadline: Instant,
         retry: DiscoveryRetry<'_>,
+        check: &(impl Fn() -> Result<(), ServiceError> + Sync),
     ) -> Result<(Vec<Value>, bool, Vec<Url>), ServiceError> {
+        let server_info_url = bases[0]
+            .join("v2/serverInfo")
+            .map_err(|_| invalid("Invalid server-info URL"))?;
+        #[cfg(test)]
+        let server_info_url = self.fixture_url(server_info_url);
         let cancellation = crate::requests::current();
         cancellation.check()?;
         let timeout = deadline
@@ -1382,6 +1382,7 @@ impl CloudMatchService {
             && has_retry_budget(deadline, retry_delay([*kind]))
         {
             cancellation.sleep(retry_delay([*kind]))?;
+            check()?;
             let timeout = deadline
                 .saturating_duration_since(Instant::now())
                 .min(DISCOVERY_RETRY_REQUEST_TIMEOUT);
@@ -1406,6 +1407,7 @@ impl CloudMatchService {
         bases.truncate(MAX_DISCOVERY_REGIONS);
         let (sessions, complete) =
             discover_sessions_with_status(&bases, deadline, incomplete, retry, |base, timeout| {
+                check().map_err(|error| (error, FailureKind::Final))?;
                 let url = base
                     .join("v2/session")
                     .map_err(|_| (invalid("Invalid active-session URL"), FailureKind::Final))?;
@@ -4154,6 +4156,7 @@ mod tests {
                     "device"
                 },
                 None,
+                || Ok(()),
             );
             if matches!(scenario, "partial" | "malformed" | "queue-unreachable") {
                 assert_eq!(result.unwrap_err().code, "session_discovery_failed");
@@ -4238,7 +4241,8 @@ mod tests {
                 std::fs::remove_file(&path).unwrap();
                 std::fs::create_dir(&path).unwrap();
             }
-            let result = service.remote_sessions(&json!({}), &json!({}), &auth, "device", None);
+            let result =
+                service.remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()));
             if scenario == "remove-failure" {
                 assert_eq!(result.unwrap_err().code, "session_cleanup_pending");
                 std::fs::remove_dir(&path).unwrap();
@@ -4260,7 +4264,7 @@ mod tests {
                 "session_cleanup_pending"
             );
             service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None)
+                .remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()))
                 .unwrap();
             assert!(!path.exists());
             assert!(service.admit_create().is_ok());
@@ -6137,7 +6141,7 @@ mod tests {
             assert!(!error.message.contains("4AF1201E"));
             assert!(service.active()["session"].is_null());
             let response = service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None)
+                .remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()))
                 .unwrap();
             assert_eq!(response["sessions"][0]["sessionId"], "existing-seat");
             assert_eq!(response["sessions"][0]["appId"], 456);
@@ -6175,7 +6179,7 @@ mod tests {
                 )
                 .unwrap();
             service
-                .remote_sessions(&json!({}), &json!({}), &auth, "device", None)
+                .remote_sessions(&json!({}), &json!({}), &auth, "device", None, || Ok(()))
                 .unwrap();
             let discovered = service.discovered.lock().unwrap();
             let session = discovered.get("existing-seat");
@@ -6757,6 +6761,7 @@ mod tests {
                 &conflict_auth(),
                 "device",
                 Some("seat"),
+                || Ok(()),
             );
             assert_eq!(result.map_err(|error| error.code), expected);
             let paths = paths.iter().map(|path| format!("GET /v2/{path} HTTP/1.1"));
@@ -6794,6 +6799,7 @@ mod tests {
                 &auth,
                 "device",
                 None,
+                || Ok(()),
             );
             let mut paths = vec!["GET /v2/serverInfo HTTP/1.1", "GET /v2/session HTTP/1.1"];
             if known_conflict {
