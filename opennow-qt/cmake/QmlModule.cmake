@@ -1,3 +1,5 @@
+set_source_files_properties(qml/desktop/shell/DiagnosticsScreen.qml PROPERTIES
+    QT_RESOURCE_ALIAS qml/screens/DiagnosticsScreen.qml)
 set_source_files_properties(qml/theme/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/state/ShellStore.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/desktop/components/DesktopTokens.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -352,6 +354,7 @@ qt_add_qml_module(opennow-qt
         qml/desktop/settings/pages/DesktopSettingsSubscriptionPage.qml
         qml/desktop/settings/pages/DesktopSettingsUpdatesPage.qml
         qml/desktop/shell/DesktopApp.qml
+        qml/desktop/shell/DiagnosticsScreen.qml
         qml/desktop/shell/DesktopAccountSwitcher.qml
         qml/desktop/shell/DesktopCommandPalette.qml
         qml/desktop/shell/DesktopShell.qml
@@ -389,7 +392,6 @@ qt_add_qml_module(opennow-qt
         qml/overlays/QuickSettingsOverlay.qml
         qml/overlays/SessionConflictOverlay.qml
         qml/overlays/SessionReportOverlay.qml
-        qml/screens/DiagnosticsScreen.qml
         qml/screens/FeedbackScreen.qml
         qml/screens/GameAccountsScreen.qml
         qml/screens/GameDetailScreen.qml
