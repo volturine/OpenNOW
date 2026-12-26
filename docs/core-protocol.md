@@ -518,6 +518,13 @@ may reuse a previously seen cursor. Growth after the consumed prefix continues
 without replacement. This contract keeps newly discovered higher-ranked matches
 reachable without retaining per-search snapshots in the core.
 
+Unsearched results, with or without filters, list games in the order the core
+saved them: a shelf's games follow the pages saved before the shelf, and later
+pages append. A page that repeats a shelf game does not move it, so saving pages
+while the user scrolls does not cause a replacement. If the saved shelves expire
+after their games were returned, those games leave or move and the next request
+replaces the list once. Search order is by rank and is unaffected.
+
 The result includes `games`, `count`, `totalCount` (matching games),
 `catalogTotalCount`, `hasNextPage`, `nextCursor`, `source:"store-local"`,
 `cacheHit:true`, and `cacheComplete`. First pages also include `facets` with
