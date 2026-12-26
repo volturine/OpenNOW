@@ -11,6 +11,7 @@
 		A184D3000000000000000001 /* SessionLimitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D3000000000000000002; };
 		C1B0A2D30000000000000003 /* KeyboardModifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000004; };
 		C1B0A2D30000000000000007 /* StreamTextTypingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D30000000000000008; };
+		C1B0A2D70000000000000007 /* DiagnosticsRecorderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2D70000000000000008; };
 		C1B0A2E50000000000000007 /* StreamLiveKeyboardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1B0A2E50000000000000008; };
 		A184D1000000000000000001 /* SessionConnectionPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D1000000000000000002; };
 		A184D1000000000000000003 /* SessionLifecyclePolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A184D1000000000000000004; };
@@ -285,6 +286,7 @@
 		A184D3000000000000000002 /* SessionLimitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLimitTests.swift; sourceTree = "<group>"; };
 		C1B0A2D30000000000000004 /* KeyboardModifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardModifierTests.swift; sourceTree = "<group>"; };
 		C1B0A2D30000000000000008 /* StreamTextTypingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamTextTypingTests.swift; sourceTree = "<group>"; };
+		C1B0A2D70000000000000008 /* DiagnosticsRecorderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsRecorderTests.swift; sourceTree = "<group>"; };
 		C1B0A2E50000000000000008 /* StreamLiveKeyboardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StreamLiveKeyboardTests.swift; sourceTree = "<group>"; };
 		A184D1000000000000000002 /* SessionConnectionPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionConnectionPolicy.swift; sourceTree = "<group>"; };
 		A184D1000000000000000004 /* SessionLifecyclePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionLifecyclePolicy.swift; sourceTree = "<group>"; };
@@ -764,6 +766,7 @@
 				A184D3000000000000000002 /* SessionLimitTests.swift */,
 				C1B0A2D30000000000000004 /* KeyboardModifierTests.swift */,
 				C1B0A2D30000000000000008 /* StreamTextTypingTests.swift */,
+				C1B0A2D70000000000000008 /* DiagnosticsRecorderTests.swift */,
 				C1B0A2E50000000000000008 /* StreamLiveKeyboardTests.swift */,
 				C1B0A2D40000000000000004 /* StreamPastePillTests.swift */,
 				FC3A00000000000000000012 /* ControllerFocusGraphTests.swift */,
@@ -1187,6 +1190,7 @@
 				A184D3000000000000000001 /* SessionLimitTests.swift in Sources */,
 				C1B0A2D30000000000000003 /* KeyboardModifierTests.swift in Sources */,
 				C1B0A2D30000000000000007 /* StreamTextTypingTests.swift in Sources */,
+				C1B0A2D70000000000000007 /* DiagnosticsRecorderTests.swift in Sources */,
 				C1B0A2E50000000000000007 /* StreamLiveKeyboardTests.swift in Sources */,
 				C1B0A2D40000000000000003 /* StreamPastePillTests.swift in Sources */,
 				FC3A00000000000000000002 /* ControllerFocusGraphTests.swift in Sources */,
