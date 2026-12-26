@@ -4360,6 +4360,11 @@ QtObject {
             fields.backendFallbackCount = Number(streamer && streamer.backendFallbackCount || 0) + 1
         } else if (event.event === "decoder-error") {
             fields.decoderErrorCount = Number(streamer && streamer.decoderErrorCount || 0) + 1
+        } else if (event.event === "audio-unavailable") {
+            streamControlMessage = qsTr("Audio is unavailable for the rest of this session: %1")
+                .arg(String(event.reason || event.message || ""))
+            accessibilityMessage = streamControlMessage
+            streamCaptureAnnounced(streamControlMessage)
         } else if (event.event === "output-error") {
             fields.outputErrorCount = Number(streamer && streamer.outputErrorCount || 0) + 1
         } else if (event.event === "device-state") {

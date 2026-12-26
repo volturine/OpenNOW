@@ -1214,6 +1214,7 @@
     "idleWarningRemaining": "Your session will end in %1 seconds due to inactivity.",
     "idleWarningInput": "Use your keyboard, mouse, or controller to keep playing.",
     "serverEnded": "The server ended the session.",
+    "audioUnavailable": "Audio is unavailable for the rest of this session: %1",
     "textInputRetry": "Text input could not be delivered. Try pasting again.",
     "textInputUnavailable": "Text input unavailable",
     "sessionStarted": {

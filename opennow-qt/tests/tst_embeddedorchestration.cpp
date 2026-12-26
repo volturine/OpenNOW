@@ -278,6 +278,31 @@ private slots:
         QVERIFY(result.toBool());
     }
 
+    void unavailableAudioIsAnnouncedWithoutEndingTheStream()
+    {
+        QJSEngine engine;
+        QVERIFY(!engine.evaluate(QStringLiteral(R"JS(
+            var activeSession={sessionId:'seat'}, streamer={status:'streaming'};
+            var streamControlMessage='', accessibilityMessage='', lastError='';
+            var reports=0, updated=null, announced=[];
+            var bugReports={reportStreamError:function(){reports++;}};
+            function updateStreamerFields(fields) {updated=fields;}
+            function streamCaptureAnnounced(message) {announced.push(message);}
+            function qsTr(text) {return {arg:function(value) {return text.replace('%1', value);}};}
+        )JS")).isError());
+        QVERIFY(loadShellFunction(engine, QStringLiteral("acceptNativeEvent")));
+        const auto result = engine.evaluate(QStringLiteral(R"JS(
+            acceptNativeEvent({type:'log',event:'audio-unavailable',backend:'CoreAudio',
+                               reason:'the device is gone',level:'warn',message:'ignored'});
+            announced.length === 1
+                && announced[0] === 'Audio is unavailable for the rest of this session: the device is gone'
+                && streamControlMessage === announced[0] && accessibilityMessage === announced[0]
+                && updated.status === undefined && reports === 0 && lastError === '';
+        )JS"));
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QVERIFY(result.toBool());
+    }
+
     void nativeErrorReportingExcludesAuthoritativeSessionEnds_data()
     {
         QTest::addColumn<QString>("termination");
