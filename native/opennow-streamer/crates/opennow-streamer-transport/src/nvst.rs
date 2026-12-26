@@ -4056,13 +4056,16 @@ fn reconstruct_nvst_cauchy_data(
     let mut bit_sums = std::array::from_fn(|_| Vec::with_capacity(shard_len));
     let mut remainders = Vec::with_capacity(count);
     for &parity_index in &parity_rows {
+        let parity = shards[data_shards + parity_index].ok_or(NvstDropReason::Unsupported(
+            NvstUnsupportedFeature::FecRepair,
+        ))?;
         let mut terms = Vec::with_capacity(data_shards + 1);
         for (data_index, known) in shards[..data_shards].iter().enumerate() {
             if let Some(known) = known {
                 terms.push((coefficient(data_index, parity_index)?, *known));
             }
         }
-        terms.extend(shards[data_shards + parity_index].map(|parity| (1, parity)));
+        terms.push((1, parity));
         let mut remainder = vec![0; shard_len];
         gf256_sum_products(&mut remainder, &mut bit_sums, terms.into_iter());
         remainders.push(remainder);
