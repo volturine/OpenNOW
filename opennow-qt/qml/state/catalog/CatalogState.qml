@@ -258,11 +258,21 @@ QtObject {
         return notice
     }
     signal libraryRefreshFinished(bool complete, string message)
+    // Every replacement of catalogGames recalculates and redraws the open library, so a first
+    // load shows its first page at once and later pages together, at most once per interval.
+    property bool catalogPublishPending: false
+    property var catalogStagedScope: null
+    property Timer catalogPublishTimer: Timer {
+        interval: 1000
+        onTriggered: root.publishPendingCatalog()
+    }
     property Timer libraryPageTimer: Timer {
         interval: 1
         onTriggered: root.requestLibraryPage()
     }
-    readonly property var gameCollections: settings.gameCollections || []
+    // Keyed by text for the same reason as the hidden and favorite games below.
+    readonly property string gameCollectionsKey: JSON.stringify(settings.gameCollections || [])
+    readonly property var gameCollections: JSON.parse(gameCollectionsKey)
     property string activeCollectionId: ""
     readonly property var activeCollection: collectionById(activeCollectionId)
     property string collectionRequestId: ""
@@ -278,6 +288,7 @@ QtObject {
     onReadyChanged: {
         if (!ready) {
             resetCloudActions()
+            publishPendingCatalog()
             cancelCatalogRequest()
             cancelDetailRequest()
             catalogNextCursor = ""
@@ -487,8 +498,10 @@ QtObject {
             return
         }
         libraryPageTimer.stop()
+        discardPendingCatalog()
         catalogTraversalId = String(Date.now()) + ":" + String(Math.random())
         catalogStaged = []
+        catalogStagedScope = authScope
         catalogSeenCursors = Object.create(null)
         catalogStagedBytes = 0
         catalogNextCursor = ""
@@ -536,8 +549,33 @@ QtObject {
         reloadStoreForSession()
     }
 
+    function publishPartialCatalog() {
+        if (catalogPublishTimer.running) {
+            catalogPublishPending = true
+            return
+        }
+        catalogPublishPending = false
+        catalogGames = catalogStaged
+        catalogPublishTimer.start()
+    }
+
+    // Shows the received games that are still waiting. The reload after an account change can
+    // be queued, so games loaded for the previous account are dropped here as well.
+    function publishPendingCatalog() {
+        catalogPublishTimer.stop()
+        if (!catalogPublishPending) return
+        if (acceptsScope(catalogStagedScope)) publishPartialCatalog()
+        else catalogPublishPending = false
+    }
+
+    function discardPendingCatalog() {
+        catalogPublishTimer.stop()
+        catalogPublishPending = false
+    }
+
     function cancelCatalogRequest() {
         libraryPageTimer.stop()
+        discardPendingCatalog()
         const previous = catalogRequestId
         catalogRequestId = ""
         if (previous !== "") coreClient.cancel(previous)
@@ -548,6 +586,7 @@ QtObject {
         selectedLaunchDecision = ({status:"metadata_unconfirmed", message:""})
         ownershipConfirmation = null
         launchContextInvalidated()
+        publishPendingCatalog()
         cancelCatalogRequest()
         catalogState = "idle"
         refreshCatalog("")
@@ -775,9 +814,17 @@ QtObject {
         return String(game.uuid || game.id || game.launchAppId || "")
     }
 
+    // Every settings change replaces the whole settings object. Screens ask these questions
+    // once per game, so they depend on sets that change only with their own list of games.
+    // The lists pass through text because Qt 6.8 reports an unchanged list as changed.
+    readonly property string favoriteGameIdsKey: JSON.stringify(settings.favoriteGameIds || [])
+    readonly property var favoriteGameIdSet: new Set(JSON.parse(favoriteGameIdsKey))
+    readonly property string hiddenGameIdsKey: JSON.stringify(settings.hiddenGameIds || [])
+    readonly property var hiddenGameIdSet: new Set(JSON.parse(hiddenGameIdsKey))
+
     function isFavorite(game) {
         const id = gameIdentity(game)
-        return id !== "" && (settings.favoriteGameIds || []).indexOf(id) >= 0
+        return id !== "" && favoriteGameIdSet.has(id)
     }
 
     function toggleFavorite(game) {
@@ -795,7 +842,7 @@ QtObject {
 
     function isHidden(game) {
         const id = gameIdentity(game)
-        return id !== "" && (settings.hiddenGameIds || []).indexOf(id) >= 0
+        return id !== "" && hiddenGameIdSet.has(id)
     }
 
     function hiddenGameCount() {
@@ -947,8 +994,8 @@ QtObject {
         if (catalogNextCursor) seen[catalogNextCursor] = true
         catalogSeenCursors = seen
         catalogTotalCount = result.totalCount === null ? next.length : Number(result.totalCount || next.length)
-        if (!catalogComplete) catalogGames = next
         if (!result.hasNextPage) {
+            discardPendingCatalog()
             catalogGames = next
             catalogComplete = true
             catalogLastCompleteAt = Date.now()
@@ -956,9 +1003,12 @@ QtObject {
             catalogError = ""
             if (!selectedGame && next.length) selectedGame = next[0]
             libraryRefreshFinished(true, "")
-        } else if (Date.now() - catalogSliceStarted >= 30000) {
-            failCatalog(qsTr("Library refresh paused. Continue to load the remaining games."))
-        } else libraryPageTimer.restart()
+        } else {
+            if (!catalogComplete) publishPartialCatalog()
+            if (Date.now() - catalogSliceStarted >= 30000)
+                failCatalog(qsTr("Library refresh paused. Continue to load the remaining games."))
+            else libraryPageTimer.restart()
+        }
     }
 
     function acceptStorePresentation(result) {
@@ -975,6 +1025,7 @@ QtObject {
 
     function failCatalog(message, code) {
         libraryPageTimer.stop()
+        publishPendingCatalog()
         if (code === "catalog_changed" || code === "stale_account") catalogNextCursor = ""
         root.catalogState = catalogGames.length ? "partial" : "error"
         root.catalogError = message

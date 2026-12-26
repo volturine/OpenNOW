@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fmt;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::{Arc, Mutex};
@@ -17,6 +18,11 @@ use crate::{
 };
 
 const MAX_DECODE_RETRIES: usize = 16;
+
+/// Pictures left decoding on the GPU when `decode` returns; `poll` finishes them.
+/// Waiting for each one before submitting the next leaves the decode engine
+/// idle in between, which older GPUs cannot afford at 60 fps.
+const PIPELINED_PICTURES: usize = 1;
 
 // Mesa radeonsi rejects H.264 decode contexts below 64x64 and V4L2-backed
 // drivers (Qualcomm iris) below 96x96; a smaller probe hid working decoders.
@@ -249,6 +255,8 @@ pub(crate) struct VaApiDecoder {
     allocation_visible: Resolution,
     allocation_coded: Resolution,
     pending_format_change: Option<StreamFormat>,
+    /// Submitted pictures not yet waited for, oldest first.
+    submitted: VecDeque<(H264VaapiHandle, StreamFormat)>,
 }
 
 impl VaApiDecoder {
@@ -301,11 +309,11 @@ impl VaApiDecoder {
             allocation_visible: resolution,
             allocation_coded: resolution,
             pending_format_change: None,
+            submitted: VecDeque::new(),
         })
     }
 
-    fn drain_events(&mut self) -> Result<Vec<DecodedVideoFrame>> {
-        let mut frames = Vec::new();
+    fn collect_events(&mut self) -> Result<()> {
         while let Some(event) = self.decoder.next_event() {
             match event {
                 DecoderEvent::FormatChanged => {
@@ -320,61 +328,76 @@ impl VaApiDecoder {
                     self.pending_format_change = Some(self.requested_format);
                 }
                 DecoderEvent::FrameReady(handle) => {
-                    handle
-                        .sync()
-                        .map_err(|error| Error::backend(Subsystem::VaApi, error.to_string()))?;
-                    let timestamp_us = handle.timestamp();
-                    let visible = handle.display_resolution();
-                    let frame = handle.video_frame();
-                    let exported = frame
-                        .exported()
-                        .map_err(|error| Error::backend(Subsystem::VaApi, error))?;
-                    let objects = exported
-                        .objects
-                        .iter()
-                        .map(|object| DmaBufObject {
-                            fd: object.fd.as_raw_fd(),
-                            size: object.size as usize,
-                            format_modifier: object.drm_format_modifier,
-                        })
-                        .collect();
-                    let layers = exported
-                        .layers
-                        .iter()
-                        .map(|layer| DmaBufLayer {
-                            format: layer.drm_format,
-                            planes: (0..layer.num_planes.min(4) as usize)
-                                .map(|index| DmaBufPlane {
-                                    object_index: layer.object_index[index] as usize,
-                                    offset: layer.offset[index] as usize,
-                                    pitch: layer.pitch[index] as usize,
-                                })
-                                .collect(),
-                        })
-                        .collect();
-                    let dmabuf = DmaBufFrame::new(objects, layers, frame);
-                    let decoded = DecodedVideoFrame {
-                        format: StreamFormat {
-                            width: visible.width,
-                            height: visible.height,
-                            pixel_format: PixelFormat::Nv12,
-                            chroma_location: ChromaLocation::Left,
-                            ..self.requested_format
-                        },
-                        planes: Vec::new(),
-                        dmabuf: Some(Arc::new(dmabuf)),
-                        vulkan: None,
-                        timestamp_us,
-                    };
-                    decoded.validate()?;
-                    frames.push(decoded);
+                    self.submitted.push_back((handle, self.requested_format));
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Waits for submitted pictures, leaving at most `keep` still decoding.
+    fn finish_pictures(&mut self, keep: usize) -> Result<Vec<DecodedVideoFrame>> {
+        let mut frames = Vec::new();
+        while self.submitted.len() > keep {
+            let Some((handle, format)) = self.submitted.pop_front() else {
+                break;
+            };
+            frames.push(finish_picture(&handle, format)?);
         }
         Ok(frames)
     }
 }
 
+fn finish_picture(handle: &H264VaapiHandle, format: StreamFormat) -> Result<DecodedVideoFrame> {
+    handle
+        .sync()
+        .map_err(|error| Error::backend(Subsystem::VaApi, error.to_string()))?;
+    let visible = handle.display_resolution();
+    let frame = handle.video_frame();
+    let exported = frame
+        .exported()
+        .map_err(|error| Error::backend(Subsystem::VaApi, error))?;
+    let objects = exported
+        .objects
+        .iter()
+        .map(|object| DmaBufObject {
+            fd: object.fd.as_raw_fd(),
+            size: object.size as usize,
+            format_modifier: object.drm_format_modifier,
+        })
+        .collect();
+    let layers = exported
+        .layers
+        .iter()
+        .map(|layer| DmaBufLayer {
+            format: layer.drm_format,
+            planes: (0..layer.num_planes.min(4) as usize)
+                .map(|index| DmaBufPlane {
+                    object_index: layer.object_index[index] as usize,
+                    offset: layer.offset[index] as usize,
+                    pitch: layer.pitch[index] as usize,
+                })
+                .collect(),
+        })
+        .collect();
+    let decoded = DecodedVideoFrame {
+        format: StreamFormat {
+            width: visible.width,
+            height: visible.height,
+            pixel_format: PixelFormat::Nv12,
+            chroma_location: ChromaLocation::Left,
+            ..format
+        },
+        planes: Vec::new(),
+        dmabuf: Some(Arc::new(DmaBufFrame::new(objects, layers, frame))),
+        vulkan: None,
+        timestamp_us: handle.timestamp(),
+    };
+    decoded.validate()?;
+    Ok(decoded)
+}
+
+type H264VaapiHandle = <H264VaapiDecoder as StatelessVideoDecoder>::Handle;
 type H264VaapiDecoder = StatelessDecoder<H264, VaapiBackend<VaFrame>>;
 
 fn open_h264_device() -> std::result::Result<(Arc<Display>, H264VaapiDecoder), String> {
@@ -484,7 +507,7 @@ impl VideoDecoder for VaApiDecoder {
                 Ok(consumed) if consumed > 0 => {
                     offset += consumed;
                     retries = 0;
-                    output.extend(self.drain_events()?);
+                    self.collect_events()?;
                 }
                 Ok(_) => {
                     return Err(Error::backend(
@@ -493,7 +516,8 @@ impl VideoDecoder for VaApiDecoder {
                     ));
                 }
                 Err(DecodeError::CheckEvents | DecodeError::NotEnoughOutputBuffers(_)) => {
-                    output.extend(self.drain_events()?);
+                    self.collect_events()?;
+                    output.extend(self.finish_pictures(0)?);
                     retries += 1;
                     if retries > MAX_DECODE_RETRIES {
                         return Err(Error::backend(
@@ -507,7 +531,8 @@ impl VideoDecoder for VaApiDecoder {
                 }
             }
         }
-        output.extend(self.drain_events()?);
+        self.collect_events()?;
+        output.extend(self.finish_pictures(PIPELINED_PICTURES)?);
         Ok(output)
     }
 
@@ -515,7 +540,16 @@ impl VideoDecoder for VaApiDecoder {
         self.decoder
             .flush()
             .map_err(|error| Error::backend(Subsystem::VaApi, error.to_string()))?;
-        self.drain_events()
+        self.collect_events()?;
+        self.finish_pictures(0)
+    }
+
+    fn poll(&mut self) -> Result<Vec<DecodedVideoFrame>> {
+        self.finish_pictures(0)
+    }
+
+    fn output_pending(&self) -> bool {
+        !self.submitted.is_empty()
     }
 
     fn take_format_change(&mut self) -> Option<StreamFormat> {

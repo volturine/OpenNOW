@@ -56,8 +56,8 @@ use super::nvst_cursor::{
 };
 use super::nvst_haptics::NvstHaptics;
 use super::nvst_input::{
-    BITMAP_CURSORS, COMMAND_BITMAP_CURSOR, GenericHidMessage, NvstEncodedInput,
-    NvstInputChannelState, NvstInputChannels, NvstInputCodec, NvstInputWrite, SonyDeviceControl,
+    COMMAND_BITMAP_CURSOR, GenericHidMessage, NvstEncodedInput, NvstInputChannelState,
+    NvstInputChannels, NvstInputCodec, NvstInputWrite, SonyDeviceControl,
     for_each_generic_hid_message, for_each_sony_output, generic_hid_command,
     native_input_type_is_motion, native_input_type_name, native_input_types,
     next_control_keepalive, server_cursor_messages, sony_device_change_command,
@@ -8547,12 +8547,11 @@ fn run_nvst_webrtc_bundle(
                                     message.raw.len(),
                                     diagnostic_hex(&message.raw, 512),
                                 );
-                                let cursor =
-                                    if BITMAP_CURSORS && message.command == COMMAND_BITMAP_CURSOR {
-                                        cursor_bitmaps.normalize(&message.raw[4..])
-                                    } else {
-                                        message.normalized
-                                    };
+                                let cursor = if message.command == COMMAND_BITMAP_CURSOR {
+                                    cursor_bitmaps.normalize(&message.raw[4..])
+                                } else {
+                                    message.normalized
+                                };
                                 if let Some(cursor) = cursor {
                                     eprintln!(
                                         "NVST cursor dispatch: source={label} type={} id={} bytes={} raw={}",

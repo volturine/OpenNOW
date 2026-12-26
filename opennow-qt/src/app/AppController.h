@@ -75,7 +75,7 @@ public:
 
     void setOverlayTransitionGuard(std::function<bool(bool)> guard);
 
-    // Physical DPI of the window's screen (or primary). Used for remote UI scale.
+    // Desktop scale of the window's screen (or primary) as DPI. Sizes the remote UI and pointer.
     Q_INVOKABLE int screenDpi(QWindow *window = nullptr) const;
 
 public slots:

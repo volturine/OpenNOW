@@ -34,6 +34,8 @@ mod auth_restore_tests;
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod launch_inspect_tests;
+#[cfg(test)]
 mod routing_tests;
 #[cfg(test)]
 mod session_sweep_tests;
@@ -1889,7 +1891,7 @@ impl GfnService {
                             .into(),
                 });
             }
-            let active = self.cloudmatch.active()["session"].clone();
+            let mut active = self.cloudmatch.active()["session"].clone();
             if params["sessionId"]
                 .as_str()
                 .is_some_and(|id| active["sessionId"] != id)
@@ -1897,6 +1899,7 @@ impl GfnService {
             {
                 return Err(session_owner_error());
             }
+            active["recoveryMode"] = json!(params["recoveryMode"] == true);
             let result = self
                 .cloudmatch
                 .poll(&active, &owner.auth, &self.device_id)
@@ -1913,8 +1916,10 @@ impl GfnService {
             return result;
         }
         let result = self.session_read_locked(|session, generation| {
-            let params = self.owned_session_params(params, &routing, session, generation, false)?;
-            self.cloudmatch.poll(&params, session, &self.device_id)
+            let mut owned =
+                self.owned_session_params(params, &routing, session, generation, false)?;
+            owned["recoveryMode"] = json!(params["recoveryMode"] == true);
+            self.cloudmatch.poll(&owned, session, &self.device_id)
         });
         result.and_then(|(result, session, generation)| {
             self.publish_active_result(&mut routing, &session, generation, result)
