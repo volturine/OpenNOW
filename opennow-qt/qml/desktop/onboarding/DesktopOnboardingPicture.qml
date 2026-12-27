@@ -100,7 +100,8 @@ Column {
     component BitrateSlider: Row {
         id: control
         property real value: 75
-        readonly property real shownValue: ShellStore.bitrateAtPosition(slider.value, value)
+        readonly property var stops: ShellStore.bitrateStops(value)
+        readonly property real shownValue: stops[Math.round(slider.value)] ?? value
         property real trackWidth: DesktopTokens.px(220)
         property string suffix: ""
         property string accessibleName: ""
@@ -110,8 +111,8 @@ Column {
             id: slider
             width: control.trackWidth; height: DesktopTokens.px(28)
             leftPadding: 0; rightPadding: 0
-            from: 0; to: ShellStore.bitrateStops.length - 1; stepSize: 1
-            value: ShellStore.bitratePosition(control.value)
+            from: 0; to: control.stops.length - 1; stepSize: 1; snapMode: Slider.SnapAlways
+            value: control.stops.indexOf(control.value)
             Accessible.name: control.accessibleName
             Accessible.description: control.shownValue + control.suffix
             onMoved: control.moved(control.shownValue)

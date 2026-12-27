@@ -345,6 +345,38 @@ OwnershipAcceptance {
                 && JSON.stringify(write.params.value) === "{}", "reset did not remove the game's overrides")
             client.responseReceived(write.id, {key: write.params.key, value: write.params.value})
             check(find(section, "gameStreamSettingsBack").activeFocus, "reset left focus on a disabled control")
+            bitrateStep = 0
+            phase = 20
+            return 0
+        }
+        // One key press from a bitrate off the slider's scale reaches the whole number next to it.
+        if (phase === 20) {
+            const bitrate = find(find(modal, "gameStreamSettings"), "gameStreamBitrate")
+            const step = bitrateSteps[bitrateStep]
+            ShellStore.applySetting("gameStreamOverrides", {"fixture-parent": {maxBitrateMbps: step.from}})
+            check(bitrate.valueText === step.from + " Mbps", "the slider does not show the saved " + step.from + ": " + bitrate.valueText)
+            writes = count("settings.set")
+            bitrate.control.forceActiveFocus()
+            key = step.key
+            phase = 21
+            return 0
+        }
+        if (phase === 21) {
+            // The slider saves shortly after the last key press.
+            if (count("settings.set") === writes) return 0
+            const section = find(modal, "gameStreamSettings")
+            const step = bitrateSteps[bitrateStep]
+            const write = client.requests[client.requests.length - 1]
+            check(write.params.key === "gameStreamOverrides"
+                && write.params.value["fixture-parent"].maxBitrateMbps === step.to,
+                "one step from " + step.from + " did not save " + step.to + ": " + JSON.stringify(write.params))
+            client.responseReceived(write.id, {key: write.params.key, value: write.params.value})
+            check(find(section, "gameStreamBitrate").valueText === step.to + " Mbps", "the slider does not show the new " + step.to)
+            if (++bitrateStep < bitrateSteps.length) {
+                phase = 20
+                return 0
+            }
+            ShellStore.applySetting("gameStreamOverrides", {})
             inspections = count("catalog.launch.inspect")
             find(section, "gameStreamBitrate").control.forceActiveFocus()
             key = Qt.Key_Return
@@ -395,6 +427,13 @@ OwnershipAcceptance {
         return 1
     }
     property int inspections: 0
+    property int writes: 0
+    property int bitrateStep: 0
+    readonly property var bitrateSteps: [
+        {from: 13.81, key: Qt.Key_Right, to: 14}, {from: 13.81, key: Qt.Key_Left, to: 13},
+        {from: 0.22, key: Qt.Key_Right, to: 1}, {from: 74, key: Qt.Key_Right, to: 75},
+        {from: 195, key: Qt.Key_Right, to: 200}, {from: 20, key: Qt.Key_Right, to: 25}
+    ]
 
     function advanceReportFocus() {
         if (settling) {
