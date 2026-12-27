@@ -36,8 +36,8 @@ pub(super) fn allows_programs(directory: &Path) -> bool {
         return false;
     };
     let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
-    unsafe { libc::statvfs(path.as_ptr(), &mut volume) == 0 }
-    &&volume.f_flag & libc::ST_NOEXEC == 0
+    let known = unsafe { libc::statvfs(path.as_ptr(), &mut volume) } == 0;
+    known && volume.f_flag & libc::ST_NOEXEC == 0
 }
 
 /// Fails while the application is still open if its folder does not allow the replacement.
