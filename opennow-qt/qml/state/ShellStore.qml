@@ -1323,6 +1323,10 @@ QtObject {
         return settingsOwner.canonicalFpsValues()
     }
 
+    function bitrateStops(current) {
+        return settingsOwner.bitrateStops(current)
+    }
+
     function bitrateChoiceValues() {
         return settingsOwner.bitrateChoiceValues()
     }

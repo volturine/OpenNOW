@@ -7,12 +7,14 @@ Row {
     property alias from: slider.from
     property alias to: slider.to
     property alias stepSize: slider.stepSize
+    property alias snapMode: slider.snapMode
     property alias value: slider.value
     property alias wheelEnabled: slider.wheelEnabled
     readonly property alias control: slider
     property real trackWidth: Math.max(0, (parent && parent.availableWidth !== undefined ? parent.availableWidth : DesktopTokens.settingsControlWidth) - valueLabel.width - spacing)
     property string suffix: "%"
     property int decimals: 0
+    property string valueText: Number(slider.value).toFixed(decimals) + suffix
     property string accessibleName: ""
     signal moved(real value)
     signal committed(real value)
@@ -28,6 +30,7 @@ Row {
     Slider {
         id: slider
         Accessible.name: root.accessibleName
+        Accessible.description: root.valueText
         width: root.trackWidth
         height: DesktopTokens.px(28)
         live: true
@@ -71,7 +74,7 @@ Row {
         id: valueLabel
         width: DesktopTokens.px(80)
         height: DesktopTokens.px(28)
-        text: Number(slider.value).toFixed(root.decimals) + root.suffix
+        text: root.valueText
         color: Theme.label
         font.family: Theme.monoFont
         font.pixelSize: DesktopTokens.px(14)

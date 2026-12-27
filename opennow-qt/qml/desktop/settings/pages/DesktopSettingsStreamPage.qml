@@ -38,10 +38,9 @@ Column {
         }
         DesktopSettingsRow {
             width: parent.width; paperStyle: true; glyph: "wave"; title: qsTr("Bitrate"); description: qsTr("Maximum requested bitrate")
-            DesktopSettingsSlider {
-                from: 0.22; to: 200; stepSize: 0.01; decimals: 2
-                value: Number(page.settingsScreen.valueSetting("maxBitrateMbps",75)); suffix: " Mbps"
-                onCommitted: value => page.settingsScreen.setSetting("maxBitrateMbps", Math.round(value * 100) / 100)
+            DesktopSettingsBitrateSlider {
+                bitrate: Number(page.settingsScreen.valueSetting("maxBitrateMbps",75))
+                onBitrateCommitted: value => page.settingsScreen.setSetting("maxBitrateMbps", value)
             }
         }
         DesktopSettingsRow {

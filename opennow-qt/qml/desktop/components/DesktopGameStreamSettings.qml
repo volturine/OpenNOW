@@ -217,13 +217,12 @@ Item {
                         root.setField("maxBitrateMbps", undefined)
                     }
                 }
-                DesktopSettingsSlider {
+                DesktopSettingsBitrateSlider {
                     id: bitrateControl
                     objectName: "gameStreamBitrate"
-                    from: 0.22; to: 200; stepSize: 0.01; decimals: 2
-                    value: root.bitrate; suffix: " Mbps"
+                    bitrate: root.bitrate
                     accessibleName: qsTr("Bitrate for this game")
-                    onCommitted: value => root.setField("maxBitrateMbps", Math.round(value * 100) / 100)
+                    onBitrateCommitted: value => root.setField("maxBitrateMbps", value)
                 }
             }
             DesktopSettingsRow {
