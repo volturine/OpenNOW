@@ -6,7 +6,6 @@ Column {
     id: root
     objectName: "cloudLibraryActions"
     property var game: ShellStore.selectedGame
-    property bool showFavorites: true
     property bool showStatus: true
     readonly property var variant: game && (game.variants || [])[Number(game.selectedVariantIndex || 0)]
     readonly property bool owned: Boolean(variant) && ["MANUAL", "PLATFORM_SYNC"].indexOf(variant.libraryStatus) >= 0
@@ -31,13 +30,6 @@ Column {
             enabled: ShellStore.signedIn && !ShellStore.cloudMutationBusy
             text: qsTr("I own this game")
             onClicked: ShellStore.requestOwnershipConfirmation("add")
-        }
-        DesktopButton {
-            objectName: "cloudFavoriteAction"
-            visible: root.showFavorites
-            enabled: ShellStore.signedIn && !ShellStore.cloudMutationBusy
-            text: ShellStore.isCloudFavorite(root.game) ? qsTr("Remove from GeForce NOW favorites") : qsTr("Add to GeForce NOW favorites")
-            onClicked: ShellStore.toggleCloudFavorite(root.game)
         }
         DesktopButton {
             objectName: "cloudOwnershipRemove"

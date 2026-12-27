@@ -55,7 +55,25 @@ QtObject {
     property string favoritesRequestId: ""
     property string favoritesState: "idle"
     property string favoritesError: ""
-    property var favoritesSections: []
+    // Favourites belong to the GeForce NOW account. settings.favoriteGameIds is this device's copy
+    // in Home order, shown until the account answers, and settings.favoritesAccount names the
+    // account it came from. An empty name marks Home pins from versions that kept them on the
+    // device. The first account that signs in claims them, as "moving:" and its name until they
+    // are all added to it.
+    readonly property string accountKey: signedIn && authScope ? authScope.providerIdpId + ":" + authScope.userId : ""
+    readonly property string favoritesAccount: String(settings.favoritesAccount || "")
+    readonly property string favoritesOwner: favoritesAccount.replace(/^moving:/, "")
+    readonly property bool favoritePinsLeft: favoritesOwner === "" || favoritesOwner !== favoritesAccount
+    property bool favoritesKnown: false
+    // Changes still to send, oldest first; the first is in flight while there is a request ID.
+    property var favoriteWrites: []
+    property string favoriteWriteRequestId: ""
+    // Removed since the current Library read began, whose pages may still call them favourites.
+    property var favoriteRemovals: ({})
+    property var favoriteExtras: []
+    property bool favoritePinsMoving: false
+    property bool favoritePinsFailed: false
+    onFavoritesAccountChanged: Qt.callLater(syncFavorites)
     signal launchContextInvalidated()
     onSelectedIdentityChanged: {
         ownershipConfirmation = null
@@ -114,8 +132,14 @@ QtObject {
         function replace(items) { return items.map(item => String(item.id) === String(game.id) ? game : item) }
         catalogGames = replace(catalogGames)
         storeGames = replace(storeGames)
-        remoteFavorites = game.favorited === false
-            ? remoteFavorites.filter(item => String(item.id) !== String(game.id)) : replace(remoteFavorites)
+        if (game.favorited === false && favoriteExtras.length > 0)
+            favoriteExtras = favoriteExtras.filter(id => id !== gameIdentity(game))
+        if (game.favorited === false)
+            remoteFavorites = remoteFavorites.filter(item => String(item.id) !== String(game.id))
+        else if (game.favorited === true && !remoteFavorites.some(item => String(item.id) === String(game.id)))
+            remoteFavorites = remoteFavorites.concat([game])
+        else
+            remoteFavorites = replace(remoteFavorites)
         if (selectedGame && String(selectedGame.id) === String(game.id)) {
             const id = String(((selectedGame.variants || [])[Number(selectedGame.selectedVariantIndex || 0)] || {}).id || "")
             const index = (game.variants || []).findIndex(variant => String(variant.id) === id)
@@ -126,9 +150,16 @@ QtObject {
     function resetCloudActions() {
         actionGeneration++
         ownershipConfirmation = null
-        const ids = [mutationRequestId, favoritesRequestId]
+        const ids = [mutationRequestId, favoritesRequestId, favoriteWriteRequestId]
         mutationRequestId = ""
         favoritesRequestId = ""
+        favoriteWriteRequestId = ""
+        favoriteWrites = []
+        favoriteRemovals = ({})
+        favoriteExtras = []
+        favoritesKnown = false
+        favoritePinsMoving = false
+        favoritePinsFailed = false
         mutationTarget = null
         mutationState = "idle"
         mutationMessage = ""
@@ -141,14 +172,19 @@ QtObject {
     }
 
     function refreshFavorites() {
-        if (!ready || !signedIn || favoritesRequestId !== "") return
+        // Reading while a change is on its way could bring back the old list; the last change reads.
+        if (!ready || !signedIn || favoritesRequestId !== "" || favoriteWrites.length > 0) return
         favoritesState = "loading"
         favoritesError = ""
         favoritesRequestId = coreClient.request("catalog.favorites.list", {}, 30000)
     }
 
-    function isCloudFavorite(game) {
-        return game && (game.favorited === true || (game.favorited !== false && remoteFavorites.some(item => String(item.id) === String(game.id))))
+    function cancelFavoritesRead() {
+        const id = favoritesRequestId
+        if (id === "") return
+        favoritesRequestId = ""
+        favoritesState = favoritesKnown ? "partial" : "idle"
+        coreClient.cancel(id)
     }
 
     function requestOwnershipConfirmation(action) {
@@ -172,15 +208,9 @@ QtObject {
         mutationMessage = qsTr("Updating your GeForce NOW library…")
         selectedLaunchDecision = ({status:"metadata_unconfirmed", message:mutationMessage})
         cancelDetailRequest()
-        const favoriteRead = favoritesRequestId
-        favoritesRequestId = ""
-        if (favoriteRead !== "") coreClient.cancel(favoriteRead)
+        cancelFavoritesRead()
         launchContextInvalidated()
         mutationRequestId = coreClient.request(method, {appId:appId, variantId:variantId, confirmedExistingLicense:confirmed === true, scope:authScope}, 60000)
-    }
-
-    function toggleCloudFavorite(game) {
-        if (game) mutateGame(isCloudFavorite(game) ? "catalog.favorites.remove" : "catalog.favorites.add", String(game.id), "", false)
     }
 
     function selectPreferredVariant() {
@@ -195,8 +225,18 @@ QtObject {
                 root.favoritesRequestId = ""
                 if (!root.acceptsScope(result.scope)) return
                 root.remoteFavorites = result.games || []
-                root.favoritesSections = result.sections || []
                 root.favoritesState = "partial"
+                if (root.favoritesKnown) {
+                    const listed = new Set(root.remoteFavorites.map(game => root.gameIdentity(game)))
+                    root.favoriteExtras = root.favoriteExtras.filter(id => !listed.has(id))
+                } else {
+                    root.readFavoriteExtras()
+                }
+                root.favoritesKnown = true
+                root.syncFavorites()
+            } else if (id !== "" && id === root.favoriteWriteRequestId) {
+                const answered = root.acceptsScope(result.scope) && result.appId === root.favoriteWrites[0].id
+                root.finishFavoriteWrite(answered && result.game || null, String((result.error || {}).code || ""), "")
             } else if (id !== "" && id === root.mutationRequestId) {
                 root.mutationRequestId = ""
                 const target = root.mutationTarget
@@ -221,6 +261,8 @@ QtObject {
                 root.favoritesRequestId = ""
                 root.favoritesState = "error"
                 root.favoritesError = message
+            } else if (id !== "" && id === root.favoriteWriteRequestId) {
+                root.finishFavoriteWrite(null, code, message)
             } else if (id !== "" && id === root.mutationRequestId) {
                 root.mutationRequestId = ""
                 root.mutationTarget = null
@@ -502,6 +544,7 @@ QtObject {
         catalogTraversalId = String(Date.now()) + ":" + String(Math.random())
         catalogStaged = []
         catalogStagedScope = authScope
+        favoriteRemovals = ({})
         catalogSeenCursors = Object.create(null)
         catalogStagedBytes = 0
         catalogNextCursor = ""
@@ -817,8 +860,18 @@ QtObject {
     // Every settings change replaces the whole settings object. Screens ask these questions
     // once per game, so they depend on sets that change only with their own list of games.
     // The lists pass through text because Qt 6.8 reports an unchanged list as changed.
-    readonly property string favoriteGameIdsKey: JSON.stringify(settings.favoriteGameIds || [])
-    readonly property var favoriteGameIdSet: new Set(JSON.parse(favoriteGameIdsKey))
+    readonly property string favoriteGameIdsKey: JSON.stringify(
+        favoritesOwner === "" || favoritesOwner === accountKey ? settings.favoriteGameIds || [] : [])
+    readonly property var favoriteGameIds: JSON.parse(favoriteGameIdsKey)
+    readonly property var favoriteGameIdSet: new Set(favoriteGameIds)
+    // In Home order. A favourite outside Library comes from the account's own list.
+    readonly property var favoriteGames: {
+        if (favoriteGameIds.length === 0) return []
+        const games = new Map()
+        for (const game of remoteFavorites) games.set(gameIdentity(game), game)
+        for (const game of catalogGames) games.set(gameIdentity(game), game)
+        return favoriteGameIds.map(id => games.get(id)).filter(game => game !== undefined)
+    }
     readonly property string hiddenGameIdsKey: JSON.stringify(settings.hiddenGameIds || [])
     readonly property var hiddenGameIdSet: new Set(JSON.parse(hiddenGameIdsKey))
 
@@ -827,17 +880,136 @@ QtObject {
         return id !== "" && favoriteGameIdSet.has(id)
     }
 
+    // The star changes at once; the account's answer confirms it or puts it back.
     function toggleFavorite(game) {
         const id = gameIdentity(game)
-        if (!id)
+        if (!id || !ready)
             return
-        const favorites = (settings.favoriteGameIds || []).slice(0)
-        const index = favorites.indexOf(id)
-        if (index >= 0) {
-            removeFromHome(game)
+        if (!signedIn) {
+            accessibilityAnnounced(qsTr("Sign in to change favourites"))
             return
         }
-        addToHome(game)
+        if (mutationState === "unconfirmed") {
+            mutationState = "idle"
+            mutationMessage = ""
+        }
+        const favorited = !favoriteGameIdSet.has(id)
+        const index = favoriteGameIds.indexOf(id)
+        const ids = favoriteGameIds.filter(item => item !== id)
+        if (favorited) {
+            if (ids.length === 0 && !(settings.homeTileSizes || ({}))[id])
+                setSetting("homeTileSizes", Object.assign({}, settings.homeTileSizes || ({}), {[id]: "wide"}))
+            ids.push(id)
+        }
+        saveFavoriteIds(ids)
+        queueFavoriteWrites([{id: id, favorited: favorited, index: index, pin: false}])
+        accessibilityAnnounced(favorited ? qsTr("Added to favourites") : qsTr("Removed from favourites"))
+    }
+
+    function saveFavoriteIds(ids) {
+        // Another account's list reads as empty here but is still stored.
+        if (JSON.stringify(ids) !== JSON.stringify(settings.favoriteGameIds || []))
+            setSetting("favoriteGameIds", ids)
+        if (favoritesOwner !== accountKey)
+            setSetting("favoritesAccount", favoritesOwner === "" ? "moving:" + accountKey : accountKey)
+    }
+
+    function queueFavoriteWrites(writes) {
+        const sent = favoriteWriteRequestId !== "" ? 1 : 0
+        const ids = new Set(writes.map(write => write.id))
+        favoriteWrites = favoriteWrites.slice(0, sent).concat(
+            favoriteWrites.slice(sent).filter(write => !ids.has(write.id)), writes)
+        cancelFavoritesRead()
+        sendFavoriteWrite()
+    }
+
+    function sendFavoriteWrite() {
+        if (favoriteWriteRequestId !== "" || favoriteWrites.length === 0)
+            return
+        const write = favoriteWrites[0]
+        favoriteWriteRequestId = coreClient.request(write.favorited ? "catalog.favorites.add" : "catalog.favorites.remove",
+            {appId: write.id, scope: authScope}, 60000)
+        if (favoriteWriteRequestId === "")
+            finishFavoriteWrite(null, "", qsTr("The OpenNOW core is not ready"))
+    }
+
+    function finishFavoriteWrite(game, code, message) {
+        const write = favoriteWrites[0]
+        favoriteWrites = favoriteWrites.slice(1)
+        favoriteWriteRequestId = ""
+        const replaced = favoriteWrites.some(item => item.id === write.id)
+        const confirmed = game !== null && game.favorited === write.favorited
+        if (confirmed && !write.favorited) {
+            favoriteRemovals = Object.assign({}, favoriteRemovals, {[write.id]: true})
+            if (!replaced && (settings.homeTileSizes || ({}))[write.id]) {
+                const sizes = Object.assign({}, settings.homeTileSizes)
+                delete sizes[write.id]
+                setSetting("homeTileSizes", sizes)
+            }
+        }
+        if (game !== null)
+            adoptGame(game)
+        if (!confirmed && !replaced) {
+            if (write.pin) {
+                // A pin NVIDIA no longer lists, or refuses, is dropped. Any other failure may pass,
+                // so the pin stays on Home and is offered to the account again next time.
+                if (code === "catalog_game_not_found" || code === "mutation_identity_mismatch")
+                    saveFavoriteIds(favoriteGameIds.filter(id => id !== write.id))
+                else
+                    favoritePinsFailed = true
+            } else {
+                const ids = favoriteGameIds.filter(id => id !== write.id)
+                if (!write.favorited)
+                    ids.splice(write.index < 0 ? ids.length : write.index, 0, write.id)
+                saveFavoriteIds(ids)
+                mutationState = "unconfirmed"
+                mutationMessage = qsTr("The favourite could not be saved.") + (message ? " " + message : "")
+                accessibilityAnnounced(mutationMessage)
+            }
+        }
+        if (favoriteWrites.length > 0) {
+            sendFavoriteWrite()
+            return
+        }
+        favoritePinsMoving = false
+        syncFavorites()
+        refreshFavorites()
+    }
+
+    // The favourites panel does not promise to be complete. Library's own flags name the rest, as
+    // they were when both were last read; a later panel alone decides about the games it listed.
+    function readFavoriteExtras() {
+        const listed = new Set(remoteFavorites.map(game => gameIdentity(game)))
+        favoriteExtras = catalogGames.filter(game => game.favorited === true).map(game => gameIdentity(game))
+            .filter(id => !listed.has(id) && favoriteRemovals[id] !== true)
+    }
+
+    // Brings this device's copy in line with the account, keeping the Home order.
+    function syncFavorites() {
+        if (!favoritesKnown || accountKey === "" || typeof settings.favoritesAccount !== "string")
+            return
+        const wanted = new Set(remoteFavorites.map(game => gameIdentity(game)).concat(favoriteExtras))
+        if (favoritePinsLeft && !favoritePinsMoving && !favoritePinsFailed) {
+            const pins = favoriteGameIds.filter(id => !wanted.has(id) && !favoriteWrites.some(write => write.id === id))
+            if (pins.length > 0) {
+                favoritePinsMoving = true
+                saveFavoriteIds(favoriteGameIds)
+                queueFavoriteWrites(pins.map(id => ({id: id, favorited: true, index: -1, pin: true})))
+            }
+        }
+        // Until Library is read whole, a favourite only it knows about must keep its place.
+        if ((favoritePinsLeft && favoritePinsFailed) || !catalogComplete)
+            favoriteGameIds.forEach(id => { if (favoriteRemovals[id] !== true) wanted.add(id) })
+        for (const write of favoriteWrites) {
+            if (write.favorited) wanted.add(write.id)
+            else wanted.delete(write.id)
+        }
+        const ids = favoriteGameIds.filter(id => wanted.has(id))
+        const known = new Set(ids)
+        wanted.forEach(id => { if (!known.has(id)) ids.push(id) })
+        saveFavoriteIds(ids)
+        if (favoritePinsLeft && !favoritePinsMoving && !favoritePinsFailed)
+            setSetting("favoritesAccount", accountKey)
     }
 
     function isHidden(game) {
@@ -865,43 +1037,8 @@ QtObject {
         setSetting("hiddenGameIds", hidden)
     }
 
-    function addToHome(game) {
-        const id = gameIdentity(game)
-        if (!id)
-            return
-        const favorites = (settings.favoriteGameIds || []).slice(0)
-        if (favorites.indexOf(id) >= 0)
-            return
-        const firstTile = favorites.length === 0
-        favorites.push(id)
-        if (firstTile) {
-            const sizes = Object.assign({}, settings.homeTileSizes || ({}))
-            if (!sizes[id])
-                sizes[id] = "wide"
-            setSetting("homeTileSizes", sizes)
-        }
-        setSetting("favoriteGameIds", favorites)
-        accessibilityAnnounced(qsTr("Added to Home"))
-    }
-
-    function removeFromHome(game) {
-        const id = gameIdentity(game)
-        if (!id)
-            return
-        const favorites = (settings.favoriteGameIds || []).slice(0)
-        const index = favorites.indexOf(id)
-        if (index < 0)
-            return
-        favorites.splice(index, 1)
-        const sizes = Object.assign({}, settings.homeTileSizes || ({}))
-        delete sizes[id]
-        setSetting("homeTileSizes", sizes)
-        setSetting("favoriteGameIds", favorites)
-        accessibilityAnnounced(qsTr("Removed from Home"))
-    }
-
     function setHomeOrder(ids) {
-        const known = settings.favoriteGameIds || []
+        const known = favoriteGameIds
         const normalized = []
         for (let index = 0; index < ids.length; ++index) {
             const id = String(ids[index] || "")
@@ -912,7 +1049,7 @@ QtObject {
             if (normalized.indexOf(known[index]) < 0)
                 normalized.push(known[index])
         }
-        setSetting("favoriteGameIds", normalized)
+        saveFavoriteIds(normalized)
         accessibilityAnnounced(qsTr("Home layout saved"))
     }
 
@@ -1001,6 +1138,8 @@ QtObject {
             catalogLastCompleteAt = Date.now()
             catalogState = "ready"
             catalogError = ""
+            readFavoriteExtras()
+            syncFavorites()
             if (!selectedGame && next.length) selectedGame = next[0]
             libraryRefreshFinished(true, "")
         } else {

@@ -176,7 +176,7 @@ final class ConsoleHomeModel: ObservableObject {
     /// X or Menu on a game tile.
     func openEditMenu(_ game: CloudGame) {
         guard !isMoving else { return }
-        editingID = game.id
+        editingID = game.favoriteID
     }
 
     func closeEditMenu() {
@@ -269,7 +269,7 @@ struct ConsoleHomeView: View {
 
     static func tileFocusID(_ id: String) -> String { "home.game.\(id)" }
 
-    static func tileFocusID(_ game: CloudGame) -> String { tileFocusID(game.id) }
+    static func tileFocusID(_ game: CloudGame) -> String { tileFocusID(game.favoriteID) }
 
     // MARK: Data
 
@@ -286,7 +286,7 @@ struct ConsoleHomeView: View {
 
     @MainActor static func layout(ids: [String], store: OpenNOWStore, columns: Int) -> ConsoleHomeLayout {
         ConsoleHomeLayout(tiles: games(ids: ids, store: store).map {
-            ConsoleHomeLayout.Tile(id: $0.id, wide: store.homeTileSize(for: $0) == .wide)
+            ConsoleHomeLayout.Tile(id: $0.favoriteID, wide: store.homeTileSize(for: $0) == .wide)
         }, columns: columns)
     }
 
@@ -429,14 +429,14 @@ struct ConsoleHomeView: View {
         return GeometryReader { proxy in
             let columns = ConsoleHomeLayout.columns(fitting: proxy.size.width - padding * 2, metrics: metrics)
             let layout = ConsoleHomeLayout(tiles: games.map {
-                ConsoleHomeLayout.Tile(id: $0.id, wide: store.homeTileSize(for: $0) == .wide)
+                ConsoleHomeLayout.Tile(id: $0.favoriteID, wide: store.homeTileSize(for: $0) == .wide)
             }, columns: columns)
-            let byID = Dictionary(games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let byID = Dictionary(games.map { ($0.favoriteID, $0) }, uniquingKeysWith: { first, _ in first })
             ScrollViewReader { scroller in
                 ScrollView {
                     ZStack(alignment: .top) {
                         if games.isEmpty {
-                            Text("Pin games from Library to build your own layout")
+                            Text("Add favourites from Library to build your own layout")
                                 .font(OpenNOWFont.nunito(metrics.isPad ? 14 : 13, .bold, relativeTo: .subheadline))
                                 .foregroundStyle(theme.textMuted)
                                 .multilineTextAlignment(.center)
@@ -481,7 +481,7 @@ struct ConsoleHomeView: View {
                               onContext: { home.openEditMenu(game) })
             .accessibilityValue(Self.ownedStore(game).map { "Owned on \($0)" } ?? "")
             .accessibilityAction(named: "Edit tile") { home.openEditMenu(game) }
-            .opacity(home.isMoving && home.movingID != game.id ? 0.58 : 1)
+            .opacity(home.isMoving && home.movingID != game.favoriteID ? 0.58 : 1)
             .animation(OpenNOWMotionToken.tileScale.animation(reduceMotion: reduceMotion), value: home.isMoving)
         } else {
             let focus = navigator.focus(of: Self.addFocusID)
@@ -527,7 +527,7 @@ struct ConsoleHomeView: View {
 
 /// The Edit Home tile sheet (§5.5, `HomeTileMenu.qml`): HOME / Edit Home tile / "<Game> · Home
 /// position N", then Move tile, Square tile, Wide tile (the current size says so), Game details
-/// and Remove from Home. Choosing a size keeps the sheet open, as on desktop.
+/// and Remove from favourites. Choosing a size keeps the sheet open, as on desktop.
 struct ConsoleHomeTileMenu: View {
     @ObservedObject var navigator: ConsoleFocusNavigator
     @ObservedObject var home: ConsoleHomeModel
@@ -551,7 +551,7 @@ struct ConsoleHomeTileMenu: View {
         if let game {
             let size = store.homeTileSize(for: game)
             let layout = ConsoleHomeView.layout(ids: store.settings.favoriteGameIds, store: store, columns: home.columns)
-            let position = (layout.items.firstIndex { $0.id == game.id } ?? 0) + 1
+            let position = (layout.items.firstIndex { $0.id == game.favoriteID } ?? 0) + 1
             VStack(alignment: .leading, spacing: metrics.isPad ? 18 : 12) {
                 OpenNOWSideSheetHeader(eyebrow: "HOME", title: "Edit Home tile",
                                        subtitle: "\(game.title) · Home position \(position)")
@@ -566,7 +566,7 @@ struct ConsoleHomeTileMenu: View {
                         home.closeEditMenu()
                         onOpenDetails(game)
                     }
-                    row(.remove, "Remove from Home", summary: "Still available in Library") {
+                    row(.remove, "Remove from favourites", summary: "On every device with your account") {
                         remove(game, layout: layout)
                     }
                 }
@@ -588,12 +588,12 @@ struct ConsoleHomeTileMenu: View {
 
     /// Focus goes to what takes the removed tile's place: the next tile, or the Add tile.
     private func remove(_ game: CloudGame, layout: ConsoleHomeLayout) {
-        let index = layout.items.firstIndex { $0.id == game.id } ?? 0
+        let index = layout.items.firstIndex { $0.id == game.favoriteID } ?? 0
         let next = layout.items.indices.contains(index + 1) ? layout.items[index + 1].id : nil
         home.closeEditMenu()
-        store.removeFromHome(game)
+        store.toggleFavorite(game)
         navigator.requestFocus(next.map(ConsoleHomeView.tileFocusID) ?? ConsoleHomeView.addFocusID)
-        ConsoleHomeModel.announce("Removed from Home")
+        ConsoleHomeModel.announce("Removed from favourites")
     }
 }
 

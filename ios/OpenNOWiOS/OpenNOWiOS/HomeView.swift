@@ -1585,6 +1585,7 @@ struct GameLaunchDetailsSheet: View {
     @State private var selectedOption: GameLaunchOption?
     @State private var launchAlertMessage: String?
     @State private var showingRemoveConfirmation = false
+    @State private var optionToRemove: GameLaunchOption?
     @State private var face: Face = .details
 
     /// What the sheet shows above its action bar. The game's stream settings replace the details
@@ -1662,6 +1663,17 @@ struct GameLaunchDetailsSheet: View {
         } message: {
             Text("Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
         }
+        .confirmationDialog("Remove from Library?", isPresented: Binding(
+            get: { optionToRemove != nil }, set: { if !$0 { optionToRemove = nil } }
+        ), titleVisibility: .visible, presenting: optionToRemove) { option in
+            Button("Remove from Library", role: .destructive) {
+                store.removeFromLibraryReportingFailure(option, of: game)
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { option in
+            Text("Remove the \(storeDisplayName(option.storefront)) version of \(game.title) from your GeForce NOW library? You keep the game in your store.")
+        }
+        .overlay(alignment: .top) { AccountChangeNotice() }
         // VoiceOver moves to the face that replaced the other.
         .onChangeCompat(of: face) { _ in UIAccessibility.post(notification: .screenChanged, argument: nil) }
         .presentationDetents([.large])
@@ -1823,8 +1835,8 @@ struct GameLaunchDetailsSheet: View {
         .accessibilityLabel("Close")
     }
 
-    /// Only actions the sheet already had: share, default launcher, store pages, App ID and
-    /// removing an added game.
+    /// Share, default launcher, store pages, App ID, and removing a game added by hand here or in
+    /// the GeForce NOW library.
     private var moreMenu: some View {
         let shareURL = GFNGameImportReference.shareURL(game: game, option: currentOption)
         let appID = game.launchAppId ?? game.uuid
@@ -1832,11 +1844,9 @@ struct GameLaunchDetailsSheet: View {
             if let shareURL {
                 ShareLink(item: shareURL) { Label("Share", systemImage: "square.and.arrow.up") }
             }
-            if let currentOption {
-                let isDefault = currentOption.id == savedDefault?.id
-                Button(isDefault ? "Clear Default Launcher" : "Set as Default Launcher",
-                       systemImage: isDefault ? "pin.slash" : "pin") {
-                    store.setDefaultGameVariant(game: game, option: isDefault ? nil : currentOption)
+            if let currentOption, store.canSetDefaultLauncher(currentOption, for: game) {
+                Button("Set as Default Launcher", systemImage: "pin") {
+                    store.setDefaultLauncher(currentOption, for: game)
                 }
             }
             ForEach(Array(externalStores.enumerated()), id: \.offset) { entry in
@@ -1853,6 +1863,11 @@ struct GameLaunchDetailsSheet: View {
             if importedGame != nil {
                 Button(role: .destructive) { showingRemoveConfirmation = true } label: {
                     Label("Remove from Added Games", systemImage: "minus.circle")
+                }
+            }
+            if let currentOption, store.canRemoveFromLibrary(currentOption, of: game) {
+                Button(role: .destructive) { optionToRemove = currentOption } label: {
+                    Label("Remove from Library", systemImage: "minus.circle")
                 }
             }
         } label: {
@@ -2121,7 +2136,7 @@ struct GameLaunchDetailsSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// Play, Pin to Home and the game's stream settings, pinned above the home indicator.
+    /// Play, Add to favourites and the game's stream settings, pinned above the home indicator.
     private var actionBar: some View {
         let pinned = store.isFavorite(game)
         return HStack(spacing: 10) {
@@ -2140,7 +2155,7 @@ struct GameLaunchDetailsSheet: View {
 
             Button { store.toggleFavorite(game) } label: {
                 Label {
-                    Text(pinned ? "Remove from Home" : "Pin to Home")
+                    Text(pinned ? "Remove from favourites" : "Add to favourites")
                 } icon: {
                     // Desktop's `accentColor("amber")`: the dark amber in light mode keeps 3:1 on the circle.
                     OpenNOWIcon(pinned ? .starFill : .star, size: 18)
@@ -2148,7 +2163,7 @@ struct GameLaunchDetailsSheet: View {
                 }
             }
             .buttonStyle(.openNowIconCircle)
-            .accessibilityLabel(pinned ? "Remove from Home" : "Pin to Home")
+            .accessibilityLabel(pinned ? "Remove from favourites" : "Add to favourites")
 
             streamSettingsButton
         }
@@ -2446,11 +2461,11 @@ struct GameLauncherSelectionSheet: View {
                     }
                 }
 
-                if !launcherOptions.isEmpty {
+                if let selectedOption, store.canSetDefaultLauncher(selectedOption, for: game) {
                     Section {
                         Toggle("Remember for this game", isOn: $rememberDefault)
                     } footer: {
-                        Text("When remembered, the play button launches this game with the selected launcher. Use the launcher badge to change it later.")
+                        Text("When remembered, the play button launches this game with the selected launcher, on every device with your account.")
                     }
                 }
             }
@@ -2468,9 +2483,7 @@ struct GameLauncherSelectionSheet: View {
                 VStack(spacing: 0) {
                     Button {
                         guard let selectedOption else { return }
-                        if rememberDefault || defaultOption != nil {
-                            store.setDefaultGameVariant(game: game, option: rememberDefault ? selectedOption : nil)
-                        }
+                        if rememberDefault { store.setDefaultLauncher(selectedOption, for: game) }
                         Haptics.medium()
                         onLaunch(selectedOption)
                         dismiss()
@@ -2492,9 +2505,7 @@ struct GameLauncherSelectionSheet: View {
             }
         }
         .onAppear {
-            let defaultOption = defaultOption
             selectedOptionId = defaultOption?.id ?? launcherOptions.first?.id ?? ""
-            rememberDefault = defaultOption != nil
         }
     }
 }

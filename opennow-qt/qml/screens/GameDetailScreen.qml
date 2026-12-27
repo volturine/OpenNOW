@@ -41,8 +41,6 @@ FocusScope {
         if (variant && variant.libraryStatus === "NOT_OWNED" && ShellStore.selectedLaunchDecision.status !== "ownership_required")
             options.push({value: "own", label: qsTr("I own this game"), disabled: !ShellStore.signedIn || busy,
                 detail: qsTr("Adds the %1 version to your GeForce NOW library").arg(ConsoleStores.label(variant.store))})
-        options.push({value: "favorite", disabled: !ShellStore.signedIn || busy,
-            label: ShellStore.isCloudFavorite(root.game) ? qsTr("Remove from GeForce NOW favorites") : qsTr("Add to GeForce NOW favorites")})
         if (root.variantOwned) {
             options.push({value: "remove", disabled: busy,
                 label: qsTr("Remove %1 ownership").arg(ConsoleStores.label(variant.store))})
@@ -274,8 +272,6 @@ FocusScope {
         root.libraryOptionsOpen = false
         if (value === "own")
             ShellStore.requestOwnershipConfirmation("add")
-        else if (value === "favorite")
-            ShellStore.toggleCloudFavorite(root.game)
         else if (value === "remove")
             ShellStore.requestOwnershipConfirmation("remove")
         else if (value === "select")
@@ -560,7 +556,7 @@ FocusScope {
             ConsoleActionButton {
                 id: favoriteButton
                 objectName: "consoleFavoriteButton"
-                text: ShellStore.isFavorite(root.game) ? qsTr("Remove from Home") : qsTr("Pin to Home")
+                text: ShellStore.isFavorite(root.game) ? qsTr("Remove from favourites") : qsTr("Add to favourites")
                 glyph: "Y"
                 cornerRadius: height / 2
                 rightPadding: 28

@@ -16,20 +16,10 @@ FocusScope {
     property bool launchFocusHeld: false
 
     readonly property var homeIds: moveMode
-        ? movePreviewIds : (ShellStore.settings.favoriteGameIds || [])
+        ? movePreviewIds : ShellStore.favoriteGameIds
     readonly property var games: {
-        const result = []
-        for (let idIndex = 0; idIndex < root.homeIds.length; ++idIndex) {
-            const wanted = String(root.homeIds[idIndex])
-            for (let gameIndex = 0; gameIndex < ShellStore.catalogGames.length; ++gameIndex) {
-                const game = ShellStore.catalogGames[gameIndex]
-                if (ShellStore.gameIdentity(game) === wanted) {
-                    result.push(game)
-                    break
-                }
-            }
-        }
-        return result
+        const games = new Map(ShellStore.favoriteGames.map(game => [ShellStore.gameIdentity(game), game]))
+        return root.homeIds.map(id => games.get(String(id))).filter(game => game !== undefined)
     }
     readonly property var layoutItems: {
         const items = []
@@ -210,7 +200,7 @@ FocusScope {
     }
 
     function beginMove() {
-        movePreviewIds = (ShellStore.settings.favoriteGameIds || []).slice(0)
+        movePreviewIds = ShellStore.favoriteGameIds.slice(0)
         moveMode = true
         editMenuOpen = false
         currentIndex = indexForGameId(editingGameId)
@@ -294,7 +284,7 @@ FocusScope {
             y: 19
             width: parent.width - ownership.width - 40
             text: root.selectedGame ? String(root.selectedGame.title || "")
-                : root.games.length === 0 ? qsTr("Your Home is ready") : qsTr("Pin a game from Library")
+                : root.games.length === 0 ? qsTr("Your Home is ready") : qsTr("Add a favourite from Library")
             color: Theme.label
             elide: Text.ElideRight
             font.family: Theme.displayFont
@@ -386,7 +376,7 @@ FocusScope {
             anchors.horizontalCenter: parent.horizontalCenter
             y: 120
             visible: root.games.length === 0
-            text: qsTr("Pin games from Library to build your own layout")
+            text: qsTr("Your favourites from Library show here")
             color: Theme.textMuted
             font.family: Theme.bodyFont
             font.pixelSize: 18
@@ -449,7 +439,7 @@ FocusScope {
         }
         onRemoveRequested: {
             root.editMenuOpen = false
-            ShellStore.removeFromHome(root.editingGame)
+            ShellStore.toggleFavorite(root.editingGame)
             deferredFocus.schedule(null)
         }
         onCloseRequested: {

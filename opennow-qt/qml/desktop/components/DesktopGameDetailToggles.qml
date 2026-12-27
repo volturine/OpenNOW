@@ -15,17 +15,17 @@ RowLayout {
     property alias settingsButton: settings
     signal settingsToggled()
     spacing: DesktopTokens.px(10)
-    readonly property bool cloudFavorite: root.game !== null && ShellStore.isCloudFavorite(root.game)
+    readonly property bool favorited: root.game !== null && ShellStore.isFavorite(root.game)
 
     DesktopButton {
         id: favorite
         Layout.preferredWidth: root.buttonSize; Layout.preferredHeight: root.buttonSize
-        themedGlyph: root.cloudFavorite ? "starFilled" : "star"; leftPadding: 0; rightPadding: 0
-        glyphInk: root.cloudFavorite ? Theme.accentColor("amber") : Theme.label
-        Accessible.name: root.cloudFavorite ? qsTr("Remove from GeForce NOW favorites") : qsTr("Add to GeForce NOW favorites")
+        themedGlyph: root.favorited ? "starFilled" : "star"; leftPadding: 0; rightPadding: 0
+        glyphInk: root.favorited ? Theme.accentColor("amber") : Theme.label
+        Accessible.name: root.favorited ? qsTr("Remove from favourites") : qsTr("Add to favourites")
         ToolTip.visible: hovered; ToolTip.text: Accessible.name
-        enabled: ShellStore.signedIn && !ShellStore.cloudMutationBusy
-        onClicked: if (root.game) ShellStore.toggleCloudFavorite(root.game)
+        enabled: ShellStore.signedIn
+        onClicked: if (root.game) ShellStore.toggleFavorite(root.game)
     }
     DesktopButton {
         id: settings

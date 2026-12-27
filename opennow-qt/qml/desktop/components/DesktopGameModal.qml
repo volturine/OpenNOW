@@ -526,17 +526,6 @@ FocusScope {
                             }
                             DesktopButton {
                                 Layout.preferredWidth: DesktopTokens.px(52); Layout.preferredHeight: DesktopTokens.px(52)
-                                themedGlyph: "folder"; leftPadding: 0; rightPadding: 0
-                                Accessible.name: qsTr("Collections")
-                                ToolTip.visible: hovered; ToolTip.text: Accessible.name
-                                onClicked: collectionMenu.open()
-                                GameActionMenu {
-                                    id: collectionMenu
-                                    GameActionItem { text: qsTr("Pin to Home"); checkable: true; checked: root.game && ShellStore.isFavorite(root.game); onTriggered: if (root.game) ShellStore.toggleFavorite(root.game) }
-                                }
-                            }
-                            DesktopButton {
-                                Layout.preferredWidth: DesktopTokens.px(52); Layout.preferredHeight: DesktopTokens.px(52)
                                 themedGlyph: "more"; leftPadding: 0; rightPadding: 0
                                 Accessible.name: qsTr("More game actions")
                                 onClicked: moreMenu.open()
@@ -549,7 +538,6 @@ FocusScope {
                         CloudLibraryActions {
                             width: parent.width
                             game: root.game
-                            showFavorites: false
                             showStatus: false
                         }
                         GridLayout {

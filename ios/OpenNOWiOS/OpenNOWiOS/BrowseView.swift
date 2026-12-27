@@ -293,7 +293,7 @@ struct StoreCatalogSelection {
             guard (criteria.genre.map { game.genre == $0 } ?? true),
                   (criteria.platform.map { game.platform == $0 } ?? true),
                   !criteria.touchOnly || NativeTouchSupport.catalogClaimsTouchSupport(game) else { continue }
-            let favorite = favoriteIDs.contains(game.id)
+            let favorite = favoriteIDs.contains(game.favoriteID)
             let stores = Self.storefronts(of: game)
             counts.all += 1
             if favorite { counts.favourites += 1 }

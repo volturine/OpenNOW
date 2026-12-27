@@ -8,7 +8,7 @@ FocusScope {
     property int platformIndex: 0
     property int genreIndex: 0
     property int sortIndex: 0
-    property bool cloudFavoritesOnly: false
+    property bool favoritesOnly: false
     property bool filterSheetOpen: false
     readonly property int columnCount: 7
     readonly property var platformOptions: {
@@ -27,7 +27,7 @@ FocusScope {
         }
         return values
     }
-    readonly property var sortLabels: [qsTr("Popular"), qsTr("Title"), qsTr("Recently played"), qsTr("Store"), qsTr("Home pins first")]
+    readonly property var sortLabels: [qsTr("Popular"), qsTr("Title"), qsTr("Recently played"), qsTr("Store"), qsTr("Favourites first")]
     readonly property var genreOptions: {
         const values = ["All"]
         for (let gameIndex = 0; gameIndex < ShellStore.catalogGames.length; ++gameIndex) {
@@ -45,7 +45,7 @@ FocusScope {
         const platform = root.platformOptions[root.platformIndex].toLowerCase()
         const genre = root.genreOptions[Math.min(root.genreIndex, root.genreOptions.length - 1)]
         const filtered = []
-        const source = cloudFavoritesOnly ? ShellStore.remoteFavorites : ShellStore.catalogGames
+        const source = favoritesOnly ? ShellStore.favoriteGames : ShellStore.catalogGames
         for (let index = 0; index < source.length; ++index) {
             const game = source[index]
             const searchText = String(game.searchText || game.title || "").toLowerCase()
@@ -76,11 +76,11 @@ FocusScope {
         return filtered
     }
     readonly property var selectedGame: games.length > 0 ? games[Math.max(0, Math.min(games.length - 1, catalog.currentIndex))] : null
-    readonly property bool filtersActive: searchQuery.trim() !== "" || platformIndex > 0 || genreIndex > 0 || cloudFavoritesOnly
+    readonly property bool filtersActive: searchQuery.trim() !== "" || platformIndex > 0 || genreIndex > 0 || favoritesOnly
     readonly property string storeFilterLabel: platformIndex > 0 ? ConsoleStores.label(platformOptions[platformIndex]) : qsTr("All stores")
     readonly property string genreFilterLabel: genreIndex > 0 && genreIndex < genreOptions.length
         ? DesktopTokens.genreLabel(genreOptions[genreIndex]) : qsTr("All genres")
-    readonly property string showFilterLabel: cloudFavoritesOnly ? qsTr("GeForce NOW favorites") : qsTr("All library games")
+    readonly property string showFilterLabel: favoritesOnly ? qsTr("Favourites") : qsTr("All library games")
     readonly property var filterSections: [
         {
             title: qsTr("Sort"), value: root.sortLabels[root.sortIndex], currentIndex: root.sortIndex,
@@ -97,17 +97,15 @@ FocusScope {
             options: root.genreOptions.map((genre, index) => ({label: index === 0 ? qsTr("All genres") : DesktopTokens.genreLabel(genre)}))
         },
         {
-            title: qsTr("Show"), value: root.showFilterLabel, currentIndex: root.cloudFavoritesOnly ? 1 : 0,
-            description: root.cloudFavoritesOnly
-                ? (ShellStore.remoteFavoritesError || qsTr("Favorites coverage is partial or unknown. Home pins are separate."))
-                : qsTr("GeForce NOW favorites sync with your account. Home pins stay on this device."),
-            options: [{label: qsTr("All library games")}, {label: qsTr("GeForce NOW favorites")}]
+            title: qsTr("Show"), value: root.showFilterLabel, currentIndex: root.favoritesOnly ? 1 : 0,
+            description: ShellStore.favoritesError || qsTr("Favourites sync with your GeForce NOW account."),
+            options: [{label: qsTr("All library games")}, {label: qsTr("Favourites")}]
         }
     ]
     readonly property string countLabel: {
-        const total = Number(root.cloudFavoritesOnly ? ShellStore.remoteFavorites.length : ShellStore.catalogTotalCount)
+        const total = Number(root.favoritesOnly ? ShellStore.favoriteGames.length : ShellStore.catalogTotalCount)
             .toLocaleString(Qt.locale(), "f", 0)
-        const base = root.cloudFavoritesOnly ? qsTr("%1 GeForce NOW favorites").arg(total)
+        const base = root.favoritesOnly ? qsTr("%1 favourites").arg(total)
             : ShellStore.catalogSource === "account-library" ? qsTr("%1 games in your library").arg(total)
             : qsTr("%1 supported games").arg(total)
         return (root.filtersActive ? qsTr("%1 shown · %2").arg(root.games.length.toLocaleString(Qt.locale(), "f", 0)).arg(base) : base).toUpperCase()
@@ -137,9 +135,9 @@ FocusScope {
         else if (section === 2)
             root.genreIndex = option
         else if (section === 3) {
-            root.cloudFavoritesOnly = option === 1
-            if (root.cloudFavoritesOnly)
-                ShellStore.refreshCloudFavorites()
+            root.favoritesOnly = option === 1
+            if (root.favoritesOnly)
+                ShellStore.refreshFavorites()
         }
         catalog.currentIndex = 0
         // The grid only starts over by itself when the number of games changes.
@@ -150,7 +148,7 @@ FocusScope {
         root.sortIndex = 0
         root.platformIndex = 0
         root.genreIndex = 0
-        root.cloudFavoritesOnly = false
+        root.favoritesOnly = false
         catalog.currentIndex = 0
         catalog.positionViewAtBeginning()
     }
@@ -277,7 +275,7 @@ FocusScope {
                     anchors.verticalCenter: parent.verticalCenter
                     width: Math.min(implicitWidth, 360)
                     elide: Text.ElideRight
-                    text: (root.cloudFavoritesOnly ? [root.showFilterLabel] : []).concat(
+                    text: (root.favoritesOnly ? [root.showFilterLabel] : []).concat(
                         [root.storeFilterLabel, root.genreFilterLabel, root.sortLabels[root.sortIndex]]).join(" · ")
                     color: Theme.textMuted
                     font.family: Theme.bodyFont
@@ -306,7 +304,7 @@ FocusScope {
         ConsoleActionButton {
             id: catalogRetry
             anchors.verticalCenter: parent.verticalCenter
-            visible: !root.cloudFavoritesOnly && Boolean(ShellStore.catalogError)
+            visible: !root.favoritesOnly && Boolean(ShellStore.catalogError)
             height: 52
             text: ShellStore.catalogNextCursor ? qsTr("Continue") : qsTr("Retry")
             KeyNavigation.left: filterButton
@@ -347,7 +345,7 @@ FocusScope {
                     return
                 if (root.selectedGame !== null)
                     root.openSelected()
-                else if (!root.cloudFavoritesOnly && ShellStore.catalogState === "error")
+                else if (!root.favoritesOnly && ShellStore.catalogState === "error")
                     ShellStore.refreshCatalog("")
             }
             Keys.onUpPressed: event => {
@@ -388,17 +386,15 @@ FocusScope {
             visible: root.games.length === 0
             Text {
                 width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
-                text: root.cloudFavoritesOnly
-                    ? (ShellStore.remoteFavoritesState === "loading" ? qsTr("Loading GeForce NOW favorites…")
-                        : ShellStore.remoteFavoritesState === "error" ? qsTr("Couldn’t load GeForce NOW favorites")
-                        : qsTr("No GeForce NOW favorites match"))
+                text: root.favoritesOnly
+                    ? qsTr("No favourites match")
                     : ShellStore.catalogGames.length > 0 ? qsTr("No games match these filters")
                     : ShellStore.catalogState === "error" ? qsTr("Couldn’t reach the catalog") : qsTr("Loading GeForce NOW games…")
                 color: Theme.label; font.family: Theme.displayFont; font.pixelSize: 30; font.weight: Font.Black
             }
             Text {
                 width: parent.width; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
-                text: root.cloudFavoritesOnly ? (ShellStore.remoteFavoritesError || "")
+                text: root.favoritesOnly ? ShellStore.favoritesError
                     : ShellStore.catalogGames.length > 0 ? qsTr("Change the search or open Filter & sort to reset.")
                     : ShellStore.catalogState === "error" ? ShellStore.lastError
                     : qsTr("The shell stays responsive while the Rust core fetches NVIDIA’s public list.")
@@ -407,7 +403,7 @@ FocusScope {
             }
             ConsoleActionButton {
                 anchors.horizontalCenter: parent.horizontalCenter
-                visible: !root.cloudFavoritesOnly && ShellStore.catalogState === "error" && ShellStore.catalogGames.length === 0
+                visible: !root.favoritesOnly && ShellStore.catalogState === "error" && ShellStore.catalogGames.length === 0
                 text: qsTr("Try again")
                 glyph: "A"
                 primary: true
@@ -522,8 +518,8 @@ FocusScope {
             Text {
                 width: parent.width
                 visible: text !== ""
-                text: root.cloudFavoritesOnly
-                    ? (ShellStore.remoteFavoritesError || qsTr("Favorites coverage is partial or unknown. Home pins are separate."))
+                text: root.favoritesOnly
+                    ? ShellStore.favoritesError
                     : ShellStore.catalogSource === "account-library" && Boolean(ShellStore.catalogState)
                         && ShellStore.catalogState !== "ready"
                         ? (ShellStore.catalogError || qsTr("The library refresh is incomplete. Your available games are still shown."))
@@ -541,7 +537,7 @@ FocusScope {
             Repeater {
                 model: detailPanel.game ? [
                     {glyph: "A", label: qsTr("Open details & play"), pin: false},
-                    {glyph: "Y", label: ShellStore.isFavorite(detailPanel.game) ? qsTr("Remove from Home") : qsTr("Pin to Home"), pin: true}
+                    {glyph: "Y", label: ShellStore.isFavorite(detailPanel.game) ? qsTr("Remove from favourites") : qsTr("Add to favourites"), pin: true}
                 ] : []
                 ItemDelegate {
                     required property var modelData
@@ -568,7 +564,7 @@ FocusScope {
         currentRoute: "library"
         leftHints: [{glyph: "VIEW", label: qsTr("Search")}]
         rightHints: root.selectedGame
-            ? [{glyph: "Y", label: ShellStore.isFavorite(root.selectedGame) ? qsTr("Remove from Home") : qsTr("Pin to Home")},
+            ? [{glyph: "Y", label: ShellStore.isFavorite(root.selectedGame) ? qsTr("Remove from favourites") : qsTr("Add to favourites")},
                {glyph: "A", label: qsTr("Details")}]
             : []
         onRouteRequested: route => AppController.navigate(route)

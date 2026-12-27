@@ -106,7 +106,7 @@ struct ContentView: View {
                     .task {
                         store.installDebugLibraryPreview()
                         let games = OpenNOWStore.debugStorePreviewGames
-                        store.settings.favoriteGameIds = games.map(\.id)
+                        store.settings.favoriteGameIds = games.map(\.favoriteID)
                         // One wide tile, so console Home shows both sizes (§12 step 3d).
                         store.settings.homeTileSizes = [catalogStableGameKey(games[0]): OpenNOWGameTile.Size.wide.rawValue]
                         installDebugShellExtras()
@@ -579,6 +579,36 @@ private struct SplashView: View {
     }
 }
 
+/// Why a change to the account's favourites or library was undone, for a few seconds at the top of
+/// the page or sheet it was made on. It takes no focus, so a controller is never held by it.
+struct AccountChangeNotice: View {
+    @EnvironmentObject private var store: OpenNOWStore
+    @Environment(\.openNowTheme) private var theme
+
+    var body: some View {
+        if let message = store.accountChangeError {
+            Button { store.dismissAccountChangeError() } label: {
+                Text(message)
+                    .font(.openNow.body)
+                    .foregroundStyle(theme.dangerText)
+                    .multilineTextAlignment(.leading)
+                    .padding(14)
+                    .background(theme.panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(theme.seam))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Dismisses the message")
+            .frame(maxWidth: 480)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .task(id: message) {
+                try? await Task.sleep(for: .seconds(8))
+                if !Task.isCancelled { store.dismissAccountChangeError() }
+            }
+        }
+    }
+}
+
 struct MainTabView: View {
     @Environment(\.openNowTheme) private var theme
     private typealias Tab = OpenNOWTab
@@ -677,6 +707,7 @@ struct MainTabView: View {
             }
         }
         .onReceive(controllerInput.events) { handleControllerEvent($0) }
+        .overlay(alignment: .top) { AccountChangeNotice() }
         .alert("End All Cloud Sessions?", isPresented: Binding(
             get: { store.pendingTerminationConfirmation != nil },
             set: { if !$0 { store.cancelTerminationConfirmation() } }
@@ -1101,10 +1132,10 @@ struct MainTabView: View {
                 consoleNavigator.focusPage()
                 DispatchQueue.main.async { consoleSearchRequests[.library, default: 0] += 1 }
             } else if consolePage == .details {
-                // Details: Pin to Home / Remove from Home, wherever focus is (`GameDetailScreen.qml:51-53`).
+                // Details: Add to favourites / Remove from favourites, wherever focus is (`GameDetailScreen.qml:51-53`).
                 consoleDetails.togglePin(store: store)
             } else {
-                // Library: Pin to Home / Remove from Home on the focused poster.
+                // Library: Add to favourites / Remove from favourites on the focused poster.
                 consoleNavigator.secondary()
             }
         case .press(.view):

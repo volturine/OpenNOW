@@ -66,8 +66,11 @@ final class ConsoleDetailsTests: XCTestCase {
         details.select(chips.options[1])
         XCTAssertEqual(details.currentOption(store: store)?.storefront, "EPIC")
 
-        // A saved default wins over the owned store when Details opens.
-        store.setDefaultGameVariant(game: game, option: chips.options[1])
+        // The account's choice wins over the first owned store when Details opens.
+        var owned = game
+        owned = AccountLibraryChange.addOwned(appID: game.favoriteID, variantID: chips.options[1].appId).applied(to: owned)
+        owned = AccountLibraryChange.selectOwned(appID: game.favoriteID, variantID: chips.options[1].appId).applied(to: owned)
+        store.installDebugAccount(AccountLibraryTests.session(), games: [owned])
         details.show(game, from: .home, store: store)
         XCTAssertEqual(details.currentOption(store: store)?.storefront, "EPIC")
         XCTAssertEqual(details.returnPage, .home)
@@ -100,12 +103,12 @@ final class ConsoleDetailsTests: XCTestCase {
         XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: true).left,
                        [OpenNOWHint(.b, "Back"), OpenNOWHint(.x, "Stream settings")])
         XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: true).right,
-                       [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Play")])
+                       [OpenNOWHint(.y, "Add to favourites"), OpenNOWHint(.a, "Play")])
         XCTAssertEqual(ConsolePage.detailsHints(pinned: true, canPlay: true).right,
-                       [OpenNOWHint(.y, "Remove from Home"), OpenNOWHint(.a, "Play")])
-        XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: false).right, [OpenNOWHint(.y, "Pin to Home")])
+                       [OpenNOWHint(.y, "Remove from favourites"), OpenNOWHint(.a, "Play")])
+        XCTAssertEqual(ConsolePage.detailsHints(pinned: false, canPlay: false).right, [OpenNOWHint(.y, "Add to favourites")])
         let shown = ConsoleShellView.hints(for: .details, controllerConnected: true, details: (true, true))
-        XCTAssertEqual(shown.right.first, OpenNOWHint(.y, "Remove from Home"))
+        XCTAssertEqual(shown.right.first, OpenNOWHint(.y, "Remove from favourites"))
         XCTAssertTrue(ConsoleShellView.hints(for: .details, controllerConnected: false).right.isEmpty)
     }
 
@@ -143,6 +146,8 @@ final class ConsoleDetailsTests: XCTestCase {
 
     func testLibraryOptionsAreTheTouchMenusActions() {
         let store = previewStore()
+        store.installDebugAccount(AccountLibraryTests.session(), games: [game])
+        store.accountLibrary.change = { _, _ in }
         let details = ConsoleDetailsModel()
         details.show(game, from: .home, store: store)
         let options = details.libraryOptions(store: store)
@@ -156,7 +161,8 @@ final class ConsoleDetailsTests: XCTestCase {
         XCTAssertNil(details.sheet, "an action closes the sheet")
         XCTAssertEqual(details.status, "Default launcher set")
         XCTAssertEqual(store.defaultLaunchOption(for: game)?.storefront, "STEAM")
-        XCTAssertTrue(details.libraryOptions(store: store).contains(.clearDefaultLauncher))
+        XCTAssertFalse(details.libraryOptions(store: store).contains(.setDefaultLauncher(store: "Steam")),
+                       "the account already plays it there")
 
         var opened: URL?
         details.openOptions(navigator: navigator)

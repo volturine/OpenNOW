@@ -321,7 +321,7 @@ struct LibraryView: View {
             return "Try another title, or clear your filters to search all the games in your library."
         }
         if criteria.hasFilters { return "Try a different store or remove a filter to see more of your games." }
-        if criteria.favoritesOnly { return "Pin a game to Home from its details or its touch-and-hold menu. It’ll be waiting here." }
+        if criteria.favoritesOnly { return "Add a game to your favourites from its details or its touch-and-hold menu. It’ll be here on every device." }
         if store.accountConnectors.contains(where: \.isLinked) {
             return "Your linked stores haven’t returned any owned games yet. Refresh your library, or add a game manually."
         }
@@ -516,7 +516,7 @@ struct LibraryCatalogIndex: Sendable {
         var matches: [LibraryGameItem] = []
         for entry in entries {
             try Task.checkCancellation()
-            let favorite = favoriteIDs.contains(entry.game.id)
+            let favorite = favoriteIDs.contains(entry.game.favoriteID)
             guard Self.entry(entry, favorite: favorite, matches: criteria, terms: terms) else { continue }
             matches.append(LibraryGameItem(entry: entry, isFavorite: favorite))
         }
@@ -539,7 +539,7 @@ struct LibraryCatalogIndex: Sendable {
         var counts = LibraryCollectionCounts()
         for entry in entries {
             try Task.checkCancellation()
-            let favorite = favoriteIDs.contains(entry.game.id)
+            let favorite = favoriteIDs.contains(entry.game.favoriteID)
             guard Self.entry(entry, favorite: favorite, matches: base, terms: terms) else { continue }
             counts.all += 1
             if favorite { counts.favourites += 1 }
@@ -678,7 +678,7 @@ final class LibraryPresentationModel: ObservableObject {
 /// A game in the Library or Store list layout, used at accessibility text sizes or when List is
 /// chosen: 60 × 80 art, the title in `rowTitle` and its stores in `caption` `textMuted`, at
 /// least `rowMinHeight` tall. Like the poster, a tap opens details and the long-press menu holds
-/// Play, Pin to Home / Remove from Home and Choose Launcher.
+/// Play, Add to favourites / Remove from favourites and Choose Launcher.
 struct CatalogGameRow: View, Equatable {
     @EnvironmentObject private var shortcuts: CatalogControllerShortcutCoordinator
     @Environment(\.gameDetailsTransition) private var transition
@@ -740,7 +740,7 @@ struct CatalogGameRow: View, Equatable {
         .controllerFocusableCompat(fallbackActivation: openDetails, onLegacyFocusChange: { legacyFocused = $0 })
         .focused($focused)
         .accessibilityLabel(game.title)
-        .accessibilityValue([subtitle, isFavorite ? "pinned" : nil,
+        .accessibilityValue([subtitle, isFavorite ? "favourite" : nil,
                              supportsTouch ? "Touch controls" : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityHint("Opens game details")
         .contextMenu {
@@ -748,7 +748,7 @@ struct CatalogGameRow: View, Equatable {
                 Button(action: onPlay) { Label("Play", systemImage: "play.fill") }
             }
             Button(action: onFavorite) {
-                Label(isFavorite ? "Remove from Home" : "Pin to Home",
+                Label(isFavorite ? "Remove from favourites" : "Add to favourites",
                       systemImage: isFavorite ? "star.slash" : "star")
             }
             if canPlay, game.launchOptions.count > 1 {
@@ -797,6 +797,8 @@ private struct AddLibraryGameSheet: View {
     @State private var lookupTask: Task<Void, Never>?
     @State private var error: String?
     @State private var gameToRemove: CloudGame?
+    @State private var gameToAdd: CloudGame?
+    @State private var isAdding = false
 
     private var canFind: Bool { !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isLookingUp }
 
@@ -829,7 +831,7 @@ private struct AddLibraryGameSheet: View {
                 } header: {
                     OpenNOWSectionHeader("Find a Game")
                 } footer: {
-                    Text("Added games stay in this account’s Library. A GeForce NOW app ID is different from a Steam store ID. NVIDIA still controls game availability.")
+                    Text("Games you own are added to your GeForce NOW library, on every device. One NVIDIA does not list stays on this device. A GeForce NOW app ID is different from a Steam store ID. NVIDIA still controls game availability.")
                         .font(.openNow.caption)
                         .foregroundStyle(theme.textMuted)
                 }
@@ -845,27 +847,28 @@ private struct AddLibraryGameSheet: View {
                 if !results.isEmpty {
                     Section {
                         ForEach(results) { game in
-                            Button {
-                                store.addImportedGame(game)
-                                dismiss()
-                            } label: {
+                            let isOwned = game.launchOptions.contains(where: \.isOwned)
+                            Button { add(game) } label: {
                                 HStack(spacing: 12) {
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(game.title)
                                             .font(.openNow.rowTitle)
                                             .foregroundStyle(theme.label)
-                                        Text(game.platform)
+                                        Text(isOwned ? String(localized: "In your library") : game.platform)
                                             .font(.openNow.caption)
                                             .foregroundStyle(theme.textMuted)
                                     }
                                     Spacer()
-                                    OpenNOWIcon(.plus, size: 18)
-                                        .foregroundStyle(theme.focus)
+                                    if !isOwned {
+                                        OpenNOWIcon(.plus, size: 18)
+                                            .foregroundStyle(theme.focus)
+                                    }
                                 }
                                 .frame(minHeight: OpenNOWSpacing.hitTarget)
                                 .contentShape(Rectangle())
                             }
-                            .accessibilityLabel("Add \(game.title)")
+                            .disabled(isOwned || isAdding)
+                            .accessibilityLabel(isOwned ? "\(game.title), in your library" : "Add \(game.title)")
                         }
                     } header: {
                         OpenNOWSectionHeader("Results")
@@ -932,6 +935,40 @@ private struct AddLibraryGameSheet: View {
             }
         }
         .presentationBackground(theme.shell)
+        .confirmationDialog("Do You Own This Game?", isPresented: Binding(
+            get: { gameToAdd != nil }, set: { if !$0 { gameToAdd = nil } }
+        ), titleVisibility: .visible, presenting: gameToAdd) { game in
+            ForEach(game.launchOptions) { option in
+                Button("I Own It on \(storeDisplayName(option.storefront))") {
+                    Task { await addToLibrary(option, of: game) }
+                }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: { game in
+            Text("This adds \(game.title) to your GeForce NOW library. It does not buy the game or grant a license.")
+        }
+    }
+
+    /// The account takes a game NVIDIA lists. Only this device can keep one it does not.
+    private func add(_ game: CloudGame) {
+        if game.accountID != nil, !game.launchOptions.isEmpty {
+            gameToAdd = game
+        } else {
+            store.addImportedGame(game)
+            dismiss()
+        }
+    }
+
+    @MainActor private func addToLibrary(_ option: GameLaunchOption, of game: CloudGame) async {
+        isAdding = true
+        error = nil
+        defer { isAdding = false }
+        do {
+            try await store.addToLibrary(option, of: game)
+            dismiss()
+        } catch {
+            self.error = OpenNOWErrorPresenter.message(for: error, fallback: "The game could not be added to your library.")
+        }
     }
 
     /// A search for what the fields no longer say must not fill in results or an error.

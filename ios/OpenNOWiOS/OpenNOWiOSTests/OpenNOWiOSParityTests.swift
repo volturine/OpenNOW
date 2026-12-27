@@ -920,10 +920,16 @@ final class OpenNOWiOSParityTests: XCTestCase {
             libraryStatus: "NOT_OWNED")
         let game = Self.makeGame(title: "Store Launch Choice Test", controls: [], options: [steam, epic])
         let store = OpenNOWStore()
-        store.settings.defaultGameVariantIds.removeValue(forKey: game.id)
         XCTAssertEqual(store.launchChoice(for: game), .chooseLauncher)
-        store.settings.defaultGameVariantIds[game.id] = epic.id
-        XCTAssertEqual(store.launchChoice(for: game), .launch(epic))
+        var chosen = steam
+        chosen.librarySelected = true
+        XCTAssertEqual(store.launchChoice(for: Self.makeGame(title: "Store Launch Choice Test", controls: [],
+                                                            options: [chosen, epic])), .launch(chosen))
+        var unowned = epic
+        unowned.librarySelected = true
+        XCTAssertEqual(store.launchChoice(for: Self.makeGame(title: "Store Launch Choice Test", controls: [],
+                                                            options: [steam, unowned])), .chooseLauncher,
+                       "a store the account does not own the game on is never played without asking")
         XCTAssertEqual(game.lastPlayedDate, steam.lastPlayedDate)
         XCTAssertEqual(game.ownedStorefronts, ["STEAM"])
     }
@@ -8501,10 +8507,10 @@ extension OpenNOWiOSParityTests {
         XCTAssertFalse(labels.contains { $0.localizedCaseInsensitiveContains("play") || $0.localizedCaseInsensitiveContains("launch") },
                        "no inline play button: \(labels)")
         let poster = try XCTUnwrap(buttons.first)
-        XCTAssertEqual(poster.accessibilityLabel, "\(game.title), Steam, owned, \(storeDisplayName("EPIC")), pinned")
+        XCTAssertEqual(poster.accessibilityLabel, "\(game.title), Steam, owned, \(storeDisplayName("EPIC")), favourite")
         // Play is still reachable, from the long-press menu and as a VoiceOver action.
         let actions = (poster.accessibilityCustomActions ?? []).map(\.name)
-        XCTAssertEqual(Set(actions), ["Play", "Remove from Home", "Choose Launcher"])
+        XCTAssertEqual(Set(actions), ["Play", "Remove from favourites", "Choose Launcher"])
         XCTAssertEqual(played, 0)
     }
 
@@ -9167,7 +9173,7 @@ extension OpenNOWiOSParityTests {
                        "neither the artwork nor anything else is a button named after the game: \(buttons)")
         XCTAssertEqual(buttons.filter { $0.hasPrefix("Play") }, ["Play"], "one Play, in the pinned bar: \(buttons)")
         XCTAssertEqual(result.labels.filter { $0 == game.title }.count, 1, "the title appears once: \(result.labels)")
-        for expected in ["Close", "More Options", "Pin to Home", "Steam", storeDisplayName("EPIC"), "Open streaming settings"] {
+        for expected in ["Close", "More Options", "Add to favourites", "Steam", storeDisplayName("EPIC"), "Open streaming settings"] {
             XCTAssertTrue(buttons.contains(expected), "\(expected) is missing: \(buttons)")
         }
         XCTAssertFalse(buttons.contains("Choose launcher"), "the PLAY ON chips replace the launcher picker")

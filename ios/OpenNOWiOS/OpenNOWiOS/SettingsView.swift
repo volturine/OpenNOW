@@ -311,7 +311,7 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This clears local settings, saved accounts, launch choices, favorites, session state, and cached images on this device.")
+            Text("This clears local settings, saved accounts, session state, and cached images on this device.")
         }
         .confirmationDialog("Sign out all accounts?", isPresented: $showingSignOutAllConfirmation, titleVisibility: .visible) {
             Button("Sign Out All Accounts", role: .destructive) {
@@ -514,7 +514,7 @@ struct SettingsView: View {
                              secondaryAction: { store.resetSettings(includingGameStreamOverrides: true) })
         case .resetApp:
             question = .init(title: "Reset app?",
-                             message: "This clears local settings, saved accounts, launch choices, favorites, session state, and cached images on this device.",
+                             message: "This clears local settings, saved accounts, session state, and cached images on this device.",
                              actionTitle: "Reset App") {
                 store.resetApp()
                 setupCompletedVersion = 0
@@ -2045,7 +2045,7 @@ struct SettingsView: View {
             Toggle("Compact Cards", isOn: $store.settings.compactGameCards)
             Toggle("Card Titles", isOn: $store.settings.showCardTitles)
             Toggle("Store Labels", isOn: $store.settings.showGameStoreLabels)
-            Toggle("Pinned badge", isOn: $store.settings.showFavoriteIconOnGameCards)
+            Toggle("Favourite badge", isOn: $store.settings.showFavoriteIconOnGameCards)
             settingsSlider(
                 "Card Size",
                 value: $store.settings.posterSizeScale,
@@ -2057,7 +2057,7 @@ struct SettingsView: View {
             SettingsPageHeader("Catalog")
         } footer: {
             SettingsFooter {
-                Text("Turning card titles off leaves posters as pure box art. The pinned badge puts a star on games pinned to Home.")
+                Text("Turning card titles off leaves posters as pure box art. The favourite badge puts a star on your favourites.")
             }
         }
     }
@@ -2313,22 +2313,6 @@ struct SettingsView: View {
                 store.clearImageCache()
             } label: {
                 Label("Clear Image Cache", systemImage: "trash")
-            }
-
-            if !store.settings.defaultGameVariantIds.isEmpty {
-                Button(role: .destructive) {
-                    store.clearDefaultGameVariants()
-                } label: {
-                    Label("Clear Default Launchers", systemImage: "star.slash")
-                }
-            }
-
-            if !store.settings.favoriteGameIds.isEmpty {
-                Button(role: .destructive) {
-                    store.clearFavorites()
-                } label: {
-                    Label("Clear Favorites", systemImage: "heart.slash")
-                }
             }
 
             Button(role: .destructive) {

@@ -44,8 +44,8 @@ FocusScope {
     }
     function favoriteLabel() {
         if (root.contextGame && ShellStore.isFavorite(root.contextGame))
-            return qsTr("Remove from Home")
-        return qsTr("Pin to Home")
+            return qsTr("Remove from favourites")
+        return qsTr("Add to favourites")
     }
     function hideLabel() {
         if (root.contextGame && ShellStore.isHidden(root.contextGame))
@@ -73,7 +73,7 @@ FocusScope {
     }
     function filteredGames() {
         const query = searchQuery.trim().toLocaleLowerCase()
-        const source = activeFilter === "cloud-favorites" ? ShellStore.remoteFavorites : ShellStore.catalogGames || []
+        const source = activeFilter === "favorites" ? ShellStore.favoriteGames : ShellStore.catalogGames || []
         const result = []
         for (let index = 0; index < source.length; ++index) {
             const game = source[index]
@@ -107,11 +107,11 @@ FocusScope {
     }
     readonly property var games: filteredGames()
     readonly property bool waitingForGames: root.games.length === 0
-        && (root.activeFilter === "cloud-favorites" ? ShellStore.remoteFavoritesState === "loading"
-            : ShellStore.catalogInitialLoading)
+        && ShellStore.catalogInitialLoading
+    readonly property bool favoritesFailed: root.activeFilter === "favorites" && ShellStore.favoritesError !== ""
     readonly property var filters: [
         {key:"all", label:qsTr("All"), count:root.filterCounts.all},
-        {key:"cloud-favorites", label:qsTr("GeForce NOW favorites"), count:ShellStore.remoteFavorites.length},
+        {key:"favorites", label:qsTr("Favourites"), count:ShellStore.favoriteGames.length},
         {key:"ready", label:qsTr("Available versions"), count:root.filterCounts.ready},
         {key:"rtx", label:"RTX", count:root.filterCounts.rtx},
         {key:"controller", label:qsTr("Controller"), count:root.filterCounts.controller},
@@ -195,14 +195,14 @@ FocusScope {
         y: collectionToolbar.y + collectionToolbar.height + 14
         width: parent.width - 48
         height: visible ? Math.max(58, noticeText.implicitHeight + 24) : 0
-        visible: root.activeFilter === "cloud-favorites" || (ShellStore.catalogSource === "account-library" && ShellStore.catalogState !== "ready")
+        visible: root.favoritesFailed || (ShellStore.catalogSource === "account-library" && ShellStore.catalogState !== "ready")
         radius: 10
         color: DesktopTokens.surface
         border.color: DesktopTokens.seam
         Text {
             id: noticeText
             x: 14; y: 12; width: parent.width - noticeAction.width - 42
-            text: root.activeFilter === "cloud-favorites" ? (ShellStore.remoteFavoritesError || qsTr("GeForce NOW favorites may show only part of your favorites. Refresh to check for updates. Home pins are separate.")) : ShellStore.catalogError || (ShellStore.catalogComplete
+            text: root.favoritesFailed ? ShellStore.favoritesError : ShellStore.catalogError || (ShellStore.catalogComplete
                 ? qsTr("Refreshing the library. Your last complete library is still shown.")
                 : qsTr("Loading your library. The games shown so far are only part of it."))
             wrapMode: Text.WordWrap
@@ -213,10 +213,9 @@ FocusScope {
         DesktopButton {
             id: noticeAction
             anchors.right: parent.right; anchors.rightMargin: 12; anchors.verticalCenter: parent.verticalCenter
-            text: root.activeFilter === "cloud-favorites" ? qsTr("Refresh") : ShellStore.catalogNextCursor ? qsTr("Continue") : qsTr("Retry")
-            visible: root.activeFilter === "cloud-favorites" || (ShellStore.catalogRequestId === "" && ShellStore.catalogError !== "")
-            enabled: root.activeFilter !== "cloud-favorites" || ShellStore.remoteFavoritesState !== "loading"
-            onClicked: root.activeFilter === "cloud-favorites" ? ShellStore.refreshCloudFavorites() : ShellStore.continueCatalog()
+            text: !root.favoritesFailed && ShellStore.catalogNextCursor ? qsTr("Continue") : qsTr("Retry")
+            visible: root.favoritesFailed || (ShellStore.catalogRequestId === "" && ShellStore.catalogError !== "")
+            onClicked: root.favoritesFailed ? ShellStore.refreshFavorites() : ShellStore.continueCatalog()
         }
     }
 

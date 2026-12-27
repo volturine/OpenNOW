@@ -19,7 +19,7 @@ ItemDelegate {
     padding: 0
     focusPolicy: Qt.StrongFocus
     Accessible.name: title
-    Accessible.description: [pinned ? qsTr("Pinned to Home") : ""].concat(
+    Accessible.description: [pinned ? qsTr("In favourites") : ""].concat(
         stores.map(store => ConsoleStores.label(store))).filter(Boolean).join(", ")
     Accessible.role: Accessible.Button
     scale: !AppController.reducedMotion && highlighted && !parked ? 1.04 : 1

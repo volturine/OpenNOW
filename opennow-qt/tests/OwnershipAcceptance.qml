@@ -78,9 +78,132 @@ QtObject {
         }
         return true
     }
+    function favoriteGame(id, favorited) {
+        return Object.assign(game(0), {id:id, uuid:id, title:id, favorited:favorited})
+    }
+    function favorites() { return JSON.stringify(ShellStore.favoriteGameIds) }
+    function answerFavorites(owner, games) {
+        owner.refreshFavorites()
+        client.responseReceived(owner.favoritesRequestId, {games:games,sections:[],coverage:"unknown",complete:false,scope:owner.authScope})
+    }
+    function answerWrite(owner, game) {
+        const write = request(owner.favoriteWriteRequestId)
+        client.responseReceived(write.id, {appId:write.params.appId,variantId:"",scope:owner.authScope,game:game})
+        return write
+    }
+    function verifyFavorites(owner) {
+        const target = ShellStore.selectedGame
+        ShellStore.toggleFavorite(target)
+        const add = request(owner.favoriteWriteRequestId)
+        check(add.method === "catalog.favorites.add" && add.params.appId === "fixture-parent"
+            && add.params.scope.generation === 42, "favorite was not sent to the account by its game ID")
+        check(ShellStore.isFavorite(target) && !ShellStore.cloudMutationBusy, "favorite waited for the account or blocked Play")
+        client.requestFailed(add.id, "network_error", "The response was lost")
+        check(!ShellStore.isFavorite(target) && owner.mutationState === "unconfirmed", "a favorite that failed was kept or failed silently")
+        check(count("catalog.favorites.add") === 1, "a failed favorite was sent again")
+
+        // Quick changes to one game leave only the last one waiting.
+        ShellStore.toggleFavorite(target)
+        ShellStore.toggleFavorite(target)
+        ShellStore.toggleFavorite(target)
+        check(count("catalog.favorites.add") === 2 && owner.favoriteWrites.length === 2, "quick changes were all queued")
+        answerWrite(owner, Object.assign({}, target, {favorited:true}))
+        answerWrite(owner, Object.assign({}, target, {favorited:true}))
+        check(ShellStore.isFavorite(target) && owner.favoriteWrites.length === 0, "the last quick change was lost")
+
+        // The account's list wins, in this device's Home order, with games outside Library.
+        const outside = favoriteGame("outside-library", true)
+        const read = owner.favoritesRequestId
+        check(read !== "", "the account list was not read after the last change")
+        client.responseReceived(read, {games:[outside, Object.assign({}, target, {favorited:true})],sections:[],scope:owner.authScope})
+        check(favorites() === '["fixture-parent","outside-library"]' && ShellStore.favoriteGames.length === 2,
+            "another device's favorite did not arrive")
+        ShellStore.setHomeOrder(["outside-library", "fixture-parent"])
+        answerFavorites(owner, [Object.assign({}, target, {favorited:true}), outside])
+        check(favorites() === '["outside-library","fixture-parent"]', "a refresh lost the Home order")
+        owner.refreshFavorites()
+        client.requestFailed(owner.favoritesRequestId, "network_error", "Favorites could not be refreshed")
+        check(ShellStore.favoriteGames.length === 2 && ShellStore.favoritesError !== "", "a failed read erased the last good list")
+        answerFavorites(owner, [Object.assign({}, target, {favorited:true})])
+        check(favorites() === '["fixture-parent"]', "a favorite removed on another device stayed")
+
+        // A failed removal goes back to its place.
+        answerFavorites(owner, [Object.assign({}, target, {favorited:true}), outside])
+        ShellStore.toggleFavorite(target)
+        check(favorites() === '["outside-library"]', "a removal waited for the account")
+        client.requestFailed(owner.favoriteWriteRequestId, "network_error", "The response was lost")
+        check(favorites() === '["fixture-parent","outside-library"]', "a failed removal lost its Home position")
+
+        // A Library read that began before a removal cannot bring the favorite back.
+        ShellStore.toggleFavorite(target)
+        answerWrite(owner, Object.assign({}, target, {favorited:false}))
+        owner.catalogGames = [Object.assign(game(0), {favorited:true})]
+        answerFavorites(owner, [outside])
+        check(favorites() === '["outside-library"]', "an old Library page restored a removed favorite")
+        owner.catalogGames = [game(0)]
+
+        // Library names favorites the account's list left out; the list decides about those it had.
+        owner.resetCloudActions()
+        ShellStore.setSetting("favoriteGameIds", ["fixture-parent", "outside-library"])
+        owner.catalogComplete = false
+        answerFavorites(owner, [outside])
+        check(favorites() === '["fixture-parent","outside-library"]', "a list read before Library moved or lost a favorite")
+        owner.catalogGames = [Object.assign(game(0), {favorited:true})]
+        owner.catalogComplete = true
+        owner.readFavoriteExtras()
+        owner.syncFavorites()
+        check(favorites() === '["fixture-parent","outside-library"]', "a favorite only Library knew was lost")
+        answerFavorites(owner, [outside, Object.assign({}, target, {favorited:true})])
+        answerFavorites(owner, [outside])
+        check(favorites() === '["outside-library"]', "an old Library flag kept a favorite removed elsewhere")
+        owner.catalogGames = [game(0)]
+
+        // Home pins from before favorites were on the account are added to it once.
+        owner.resetCloudActions()
+        ShellStore.settings = Object.assign({}, ShellStore.settings, {favoriteGameIds:["pin-a", "outside-library", "pin-gone", "pin-b"], favoritesAccount:""})
+        const adds = count("catalog.favorites.add")
+        answerFavorites(owner, [outside])
+        check(count("catalog.favorites.add") === adds + 1 && ShellStore.favoriteGameIds.length === 4, "Home pins were dropped or sent all at once")
+        answerWrite(owner, favoriteGame("pin-a", true))
+        client.requestFailed(owner.favoriteWriteRequestId, "catalog_game_not_found", "Gone")
+        check(ShellStore.settings.favoritesAccount === "moving:fixture-provider:fixture-user", "pins counted as moved before the last one")
+        answerWrite(owner, favoriteGame("pin-b", true))
+        check(ShellStore.settings.favoritesAccount === "fixture-provider:fixture-user"
+            && favorites() === '["pin-a","outside-library","pin-b"]', "Home pins did not move to the account")
+
+        // A pin that got no answer stays on Home and is tried again next time.
+        owner.resetCloudActions()
+        ShellStore.settings = Object.assign({}, ShellStore.settings, {favoriteGameIds:["pin-c"], favoritesAccount:""})
+        answerFavorites(owner, [])
+        const refused = request(owner.favoriteWriteRequestId)
+        client.responseReceived(refused.id, {appId:"pin-c",variantId:"",scope:owner.authScope,outcome:"unconfirmed",
+            error:{code:"upstream_error",httpStatus:503}, game:favoriteGame("pin-c", false)})
+        client.responseReceived(owner.favoritesRequestId, {games:[],sections:[],scope:owner.authScope})
+        check(favorites() === '["pin-c"]' && ShellStore.settings.favoritesAccount === "moving:fixture-provider:fixture-user" && owner.favoriteWrites.length === 0,
+            "a Home pin was lost to a server error or retried in a loop")
+
+        // Another account never shows this one's favorites.
+        owner.resetCloudActions()
+        ShellStore.settings = Object.assign({}, ShellStore.settings, {favoriteGameIds:["theirs"], favoritesAccount:"moving:fixture-provider:someone-else"})
+        check(ShellStore.favoriteGameIds.length === 0, "another account's favorites were shown")
+        const before = count("catalog.favorites.add")
+        owner.catalogComplete = false
+        answerFavorites(owner, [])
+        owner.syncFavorites()
+        check(favorites() === "[]", "another account's favorites appeared before Library was read")
+        owner.catalogComplete = true
+        answerFavorites(owner, [outside])
+        check(favorites() === '["outside-library"]' && count("catalog.favorites.add") === before
+            && ShellStore.settings.favoritesAccount === "fixture-provider:fixture-user", "another account's favorites were uploaded")
+        const stale = (ShellStore.toggleFavorite(target), owner.favoriteWriteRequestId)
+        owner.resetCloudActions()
+        client.responseReceived(stale, {appId:"fixture-parent",variantId:"",game:Object.assign({}, target, {favorited:true})})
+        check(owner.mutationState === "idle" && owner.remoteFavorites.length === 0, "an answer for the previous session was used")
+        ShellStore.settings = Object.assign({}, ShellStore.settings, {favoriteGameIds:[]})
+    }
     function run(host) {
         const owner = ShellStore.catalogOwnerState
-        ShellStore.settings = Object.assign({}, ShellStore.settings, {onboardingCompleted:true, favoriteGameIds:["retained-home-pin"],
+        ShellStore.settings = Object.assign({}, ShellStore.settings, {onboardingCompleted:true, favoriteGameIds:[], favoritesAccount:"fixture-provider:fixture-user",
             desktopUiScale:Qt.application.arguments.indexOf("--ownership-scaled") >= 0 ? 1.4 : 1})
         ShellStore.authGeneration = 42
         ShellStore.authSession = {user:{userId:"fixture-user",displayName:"Library fixture"},provider:{idpId:"fixture-provider",code:"NVIDIA"}}
@@ -127,23 +250,7 @@ QtObject {
         client.requestFailed(preference.id, "network_error", "The response was lost")
         check(owner.mutationState === "unconfirmed" && owner.mutationMessage.indexOf("confirm") >= 0, "ambiguous mutation was hidden")
         check(count("catalog.ownership.select") === 1, "ambiguous mutation was retried")
-        ShellStore.toggleCloudFavorite(ShellStore.selectedGame)
-        const favorite = request(owner.mutationRequestId)
-        check(favorite.method === "catalog.favorites.add" && favorite.params.appId === "fixture-parent" && favorite.params.variantId === "", "favorite used a launch ID")
-        const pinned = JSON.stringify(ShellStore.settings.favoriteGameIds)
-        owner.resetCloudActions()
-        client.responseReceived(favorite.id, {appId:"fixture-parent",variantId:"",game:updated,reconciliation:"confirmed"})
-        check(owner.mutationState === "idle" && JSON.stringify(ShellStore.settings.favoriteGameIds) === pinned, "stale mutation changed state or Home pins")
-        ShellStore.toggleFavorite(ShellStore.selectedGame)
-        check(count("catalog.favorites.add") === 1, "Home pin was uploaded as a cloud favorite")
-        owner.refreshFavorites()
-        client.responseReceived(owner.favoritesRequestId, {games:[updated],sections:[],coverage:"unknown",complete:false,scope:owner.authScope})
-        check(owner.remoteFavorites.length === 1 && owner.favoritesState === "partial", "favorites claimed complete coverage")
-        owner.refreshFavorites()
-        client.requestFailed(owner.favoritesRequestId, "network_error", "Favorites could not be refreshed")
-        check(owner.remoteFavorites.length === 1 && owner.favoritesError !== "", "favorite read failure erased last good data")
-        owner.adoptGame(Object.assign({}, updated, {favorited:false}))
-        check(owner.remoteFavorites.length === 0, "confirmed favorite removal remained in the local remote-favorites view")
+        verifyFavorites(owner)
 
         ShellStore.selectedGame = game(1)
         const beforeStops = count("session.stop")

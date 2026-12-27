@@ -285,7 +285,7 @@ final class ConsoleFocusNavigator: ObservableObject {
         return true
     }
 
-    /// Y on the focused item (Library's Pin to Home). Returns whether the item has one.
+    /// Y on the focused item (Library's Add to favourites). Returns whether the item has one.
     @discardableResult
     func secondary() -> Bool {
         guard let focusedID, let secondary = actions[focusedID]?.actions.secondary else { return false }

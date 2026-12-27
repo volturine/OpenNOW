@@ -234,6 +234,7 @@
 		FC3D00000000000000000002 /* ConsoleHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3D00000000000000000012 /* ConsoleHomeTests.swift */; };
 		FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3E00000000000000000013 /* ConsoleLibraryTests.swift */; };
 		FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC3F00000000000000000012 /* ConsoleDetailsTests.swift */; };
+		FCAC00000000000000000001 /* AccountLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FCAC00000000000000000011 /* AccountLibraryTests.swift */; };
 		FC4A00000000000000000002 /* GameStreamOverrideTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC4A00000000000000000012 /* GameStreamOverrideTests.swift */; };
 		FB1D00000000000000000001 /* OpenNOWGameCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1D00000000000000000011 /* OpenNOWGameCards.swift */; };
 		FB1E00000000000000000001 /* CatalogFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB1E00000000000000000011 /* CatalogFilterSheet.swift */; };
@@ -509,6 +510,7 @@
 		FC3D00000000000000000012 /* ConsoleHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleHomeTests.swift; sourceTree = "<group>"; };
 		FC3E00000000000000000013 /* ConsoleLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleLibraryTests.swift; sourceTree = "<group>"; };
 		FC3F00000000000000000012 /* ConsoleDetailsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConsoleDetailsTests.swift; sourceTree = "<group>"; };
+		FCAC00000000000000000011 /* AccountLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountLibraryTests.swift; sourceTree = "<group>"; };
 		FC4A00000000000000000012 /* GameStreamOverrideTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameStreamOverrideTests.swift; sourceTree = "<group>"; };
 		FB1D00000000000000000011 /* OpenNOWGameCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenNOWGameCards.swift; sourceTree = "<group>"; };
 		FB1E00000000000000000011 /* CatalogFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogFilterSheet.swift; sourceTree = "<group>"; };
@@ -775,6 +777,7 @@
 				FC3D00000000000000000012 /* ConsoleHomeTests.swift */,
 				FC3E00000000000000000013 /* ConsoleLibraryTests.swift */,
 				FC3F00000000000000000012 /* ConsoleDetailsTests.swift */,
+				FCAC00000000000000000011 /* AccountLibraryTests.swift */,
 				FC4A00000000000000000012 /* GameStreamOverrideTests.swift */,
 				FC3E7A00000000000000A013 /* ConsoleSettingsTests.swift */,
 				4A0A7E000000000000000012 /* ThemePackTests.swift */,
@@ -1199,6 +1202,7 @@
 				FC3D00000000000000000002 /* ConsoleHomeTests.swift in Sources */,
 				FC3E00000000000000000003 /* ConsoleLibraryTests.swift in Sources */,
 				FC3F00000000000000000002 /* ConsoleDetailsTests.swift in Sources */,
+				FCAC00000000000000000001 /* AccountLibraryTests.swift in Sources */,
 				FC4A00000000000000000002 /* GameStreamOverrideTests.swift in Sources */,
 				FC3E7A00000000000000A003 /* ConsoleSettingsTests.swift in Sources */,
 				4A0A7E000000000000000002 /* ThemePackTests.swift in Sources */,
