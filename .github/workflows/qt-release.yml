@@ -118,11 +118,11 @@ jobs:
           cat > release-notes.md <<EOF
           OpenNOW $RELEASE_VERSION, built and released by the volturine fork of OpenNOW: https://github.com/volturine/OpenNOW
 
-          - **Windows:** \`OpenNOW-Qt-$RELEASE_VERSION-Windows-x64.exe\`. Run it; there is nothing to install or unpack. It is not code-signed, so Windows warns the first time: choose More info, then Run anyway.
+          - **Windows:** \`OpenNOW.exe\`. Run it; there is nothing to install or unpack. It is not code-signed, so Windows warns the first time: choose More info, then Run anyway.
           - **Mac with Apple silicon, macOS 13 or later:** \`OpenNOW-Qt-$RELEASE_VERSION-Darwin-arm64.dmg\`. Signed and notarized.
           - **Linux x64:** \`OpenNOW-Qt-$RELEASE_VERSION-Linux-x64.AppImage\`. Make it executable, then run it.
 
-          The app updates itself from here on. Coming from upstream OpenNOW, or from 1.1.5 or earlier of this fork, download it once by hand; your settings are kept. On Windows, uninstall the old OpenNOW first, or its Start menu entry keeps opening the old version.
+          The app updates itself from here on. Coming from upstream OpenNOW, or from this fork's 1.1.5 or earlier (Windows: 1.1.14 or earlier), download it once by hand; your settings are kept. On Windows, delete the old \`OpenNOW-Qt-...exe\`. If OpenNOW was installed, uninstall it first, or its Start menu entry keeps opening the old version.
 
           Source commit: \`$SOURCE_SHA\`.
 

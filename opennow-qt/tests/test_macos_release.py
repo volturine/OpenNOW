@@ -441,13 +441,7 @@ class MacOSCandidateWorkflowTest(unittest.TestCase):
                                   capture_output=True, text=True)
 
     def names(self):
-        names = [f"OpenNOW-Qt-1.2.3-{platform}-{arch}.{extension}"
-                 for platform, arches, extensions in (
-                     ("Linux", ("x64",), ("AppImage",)),
-                     ("Windows", ("x64",), ("exe",)),
-                     ("Darwin", ("arm64",), ("dmg",)))
-                 for arch in arches for extension in extensions]
-        return names
+        return ["OpenNOW-Qt-1.2.3-Linux-x64.AppImage", "OpenNOW.exe", "OpenNOW-Qt-1.2.3-Darwin-arm64.dmg"]
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Inventory uses GNU find on the Linux signing runner")
     def test_exact_platform_artifacts_are_required(self):
@@ -461,7 +455,7 @@ class MacOSCandidateWorkflowTest(unittest.TestCase):
         for changed in (names[:-1] + [names[0]],
                         [name.replace("Darwin-arm64", "Darwin-x64") for name in names],
                         [name.replace("1.2.3", "1.2.4") for name in names],
-                        names + ["OpenNOW-Qt-1.2.3-Windows-x64.zip"],
+                        names + ["OpenNOW-Qt-1.2.3-Windows-x64.exe"],
                         names + ["OpenNOW-Qt-1.2.3-Linux-x64.deb"],
                         names + ["OpenNOW-Qt-1.2.3-Linux-arm64.AppImage"],
                         names + ["unexpected.txt"], names + [names[0] + ".manifest.json"]):

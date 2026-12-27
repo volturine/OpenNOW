@@ -18,6 +18,8 @@ use std::time::Duration;
 const RELEASES_URL: &str = "https://api.github.com/repos/volturine/OpenNOW/releases";
 const RELEASES_PAGE: &str = "https://github.com/volturine/OpenNOW/releases";
 const MANIFESTS_START: &str = "<!-- opennow-update-manifests";
+/// The Windows release keeps one name for every version, so the user's file never has a wrong one.
+const WINDOWS_ASSET: &str = "OpenNOW.exe";
 const RELEASE_ASSET_PREFIX: &str = "https://github.com/volturine/OpenNOW/releases/download/";
 const MAXIMUM_RELEASE_METADATA_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -124,6 +126,9 @@ impl UpdaterService {
                     },
                 }
             };
+        update_apply::discard_transactions(update_apply::leftover_transactions(
+            transaction.as_ref(),
+        ));
         Ok(Self {
             client,
             staging_dir,
@@ -427,11 +432,11 @@ impl UpdaterService {
                 kind,
                 data_dir: self.data_dir.clone(),
             })?;
-            save_prepared_update(&self.staging_dir, &prepared)?;
             self.state
                 .lock()
                 .expect("updater state poisoned")
                 .transaction = Some(prepared.clone());
+            save_prepared_update(&self.staging_dir, &prepared)?;
             update_apply::launch_prepared_update(&prepared)?;
             Ok::<(), String>(())
         })();
@@ -439,8 +444,7 @@ impl UpdaterService {
             let mut state = self.state.lock().expect("updater state poisoned");
             state.status = "failed";
             state.message = format!("Update preparation failed; OpenNOW remains open: {error}");
-            state.transaction = None;
-            let _ = fs::remove_file(self.staging_dir.join("active-apply.json"));
+            clear_finished_transaction(&mut state, &self.staging_dir);
             return Err(error);
         }
         Ok(self.state())
@@ -530,16 +534,21 @@ impl UpdaterService {
     }
 }
 
+/// The Windows file has the same name in every release, so only the version tells them apart.
+fn needs_download(state: &State) -> bool {
+    state.available.as_ref().is_some_and(|available| {
+        state
+            .downloaded
+            .as_ref()
+            .is_none_or(|downloaded| downloaded.version != available.version)
+    })
+}
+
 fn state_json(state: &State) -> Value {
     let can_download = matches!(state.status, "available" | "error" | "downloaded")
         && state.available.is_some()
         && embedded_update_key().is_ok()
-        && state.available.as_ref().is_some_and(|available| {
-            state
-                .downloaded
-                .as_ref()
-                .is_none_or(|downloaded| downloaded.asset_name != available.asset.name)
-        });
+        && needs_download(state);
     json!({
         "status": state.status,
         "currentVersion": crate::version::APPLICATION_VERSION,
@@ -738,7 +747,11 @@ fn reconcile_transaction(state: &mut State, staging_dir: &Path) {
 }
 
 fn clear_finished_transaction(state: &mut State, staging_dir: &Path) {
-    state.transaction = None;
+    let directory = state
+        .transaction
+        .take()
+        .and_then(|transaction| transaction.plan_path.parent().map(Path::to_path_buf));
+    update_apply::discard_transactions(directory.into_iter().collect());
     match fs::remove_file(staging_dir.join("active-apply.json")) {
         Ok(()) => (),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
@@ -871,17 +884,20 @@ fn compatible_asset_for_target<'a>(
         _ => return None,
     };
     assets.iter().find(|asset| {
+        let windows_release =
+            asset.name == WINDOWS_ASSET && os == "windows" && architecture == "x86_64";
         let name = asset.name.to_ascii_lowercase();
         let package = name
             .rsplit_once('.')
             .is_some_and(|(_, suffix)| suffix == extension);
         trusted_asset_url(asset)
             && safe_asset_name(&asset.name)
-            && name.contains("qt")
-            && name
-                .split(['-', '_', '.'])
-                .any(|token| os_aliases.contains(&token))
-            && arch_aliases.iter().any(|alias| name.contains(alias))
+            && (windows_release
+                || name.contains("qt")
+                    && name
+                        .split(['-', '_', '.'])
+                        .any(|token| os_aliases.contains(&token))
+                    && arch_aliases.iter().any(|alias| name.contains(alias)))
             && package
             && asset.size > 0
             && asset.size <= MAXIMUM_UPDATE_BYTES
@@ -2003,6 +2019,54 @@ mod tests {
                 compatible_asset_for_target(&wrong_architecture, "macos", architecture, "dmg")
                     .is_none()
             );
+        }
+    }
+
+    #[test]
+    fn the_windows_release_is_found_by_its_fixed_name() {
+        let asset = |name: &str| Asset {
+            name: name.to_owned(),
+            browser_download_url: format!("{RELEASE_ASSET_PREFIX}v1.0.0/{name}"),
+            size: 123,
+        };
+        let assets = [
+            asset("OpenNOW-Qt-1.0.0-Darwin-arm64.dmg"),
+            asset("OpenNOW-Qt-1.0.0-Linux-x64.AppImage"),
+            asset(WINDOWS_ASSET),
+        ];
+        let find = |os, architecture, extension| {
+            compatible_asset_for_target(&assets, os, architecture, extension)
+                .map(|asset| asset.name.as_str())
+        };
+        assert_eq!(find("windows", "x86_64", "exe"), Some(WINDOWS_ASSET));
+        assert_eq!(find("windows", "aarch64", "exe"), None);
+        assert_eq!(find("windows", "x86_64", "zip"), None);
+        assert_eq!(find("linux", "x86_64", "exe"), None);
+    }
+
+    #[test]
+    fn a_newer_release_with_the_same_file_name_replaces_the_download() {
+        let directory = tempfile::tempdir().unwrap();
+        let updater = UpdaterService::new(directory.path()).unwrap();
+        let mut state = updater.state.lock().unwrap();
+        state.available = Some(AvailableUpdate {
+            version: "1.1.0".to_owned(),
+            asset: Asset {
+                name: WINDOWS_ASSET.to_owned(),
+                browser_download_url: String::new(),
+                size: 123,
+            },
+            manifest: manifest("1.1.0", WINDOWS_ASSET),
+        });
+        for (version, needed) in [("1.1.0", false), ("1.0.9", true)] {
+            state.downloaded = Some(DownloadedUpdate {
+                version: version.to_owned(),
+                asset_name: WINDOWS_ASSET.to_owned(),
+                path: PathBuf::new(),
+                size: 123,
+                sha256: String::new(),
+            });
+            assert_eq!(needs_download(&state), needed);
         }
     }
 

@@ -142,8 +142,9 @@ in place. This option is off by default and does not change release signing.
 The updater pins the repository, release-download URL, platform/architecture, asset
 name, manifest signature, declared size, and SHA-256 digest before atomically staging
 anything executable. It re-hashes the staged file immediately before install.
-AppImage replacement keeps a `.previous` rollback copy and restores it if the updated
-image cannot restart; native installers remain responsible for their platform rollback.
+The update is prepared in the system's temporary folder (on Linux `$TMPDIR` or `/var/tmp`, or
+OpenNOW's own `updates` folder if programs cannot run there), which keeps
+the previous version for rollback and restores it if the updated app cannot restart; native installers remain responsible for their platform rollback.
 Switching between ad-hoc test builds and Developer ID releases on macOS needs a manual
 installation: macOS signing identities intentionally differ. Do not relax those checks to turn that
 migration into a silent update.

@@ -84,7 +84,7 @@ below. Problems that also happen in upstream builds are best reported upstream.
 
 ## Get OpenNOW
 
-Look for packages starting with `OpenNOW-Qt-` in
+Get `OpenNOW.exe` for Windows, or the package starting with `OpenNOW-Qt-` for your system, from
 [this fork's Releases](https://github.com/volturine/OpenNOW/releases).
 To try an unreleased build, sign in to GitHub and download the unsigned test packages from a
 successful [`qt-ci` run on `main`](https://github.com/volturine/OpenNOW/actions/workflows/qt-ci.yml?query=branch%3Amain).
@@ -94,7 +94,7 @@ build from source.
 
 | Platform | Qt package | How to run it |
 | --- | --- | --- |
-| Windows x64 | `.exe` | Run it. There is nothing to install or unpack; it keeps the app in `%LOCALAPPDATA%\OpenNOW App`. |
+| Windows x64 | `OpenNOW.exe` | Run it. There is nothing to install or unpack; it keeps the app in `%LOCALAPPDATA%\OpenNOW App`. |
 | Linux x64 | `.AppImage` | Make the file executable, then launch it. |
 | macOS Apple Silicon, macOS 13+ | `.dmg` | Open the DMG and drag OpenNOW into Applications. |
 

@@ -202,7 +202,7 @@ jobs:
           $zip = @(Get-ChildItem build/release-artifacts -Filter *.zip)
           if ($zip.Count -ne 1) { throw "Expected one ZIP" }
           New-OpenNowExecutable -Launcher build/opennow-qt-release/opennow-launcher.exe `
-            -Zip $zip[0].FullName -OutputFile ([IO.Path]::ChangeExtension($zip[0].FullName, ".exe"))
+            -Zip $zip[0].FullName -OutputFile (Join-Path $zip[0].DirectoryName "OpenNOW.exe")
 
       - name: Authenticode-sign the single executable
         if: inputs.windows_signing_mode == 'authenticode'
@@ -482,8 +482,8 @@ jobs:
             echo "Candidate contains a symbolic link" >&2
             exit 1
           fi
-          expected=$(printf "OpenNOW-Qt-$RELEASE_VERSION-%s\n" \
-            Darwin-arm64.dmg Linux-x64.AppImage Windows-x64.exe)
+          expected=$(printf '%s\n' "OpenNOW-Qt-$RELEASE_VERSION-Darwin-arm64.dmg" \
+            "OpenNOW-Qt-$RELEASE_VERSION-Linux-x64.AppImage" OpenNOW.exe)
           actual=$(find candidate -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort)
           [[ "$actual" == "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ]]
 

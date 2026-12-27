@@ -28,8 +28,8 @@ class CandidatePromotionTest(unittest.TestCase):
         packages = self.source / "packages"
         packages.mkdir(parents=True)
         self.commit = "a" * 40
-        names = [f"OpenNOW-Qt-{self.version}-{package}" for package in (
-            "Darwin-arm64.dmg", "Linux-x64.AppImage", "Windows-x64.exe")]
+        names = [f"OpenNOW-Qt-{self.version}-Darwin-arm64.dmg",
+                 f"OpenNOW-Qt-{self.version}-Linux-x64.AppImage", "OpenNOW.exe"]
         for name in names:
             (packages / name).write_bytes(name.encode())
         (packages / "SHA256SUMS").write_text("".join(
@@ -63,8 +63,7 @@ class CandidatePromotionTest(unittest.TestCase):
 
     def test_publishes_exactly_the_three_signed_packages_and_puts_their_manifests_in_the_notes(self):
         notes = self.promote()
-        names = [f"OpenNOW-Qt-1.2.3-{package}" for package in (
-            "Darwin-arm64.dmg", "Linux-x64.AppImage", "Windows-x64.exe")]
+        names = ["OpenNOW-Qt-1.2.3-Darwin-arm64.dmg", "OpenNOW-Qt-1.2.3-Linux-x64.AppImage", "OpenNOW.exe"]
         self.assertEqual(sorted(path.name for path in self.destination.iterdir()), names)
         start, end = "<!-- opennow-update-manifests\n", "\n-->\n"
         self.assertTrue(notes.startswith(start) and notes.endswith(end))
@@ -82,9 +81,8 @@ class CandidatePromotionTest(unittest.TestCase):
         packages = self.source / "packages"
         (packages / "SHA256SUMS").unlink()
         for path in packages.iterdir():
-            platform, arch = path.name.split(f"OpenNOW-Qt-{self.version}-", 1)[1].split("-", 1)
-            arch = arch.split(".", 1)[0].split("-", 1)[0]
-            group = self.source / f"{platform}-{arch}"
+            group = self.source / next(platform for platform, extension in (
+                ("macos", ".dmg"), ("linux", ".AppImage"), ("windows", ".exe")) if extension in path.name)
             group.mkdir(exist_ok=True)
             path.rename(group / path.name)
         packages.rmdir()
@@ -153,9 +151,9 @@ class CandidatePromotionTest(unittest.TestCase):
                 path.unlink()
 
     def test_requires_the_mac_and_windows_packages_and_signed_manifests(self):
-        for package in ("Darwin-arm64.dmg", "Windows-x64.exe"):
+        for package in (f"OpenNOW-Qt-{self.version}-Darwin-arm64.dmg", "OpenNOW.exe"):
             for suffix in ("", ".manifest.json"):
-                name = f"OpenNOW-Qt-{self.version}-{package}{suffix}"
+                name = package + suffix
                 with self.subTest(name=name):
                     path = self.source / "packages" / name
                     content = path.read_bytes()
@@ -167,7 +165,7 @@ class CandidatePromotionTest(unittest.TestCase):
 
     def test_rejects_the_manifest_of_another_package(self):
         packages = self.source / "packages"
-        target = packages / f"OpenNOW-Qt-{self.version}-Windows-x64.exe.manifest.json"
+        target = packages / "OpenNOW.exe.manifest.json"
         source = packages / f"OpenNOW-Qt-{self.version}-Darwin-arm64.dmg.manifest.json"
         target.write_bytes(source.read_bytes())
         self.rehash()

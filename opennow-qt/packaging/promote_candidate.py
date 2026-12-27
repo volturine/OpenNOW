@@ -9,7 +9,10 @@ from nightly_release import BASE_VERSION
 from update_signing import digest, verify_manifests
 
 
-PACKAGES = ("Darwin-arm64.dmg", "Linux-x64.AppImage", "Windows-x64.exe")
+def release_packages(version):
+    # The app keeps its file name when it updates itself, so the Windows file names no version.
+    return {f"OpenNOW-Qt-{version}-Darwin-arm64.dmg", f"OpenNOW-Qt-{version}-Linux-x64.AppImage",
+            "OpenNOW.exe"}
 
 
 def assemble(source, destination, version, commit, public_key):
@@ -19,7 +22,7 @@ def assemble(source, destination, version, commit, public_key):
     """
     if not re.fullmatch(BASE_VERSION, version) or not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError("Expected a release version and an immutable source commit")
-    assets = {f"OpenNOW-Qt-{version}-{package}" for package in PACKAGES}
+    assets = release_packages(version)
     expected = assets | {name + ".manifest.json" for name in assets}
     files = {}
     paths = {}
