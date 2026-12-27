@@ -1394,6 +1394,8 @@ ApplicationWindow {
         }
     }
 
+    FavoriteChangeNotice { parent: Overlay.overlay }
+
     UpdateFailureDialog {
         parent: Overlay.overlay
         anchors.centerIn: parent

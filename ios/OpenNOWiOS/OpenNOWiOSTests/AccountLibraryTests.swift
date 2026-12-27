@@ -160,6 +160,23 @@ final class AccountLibraryTests: XCTestCase {
         XCTAssertEqual(account.changes.count, 2)
     }
 
+    func testAHandAddedPinWithACatalogIDMovesToo() async throws {
+        let account = Account()
+        let store = makeStore(account, pins: ["added:STEAM:1", "added:STEAM:2"], favoritesAccount: "")
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(games[0])) as? [String: Any])
+        json["id"] = "added:STEAM:1"
+        json["uuid"] = "catalog-id"
+        let added = try JSONDecoder().decode(CloudGame.self, from: JSONSerialization.data(withJSONObject: json))
+        store.addImportedGame(added)
+        defer { store.removeImportedGame(added) }
+        store.debugReadFavoriteFlags(games)
+        store.refreshFavorites()
+        await settle(store)
+        XCTAssertEqual(account.changes, [.addFavorite(appID: "catalog-id")])
+        XCTAssertEqual(store.settings.favoriteGameIds, ["catalog-id", "added:STEAM:2"])
+        XCTAssertTrue(store.isFavorite(added))
+    }
+
     func testAPinIsKeptWithoutAnAnswerAndDroppedWhenRefused() async {
         let account = Account()
         account.failure = URLError(.timedOut)

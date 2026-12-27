@@ -93,13 +93,15 @@ QtObject {
     }
     function verifyFavorites(owner) {
         const target = ShellStore.selectedGame
+        const ownershipMessage = owner.mutationMessage
         ShellStore.toggleFavorite(target)
         const add = request(owner.favoriteWriteRequestId)
         check(add.method === "catalog.favorites.add" && add.params.appId === "fixture-parent"
             && add.params.scope.generation === 42, "favorite was not sent to the account by its game ID")
         check(ShellStore.isFavorite(target) && !ShellStore.cloudMutationBusy, "favorite waited for the account or blocked Play")
         client.requestFailed(add.id, "network_error", "The response was lost")
-        check(!ShellStore.isFavorite(target) && owner.mutationState === "unconfirmed", "a favorite that failed was kept or failed silently")
+        check(!ShellStore.isFavorite(target) && ShellStore.favoriteChangeError !== "" && owner.mutationMessage === ownershipMessage,
+            "a favorite that failed was kept, failed silently or replaced an ownership message")
         check(count("catalog.favorites.add") === 1, "a failed favorite was sent again")
 
         // Quick changes to one game leave only the last one waiting.
@@ -181,6 +183,14 @@ QtObject {
         client.responseReceived(owner.favoritesRequestId, {games:[],sections:[],scope:owner.authScope})
         check(favorites() === '["pin-c"]' && ShellStore.settings.favoritesAccount === "moving:fixture-provider:fixture-user" && owner.favoriteWrites.length === 0,
             "a Home pin was lost to a server error or retried in a loop")
+        check([{code:"graphql_error",graphql:[{code:"BAD_USER_INPUT"}]}, {code:"upstream_error",httpStatus:404}].every(owner.favoriteRefused)
+            && ![{code:"graphql_error",graphql:[{code:"UNAUTHENTICATED"}]}, {code:"graphql_error",graphql:[{code:null}]},
+                {code:"http_unauthorized",httpStatus:401}].some(owner.favoriteRefused), "a refusal was mistaken for a passing failure or the reverse")
+        owner.resetCloudActions()
+        answerFavorites(owner, [])
+        client.responseReceived(owner.favoriteWriteRequestId, {appId:"pin-c",variantId:"",scope:owner.authScope,outcome:"unconfirmed",
+            error:{code:"graphql_error",httpStatus:200,graphql:[{code:"BAD_USER_INPUT"}]}, game:favoriteGame("pin-c", false)})
+        check(favorites() === "[]" && ShellStore.settings.favoritesAccount === "fixture-provider:fixture-user", "a Home pin NVIDIA refused was kept")
 
         // Another account never shows this one's favorites.
         owner.resetCloudActions()

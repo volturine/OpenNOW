@@ -73,6 +73,8 @@ QtObject {
     property var favoriteExtras: []
     property bool favoritePinsMoving: false
     property bool favoritePinsFailed: false
+    // Why the last changed favourite was put back.
+    property string favoriteChangeError: ""
     onFavoritesAccountChanged: Qt.callLater(syncFavorites)
     signal launchContextInvalidated()
     onSelectedIdentityChanged: {
@@ -160,6 +162,7 @@ QtObject {
         favoritesKnown = false
         favoritePinsMoving = false
         favoritePinsFailed = false
+        favoriteChangeError = ""
         mutationTarget = null
         mutationState = "idle"
         mutationMessage = ""
@@ -236,7 +239,7 @@ QtObject {
                 root.syncFavorites()
             } else if (id !== "" && id === root.favoriteWriteRequestId) {
                 const answered = root.acceptsScope(result.scope) && result.appId === root.favoriteWrites[0].id
-                root.finishFavoriteWrite(answered && result.game || null, String((result.error || {}).code || ""), "")
+                root.finishFavoriteWrite(answered && result.game || null, result.error || {}, "")
             } else if (id !== "" && id === root.mutationRequestId) {
                 root.mutationRequestId = ""
                 const target = root.mutationTarget
@@ -262,7 +265,7 @@ QtObject {
                 root.favoritesState = "error"
                 root.favoritesError = message
             } else if (id !== "" && id === root.favoriteWriteRequestId) {
-                root.finishFavoriteWrite(null, code, message)
+                root.finishFavoriteWrite(null, {code: code}, message)
             } else if (id !== "" && id === root.mutationRequestId) {
                 root.mutationRequestId = ""
                 root.mutationTarget = null
@@ -889,10 +892,7 @@ QtObject {
             accessibilityAnnounced(qsTr("Sign in to change favourites"))
             return
         }
-        if (mutationState === "unconfirmed") {
-            mutationState = "idle"
-            mutationMessage = ""
-        }
+        favoriteChangeError = ""
         const favorited = !favoriteGameIdSet.has(id)
         const index = favoriteGameIds.indexOf(id)
         const ids = favoriteGameIds.filter(item => item !== id)
@@ -930,10 +930,27 @@ QtObject {
         favoriteWriteRequestId = coreClient.request(write.favorited ? "catalog.favorites.add" : "catalog.favorites.remove",
             {appId: write.id, scope: authScope}, 60000)
         if (favoriteWriteRequestId === "")
-            finishFavoriteWrite(null, "", qsTr("The OpenNOW core is not ready"))
+            finishFavoriteWrite(null, {}, qsTr("The OpenNOW core is not ready"))
     }
 
-    function finishFavoriteWrite(game, code, message) {
+    // NVIDIA said no to this game itself. An expired sign-in or a fault on its side may pass.
+    function favoriteRefused(error) {
+        switch (error.code) {
+        case "catalog_game_not_found":
+        case "mutation_identity_mismatch":
+            return true
+        case "upstream_error":
+            return [400, 404, 422].includes(error.httpStatus)
+        case "graphql_error": {
+            const errors = error.graphql || []
+            return errors.length > 0 && errors.every(item => item.code
+                && !/INTERNAL|AUTH|TIMEOUT|UNAVAILABLE|RATE|THROTTL/i.test(item.code))
+        }
+        }
+        return false
+    }
+
+    function finishFavoriteWrite(game, error, message) {
         const write = favoriteWrites[0]
         favoriteWrites = favoriteWrites.slice(1)
         favoriteWriteRequestId = ""
@@ -953,7 +970,7 @@ QtObject {
             if (write.pin) {
                 // A pin NVIDIA no longer lists, or refuses, is dropped. Any other failure may pass,
                 // so the pin stays on Home and is offered to the account again next time.
-                if (code === "catalog_game_not_found" || code === "mutation_identity_mismatch")
+                if (favoriteRefused(error))
                     saveFavoriteIds(favoriteGameIds.filter(id => id !== write.id))
                 else
                     favoritePinsFailed = true
@@ -962,9 +979,8 @@ QtObject {
                 if (!write.favorited)
                     ids.splice(write.index < 0 ? ids.length : write.index, 0, write.id)
                 saveFavoriteIds(ids)
-                mutationState = "unconfirmed"
-                mutationMessage = qsTr("The favourite could not be saved.") + (message ? " " + message : "")
-                accessibilityAnnounced(mutationMessage)
+                favoriteChangeError = qsTr("The favourite could not be saved.") + (message ? " " + message : "")
+                accessibilityAnnounced(favoriteChangeError)
             }
         }
         if (favoriteWrites.length > 0) {

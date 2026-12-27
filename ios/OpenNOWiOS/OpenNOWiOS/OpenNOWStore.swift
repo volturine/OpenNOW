@@ -10589,6 +10589,10 @@ final class OpenNOWStore: ObservableObject {
     private func syncFavorites() {
         guard accountFavorites.listed != nil, authSession != nil else { return }
         claimFavorites()
+        // Earlier versions named a hand-added game by its launch ID even when NVIDIA's ID was known.
+        settings.favoriteGameIds = AccountFavorites.normalizedIDs(settings.favoriteGameIds.map { id in
+            importedGames.first { $0.id == id }?.favoriteID ?? id
+        })
         // The catalog says which of the pins already are favourites.
         if settings.favoritesAccount.hasPrefix(AccountFavorites.moving), accountFavorites.flagsKnown,
            !accountFavorites.pinsFailed {

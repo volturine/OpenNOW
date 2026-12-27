@@ -506,6 +506,7 @@ QtObject {
     property alias favoriteGameIds: catalogOwner.favoriteGameIds
     property alias favoriteGames: catalogOwner.favoriteGames
     property alias favoritesError: catalogOwner.favoritesError
+    property alias favoriteChangeError: catalogOwner.favoriteChangeError
     function requestOwnershipConfirmation(action) { catalogOwner.requestOwnershipConfirmation(action) }
     function confirmOwnership() { catalogOwner.confirmOwnership() }
     function selectPreferredVariant() { catalogOwner.selectPreferredVariant() }
