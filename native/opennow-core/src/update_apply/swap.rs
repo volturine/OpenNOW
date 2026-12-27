@@ -78,9 +78,22 @@ pub(super) fn copy_complete(source: &Path, destination: &Path) -> Result<(), Str
 /// The copy is finished before the target is touched, so the target is missing only between two
 /// renames.
 pub(super) fn replace_across_volumes(source: &Path, target: &Path) -> Result<(), String> {
-    let (new, old) = (beside(target, "new"), beside(target, "old"));
-    super::remove_path(&old)?;
+    let new = copy_beside(source, target)?;
+    swap_in(&new, target)
+}
+
+/// Copies an application to the volume of the target, which it leaves alone.
+pub(super) fn copy_beside(source: &Path, target: &Path) -> Result<PathBuf, String> {
+    let new = beside(target, "new");
+    super::remove_path(&new)?;
     copy_complete(source, &new)?;
+    Ok(new)
+}
+
+/// Replaces the target with the copy made beside it.
+pub(super) fn swap_in(new: &Path, target: &Path) -> Result<(), String> {
+    let old = beside(target, "old");
+    super::remove_path(&old)?;
     let replaced = target.exists();
     let result = if replaced {
         rename_synced(target, &old)
@@ -88,14 +101,14 @@ pub(super) fn replace_across_volumes(source: &Path, target: &Path) -> Result<(),
         Ok(())
     }
     .and_then(|_| {
-        rename_synced(&new, target).inspect_err(|_| {
+        rename_synced(new, target).inspect_err(|_| {
             if replaced && !target.exists() {
                 let _ = rename_synced(&old, target);
             }
         })
     });
     if result.is_err() {
-        let _ = super::remove_path(&new);
+        let _ = super::remove_path(new);
         return result;
     }
     // Windows does not delete an executable before its process, here the launcher, has ended.
@@ -118,7 +131,12 @@ fn copy(source: &Path, destination: &Path) -> Result<(), String> {
             source,
             destination,
             &mut bundle::CopyBudget::new(),
-            bundle::CopyPolicy::Bundle,
+            // A Windows folder can hold the user's own files, which keep their permissions.
+            if cfg!(windows) {
+                bundle::CopyPolicy::UserData
+            } else {
+                bundle::CopyPolicy::Bundle
+            },
         );
     }
     super::copy_synced(source, destination)?;
@@ -145,7 +163,9 @@ mod tests {
         let (source, target) = (work.path().join("payload"), root.path().join("OpenNOW.exe"));
         fs::write(&source, "new").unwrap();
         fs::write(&target, "old").unwrap();
-        fs::write(root.path().join(".opennow-update-old"), "interrupted").unwrap();
+        for purpose in ["partial", "new", "old"] {
+            fs::write(beside(&target, purpose), "interrupted").unwrap();
+        }
         replace_across_volumes(&source, &target).unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"new");
         assert_eq!(names(root.path()), ["OpenNOW.exe"]);

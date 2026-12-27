@@ -751,9 +751,16 @@ fn replace_and_restart(
     )?;
     let previous = directory.join("previous");
     let installed = swap::rename_within_volume(&plan.target, &previous).and_then(|same_volume| {
-        if !same_volume {
-            swap::copy_complete(&plan.target, &previous)?;
-        }
+        // Copied first: without a backup, a full disk leaves the application as it is.
+        let new = if same_volume {
+            None
+        } else {
+            let new = swap::copy_beside(payload, &plan.target)?;
+            swap::copy_complete(&plan.target, &previous).inspect_err(|_| {
+                let _ = remove_path(&new);
+            })?;
+            Some(new)
+        };
         write_outcome(
             directory,
             plan,
@@ -762,10 +769,9 @@ fn replace_and_restart(
             None,
             None,
         )?;
-        if same_volume {
-            rename_synced(payload, &plan.target)?;
-        } else {
-            swap::replace_across_volumes(payload, &plan.target)?;
+        match new {
+            None => rename_synced(payload, &plan.target)?,
+            Some(new) => swap::swap_in(&new, &plan.target)?,
         }
         if plan.kind == InstallKind::MacBundle {
             bundle::verify_bundle(&plan.target, &previous)?;

@@ -432,11 +432,11 @@ impl UpdaterService {
                 kind,
                 data_dir: self.data_dir.clone(),
             })?;
-            save_prepared_update(&self.staging_dir, &prepared)?;
             self.state
                 .lock()
                 .expect("updater state poisoned")
                 .transaction = Some(prepared.clone());
+            save_prepared_update(&self.staging_dir, &prepared)?;
             update_apply::launch_prepared_update(&prepared)?;
             Ok::<(), String>(())
         })();
@@ -534,16 +534,21 @@ impl UpdaterService {
     }
 }
 
+/// The Windows file has the same name in every release, so only the version tells them apart.
+fn needs_download(state: &State) -> bool {
+    state.available.as_ref().is_some_and(|available| {
+        state
+            .downloaded
+            .as_ref()
+            .is_none_or(|downloaded| downloaded.version != available.version)
+    })
+}
+
 fn state_json(state: &State) -> Value {
     let can_download = matches!(state.status, "available" | "error" | "downloaded")
         && state.available.is_some()
         && embedded_update_key().is_ok()
-        && state.available.as_ref().is_some_and(|available| {
-            state
-                .downloaded
-                .as_ref()
-                .is_none_or(|downloaded| downloaded.version != available.version)
-        });
+        && needs_download(state);
     json!({
         "status": state.status,
         "currentVersion": crate::version::APPLICATION_VERSION,
@@ -2041,13 +2046,9 @@ mod tests {
 
     #[test]
     fn a_newer_release_with_the_same_file_name_replaces_the_download() {
-        if embedded_update_key().is_err() {
-            return;
-        }
         let directory = tempfile::tempdir().unwrap();
         let updater = UpdaterService::new(directory.path()).unwrap();
         let mut state = updater.state.lock().unwrap();
-        state.status = "downloaded";
         state.available = Some(AvailableUpdate {
             version: "1.1.0".to_owned(),
             asset: Asset {
@@ -2057,7 +2058,7 @@ mod tests {
             },
             manifest: manifest("1.1.0", WINDOWS_ASSET),
         });
-        for (version, can_download) in [("1.1.0", false), ("1.0.9", true)] {
+        for (version, needed) in [("1.1.0", false), ("1.0.9", true)] {
             state.downloaded = Some(DownloadedUpdate {
                 version: version.to_owned(),
                 asset_name: WINDOWS_ASSET.to_owned(),
@@ -2065,7 +2066,7 @@ mod tests {
                 size: 123,
                 sha256: String::new(),
             });
-            assert_eq!(state_json(&state)["canDownload"], can_download);
+            assert_eq!(needs_download(&state), needed);
         }
     }
 
