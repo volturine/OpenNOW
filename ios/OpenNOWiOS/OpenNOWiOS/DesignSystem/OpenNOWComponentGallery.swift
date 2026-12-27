@@ -63,7 +63,7 @@ struct OpenNOWComponentGallery: View {
                     OpenNOWListRow(title: "Move tile", summary: "Pick it up, then use the D-pad to place it",
                                    consoleFocus: .focused) {}
                     OpenNOWListRow(title: "Square tile", accessory: .value("Current size")) {}
-                    OpenNOWListRow(title: "Remove from Home", summary: "Still available in Library") {
+                    OpenNOWListRow(title: "Remove from favourites", summary: "On every device with your account") {
                         sideSheetOpen = false
                     }
                 }
@@ -112,7 +112,7 @@ struct OpenNOWComponentGallery: View {
                 Button("End session…") {}.buttonStyle(.openNowDanger)
             }
             states { _ in
-                Button {} label: { Label("Pin to Home", image: OpenNOWGlyph.star.rawValue) }
+                Button {} label: { Label("Add to favourites", image: OpenNOWGlyph.star.rawValue) }
                     .buttonStyle(.openNowIconCircle)
             }
         }
@@ -129,7 +129,7 @@ struct OpenNOWComponentGallery: View {
                 }
             }
             states { state in
-                OpenNOWChip("Favorites", count: 4, isSelected: false) {}
+                OpenNOWChip("Favourites", count: 4, isSelected: false) {}
             }
         }
     }

@@ -163,8 +163,9 @@ IDs, `operation`, `scope`, `catalogRevision`, nullable refreshed `game`, a visib
 `message`, and sanitized `error.code`, `error.httpStatus`, and `error.graphql`
 code/path details. `reconciliationCode` and `invalidationCode` distinguish read
 or cache-invalidation failures from the mutation outcome.
-Neither ambiguous failures nor HTTP 401 cause mutation replay. Catalog pages are
-invalidated before sending and again after the attempt. Cancellation may prevent
+Neither ambiguous failures nor HTTP 401 cause mutation replay. An ownership mutation
+invalidates catalog pages before sending and again after the attempt; a favorite
+leaves them valid, since shells do not read favorites from saved Store pages. Cancellation may prevent
 delivery of the outcome without preventing an already-sent upstream mutation.
 The shell marks that outcome unconfirmed and refreshes metadata without resending.
 
@@ -175,9 +176,17 @@ panel's 24-item display limit. The response contains `games`, section identity
 and `seeMoreInfo`, `scope`, `catalogRevision`, and `fetchedAt`. `coverage` is
 `unknown` and `complete` is false because the panel does not establish global
 completeness. No pagination or see-more request is invented. A failed read keeps
-the shell's last usable list, and a specific favorite is reconciled through the
-exact app's `library.favorited` value. Existing `favoriteGameIds` remain local
-Home pins; pinning, collections, hiding, and reordering do not upload favorites.
+the shell's last usable list.
+
+Favorites belong to the account. The shell's list is this panel together with the
+Library games whose `favorited` value was true but which the panel left out. `favoriteGameIds` is the device's
+copy of that list in Home order, and `favoritesAccount` names the account it came
+from as `providerIdpId:userId`; another account does not show it. The order, tile
+sizes, collections, and hidden games stay on the device. An empty `favoritesAccount`
+marks Home pins from versions that kept them on the device: the first account that
+signs in claims them (`moving:` and its name) and receives them through
+`catalog.favorites.add`, one at a time. A pin the account refuses is dropped; after
+any other failure the pins stay and are offered again in the next session.
 
 ## Messages
 

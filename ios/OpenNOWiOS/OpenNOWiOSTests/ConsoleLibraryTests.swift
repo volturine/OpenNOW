@@ -96,9 +96,9 @@ final class ConsoleLibraryTests: XCTestCase {
         }
         XCTAssertEqual(hints(.library, .game(pinned: false)).left, [OpenNOWHint(.view, "Search")])
         XCTAssertEqual(hints(.library, .game(pinned: false)).right,
-                       [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Details")])
+                       [OpenNOWHint(.y, "Add to favourites"), OpenNOWHint(.a, "Details")])
         XCTAssertEqual(hints(.library, .game(pinned: true)).right,
-                       [OpenNOWHint(.y, "Remove from Home"), OpenNOWHint(.a, "Details")])
+                       [OpenNOWHint(.y, "Remove from favourites"), OpenNOWHint(.a, "Details")])
         XCTAssertEqual(hints(.library, .none).right, [], "no game, no Y or A")
         XCTAssertEqual(hints(.library, .searching).right, [OpenNOWHint(.a, "Done")])
         XCTAssertEqual(hints(.store, .game(pinned: false)).left, [OpenNOWHint(.b, "Back")])

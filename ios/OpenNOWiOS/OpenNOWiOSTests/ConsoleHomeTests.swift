@@ -118,8 +118,8 @@ final class ConsoleHomeTests: XCTestCase {
         XCTAssertEqual(decoded.homeTileSizes, store.settings.homeTileSizes)
         XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).homeTileSizes, [:])
 
-        // Remove from Home, here or through the touch pin, forgets the size, as desktop does.
-        store.removeFromHome(game)
+        // Removing it from favourites, here or anywhere, forgets the size, as desktop does.
+        store.toggleFavorite(game)
         XCTAssertFalse(store.settings.favoriteGameIds.contains(game.id))
         XCTAssertNil(store.settings.homeTileSizes[catalogStableGameKey(game)])
         let other = OpenNOWStore.debugStorePreviewGames[1]

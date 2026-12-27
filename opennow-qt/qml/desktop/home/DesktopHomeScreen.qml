@@ -38,7 +38,7 @@ FocusScope {
     readonly property var jumpGames: root.games.filter(game => Boolean(game.lastPlayed))
         .sort((left, right) => String(right.lastPlayed).localeCompare(String(left.lastPlayed)))
         .slice(0, root.homeTileCount)
-    readonly property var favoriteGames: root.games.filter(game => ShellStore.isFavorite(game))
+    readonly property var favoriteGames: ShellStore.favoriteGames.filter(game => !ShellStore.isHidden(game))
         .slice(0, root.homeTileCount)
     readonly property var libraryGames: {
         const shown = new Set(root.jumpGames.concat(root.favoriteGames).map(game => ShellStore.gameIdentity(game)))

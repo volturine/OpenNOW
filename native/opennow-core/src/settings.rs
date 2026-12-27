@@ -1244,6 +1244,7 @@ fn normalize_bounded_strings(values: &mut Map<String, Value>) {
     for (key, maximum) in [
         ("region", 256_usize),
         ("regionProviderIdpId", 256_usize),
+        ("favoritesAccount", 512),
         ("sessionProxyUrl", 2_048),
         ("nativeStreamerExecutablePath", 2_048),
         ("microphoneDeviceId", 512),
@@ -1660,7 +1661,7 @@ fn defaults() -> Map<String, Value> {
         "desktopRailCollapsed":true, "desktopSidebarHover":true, "desktopBackground":"art",
         "desktopBackgroundImage":"", "desktopBackgroundOpacity":30,
         "switchToConsoleOnPad":false, "leaveConsoleOnPointer":true,
-        "autoFullScreen":true, "favoriteGameIds":[], "hiddenGameIds":[], "hdrNoticeShownGameIds":[], "gameCollections":[], "homeTileSizes":{}, "gameStreamOverrides":{}, "sessionCounterEnabled":false,
+        "autoFullScreen":true, "favoriteGameIds":[], "favoritesAccount":"", "hiddenGameIds":[], "hdrNoticeShownGameIds":[], "gameCollections":[], "homeTileSizes":{}, "gameStreamOverrides":{}, "sessionCounterEnabled":false,
         "showSessionReport":true, "showSessionTimeRemainingInStatsOverlay":false,
         "sessionClockShowEveryMinutes":60, "sessionClockShowDurationSeconds":30,
         "windowX":null, "windowY":null, "windowWidth":1400, "windowHeight":900, "keyboardLayout":"en-US",

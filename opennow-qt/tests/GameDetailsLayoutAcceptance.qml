@@ -248,12 +248,12 @@ OwnershipAcceptance {
             check(!modal.streamSettingsOpen && !find(modal, "gameStreamSettings"),
                 "the game's stream settings start open")
             const favorite = find(modal, "gameDetailsFavorite")
-            check(favorite.themedGlyph === "star" && favorite.Accessible.name === "Add to GeForce NOW favorites",
+            check(favorite.themedGlyph === "star" && favorite.Accessible.name === "Add to favourites",
                 "a game that is not a favorite shows a filled star")
-            modal.game = Object.assign({}, modal.game, {favorited: true})
+            ShellStore.applySetting("favoriteGameIds", [ShellStore.gameIdentity(modal.game)])
             check(favorite.themedGlyph === "starFilled" && Qt.colorEqual(favorite.glyphInk, Theme.accentColor("amber"))
-                && favorite.Accessible.name === "Remove from GeForce NOW favorites", "a favorite does not show a filled, tinted star")
-            modal.game = Qt.binding(function() { return ShellStore.selectedGame })
+                && favorite.Accessible.name === "Remove from favourites", "a favorite does not show a filled, tinted star")
+            ShellStore.applySetting("favoriteGameIds", [])
             check(favorite.themedGlyph === "star", "the star kept the favorite fill")
             check(!find(modal, "gameDetailsStreamSettingsMarker").visible, "a game without overrides is marked custom")
             find(modal, "gameDetailsStreamSettings").clicked()

@@ -335,7 +335,7 @@ TestCase {
         tryCompare(screen, "currentIndex", 2)
         ShellStore.setHomeTileSize({id: "alpha"}, "wide")
         tryVerify(() => screen.activeFocus && screen.selectedGame.id === "charlie")
-        ShellStore.removeFromHome({id: "charlie"})
+        ShellStore.toggleFavorite({id: "charlie"})
         tryVerify(() => screen.activeFocus && screen.selectedGame !== null)
         compare(host.leakedKeys.length, 0)
     }

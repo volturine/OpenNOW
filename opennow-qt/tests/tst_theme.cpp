@@ -14,7 +14,6 @@ public:
 
     Q_INVOKABLE QString artworkUrl(const QString &source) const { return source; }
     Q_INVOKABLE bool isFavorite(const QVariant &) const { return false; }
-    Q_INVOKABLE bool isCloudFavorite(const QVariant &) const { return false; }
     Q_INVOKABLE bool gameLockedByMembership(const QVariant &) const { return false; }
     Q_INVOKABLE QString selectedGameActionLabel() const { return QStringLiteral("Play"); }
     Q_INVOKABLE QVariantMap effectiveStreamSettings(const QVariant &) const { return value("settings").toMap(); }

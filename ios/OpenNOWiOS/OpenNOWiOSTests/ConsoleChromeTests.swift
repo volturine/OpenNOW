@@ -67,7 +67,7 @@ final class ConsoleChromeTests: XCTestCase {
         XCTAssertEqual(ConsoleShellView.hints(for: .library, controllerConnected: true).left, [OpenNOWHint(.view, "Search")])
         XCTAssertEqual(ConsoleShellView.hints(for: .store, controllerConnected: true).right, [OpenNOWHint(.a, "Details")])
         XCTAssertEqual(ConsoleShellView.hints(for: .details, controllerConnected: true).right,
-                       [OpenNOWHint(.y, "Pin to Home"), OpenNOWHint(.a, "Play")])
+                       [OpenNOWHint(.y, "Add to favourites"), OpenNOWHint(.a, "Play")])
     }
 
     func testGlyphsFallBackToBundledKenneyPrompts() {

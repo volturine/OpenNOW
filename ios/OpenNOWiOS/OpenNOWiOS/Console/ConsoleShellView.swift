@@ -110,24 +110,24 @@ enum ConsolePage: String, CaseIterable, Identifiable {
         }
     }
 
-    /// Library's hints (`LibraryScreen.qml:563-566`): View Search, then Y Pin to Home or Remove
+    /// Library's hints (`LibraryScreen.qml:563-566`): View Search, then Y Add to favourites or Remove
     /// from Home and A Details while there is a game. X also opens details, without a hint, as on
     /// desktop. While the search field takes text, A ends the search.
     static func libraryHints(_ state: ConsoleGridHintState) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
         let search = [OpenNOWHint(.view, "Search")]
         switch state {
         case .game(let pinned):
-            return (search, [OpenNOWHint(.y, pinned ? "Remove from Home" : "Pin to Home"), OpenNOWHint(.a, "Details")])
+            return (search, [OpenNOWHint(.y, pinned ? "Remove from favourites" : "Add to favourites"), OpenNOWHint(.a, "Details")])
         case .none, .error: return (search, [])
         case .searching: return ([], [OpenNOWHint(.a, "Done")])
         }
     }
 
     /// Details' hints (`GameDetailScreen.qml:592-593`): B Back and X Stream settings, then Y Pin
-    /// to Home or Remove from Home and A Play, while Play can start. Menu (Library options) has no
+    /// to Home or Remove from favourites and A Play, while Play can start. Menu (Library options) has no
     /// hint, as on desktop.
     static func detailsHints(pinned: Bool, canPlay: Bool) -> (left: [OpenNOWHint], right: [OpenNOWHint]) {
-        let pin = OpenNOWHint(.y, pinned ? "Remove from Home" : "Pin to Home")
+        let pin = OpenNOWHint(.y, pinned ? "Remove from favourites" : "Add to favourites")
         return ([OpenNOWHint(.b, "Back"), OpenNOWHint(.x, String(localized: "Stream settings"))],
                 canPlay ? [pin, OpenNOWHint(.a, "Play")] : [pin])
     }

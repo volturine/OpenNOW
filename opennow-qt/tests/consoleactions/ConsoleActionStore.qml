@@ -23,8 +23,9 @@ QtObject {
     property string cloudMutationState: "idle"
     property string cloudMutationMessage: ""
     property var ownershipConfirmation: null
-    property var remoteFavorites: []
-    property string remoteFavoritesError: ""
+    readonly property var favoriteGameIds: settings.favoriteGameIds
+    readonly property var favoriteGames: favoriteGameIds.map(id => catalogGames.find(game => game.id === id)).filter(Boolean)
+    property string favoritesError: ""
     property var focusIndexes: ({})
     property var storeGames: []
     property string storeState: "ready"
@@ -36,13 +37,11 @@ QtObject {
     signal storeSessionReset()
     function selectedGameActionLabel() { return "Play" }
     function activateSelectedGame() { launchSelectedGame() }
-    function isCloudFavorite(game) { return false }
-    function toggleCloudFavorite(game) {}
     function requestOwnershipConfirmation(action) {}
     function confirmOwnership() {}
     function selectPreferredVariant() {}
     function refreshSelectedMetadata() {}
-    function refreshCloudFavorites() {}
+    function refreshFavorites() {}
 
     function focusIndex(route) { return focusIndexes[route] || 0 }
     function rememberFocus(route, index) { focusIndexes = Object.assign({}, focusIndexes, {[route]: index}) }
@@ -72,9 +71,6 @@ QtObject {
         settings = Object.assign({}, settings, {homeTileSizes: sizes})
     }
     function setHomeOrder(ids) { settings = Object.assign({}, settings, {favoriteGameIds: ids}) }
-    function removeFromHome(game) {
-        settings = Object.assign({}, settings, {favoriteGameIds: settings.favoriteGameIds.filter(id => id !== gameIdentity(game))})
-    }
     function openGame(game) { selectedGame = game; detailsCount++ }
     function launchSelectedGame() { launchCount++ }
 }

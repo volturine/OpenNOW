@@ -410,7 +410,7 @@ QtObject {
         owner.acceptSettings({settings:Object.assign({}, saved, {favoriteGameIds:[], hiddenGameIds:[],
             homeTileSizes:{}, reducedMotion:false}), keyboardLayouts:owner.keyboardLayouts})
         for (const game of [{id:"rapid-a"}, {id:"rapid-b"}]) {
-            catalog.addToHome(game)
+            catalog.saveFavoriteIds(catalog.favoriteGameIds.concat([game.id]))
             catalog.toggleHidden(game)
             catalog.setHomeTileSize(game, "wide")
         }

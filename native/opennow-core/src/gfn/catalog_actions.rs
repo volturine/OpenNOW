@@ -507,7 +507,16 @@ impl GfnService {
             .as_deref()
             .unwrap_or(&current.tokens.access_token);
         self.check_scope(&session, generation)?;
-        self.invalidate_catalog()?;
+        // Shells read favorites from their own list and from uncached Library pages, so a favorite
+        // leaves the saved Store pages and a running Library traversal valid.
+        let invalidate = || {
+            if mutation.favorite() {
+                Ok(())
+            } else {
+                self.invalidate_catalog()
+            }
+        };
+        invalidate()?;
         let sent = self.store_cache.requests.send(
             client
                 .post(&self.endpoints.graphql)
@@ -570,7 +579,7 @@ impl GfnService {
             }
             Err(error) => Some(error.code),
         };
-        let invalidation = self.invalidate_catalog();
+        let invalidation = invalidate();
         self.check_scope(&session, generation)?;
         let fresh = self.catalog_game(&json!({"appId":app_id}), settings);
         self.check_scope(&session, generation)?;

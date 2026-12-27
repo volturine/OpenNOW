@@ -349,7 +349,10 @@ fn every_mutation_uses_exact_wire_identity_and_fresh_reconciliation() {
             .unwrap();
         assert_eq!(result["outcome"], "acknowledged");
         assert_eq!(result["reconciliation"], "confirmed");
-        assert_eq!(result["catalogRevision"], 2);
+        assert_eq!(
+            result["catalogRevision"],
+            if mutation.favorite() { 0 } else { 2 }
+        );
         worker.join().unwrap();
         std::fs::remove_dir_all(path).unwrap();
     }

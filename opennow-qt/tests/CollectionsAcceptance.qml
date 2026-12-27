@@ -136,11 +136,11 @@ QtObject {
         check(screen.contextGame.id === "row-5", "a library update changed the game behind an open menu")
         screen.closeContext()
 
-        const label = screen.filters[1].label
-        ShellStore.applySetting("appLanguage", "es")
-        check(screen.filters[1].label !== label, "filter labels ignored the language")
+        const label = screen.filters[4].label
+        ShellStore.applySetting("appLanguage", "ko")
+        check(screen.filters[4].label !== label, "filter labels ignored the language")
         ShellStore.applySetting("appLanguage", "system")
-        check(screen.filters[1].label === label, "filter labels kept the old language")
+        check(screen.filters[4].label === label, "filter labels kept the old language")
         ShellStore.applySetting("favoriteGameIds", [])
     }
 

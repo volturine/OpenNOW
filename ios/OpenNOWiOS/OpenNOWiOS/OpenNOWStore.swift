@@ -155,6 +155,19 @@ struct CloudGame: Identifiable, Codable, Equatable, Sendable {
     let catalogSectionTitle: String?
     let contentRatings: [String]?
     var screenshotUrls: [String]? = nil
+    /// What the account said when this copy was fetched. Merged and cached copies leave it out.
+    var favorited: Bool? = nil
+
+    /// The game's name in the account's favourites: NVIDIA's ID for it, the same on every device.
+    var favoriteID: String {
+        accountID ?? id
+    }
+
+    /// NVIDIA's ID for the game. A game added by its launch ID alone has none.
+    var accountID: String? {
+        guard let uuid = uuid?.trimmingCharacters(in: .whitespacesAndNewlines), !uuid.isEmpty else { return nil }
+        return uuid
+    }
 
     var lastPlayedDate: String? {
         launchOptions.compactMap { option -> String? in
@@ -212,6 +225,7 @@ struct CloudGame: Identifiable, Codable, Equatable, Sendable {
                 if preservingLibraryStatus {
                     merged.libraryStatus = option.libraryStatus ?? previous.libraryStatus
                 }
+                merged.librarySelected = option.librarySelected ?? previous.librarySelected
                 merged.lastPlayedDate = option.lastPlayedDate ?? previous.lastPlayedDate
                 merged.storeURL = option.storeURL ?? previous.storeURL
                 return merged
@@ -323,12 +337,18 @@ final class CatalogPresentation {
     )
 
     private(set) lazy var favoriteGamesByID = Dictionary(
-        (allGames + libraryGames + importedGames).map { ($0.id, $0) },
+        (allGames + libraryGames + importedGames).map { ($0.favoriteID, $0) },
         uniquingKeysWith: { _, last in last }
     )
 
     private(set) lazy var homeFavoriteGamesByID = Dictionary(
-        (allGames + libraryGames).map { ($0.id, $0) },
+        (allGames + libraryGames).map { ($0.favoriteID, $0) },
+        uniquingKeysWith: { first, _ in first }
+    )
+
+    /// The newest copy of each game by `catalogStableGameKey`, for screens holding an older one.
+    private(set) lazy var gamesByKey = Dictionary(
+        (libraryGames + allGames).map { (catalogStableGameKey($0), $0) },
         uniquingKeysWith: { first, _ in first }
     )
 
@@ -626,6 +646,8 @@ struct GameLaunchOption: Identifiable, Codable, Equatable, Sendable {
     let supportedControls: [String]?
     var featureLabels: [String]? = nil
     var libraryStatus: String? = nil
+    /// The store version the account plays, chosen on any device.
+    var librarySelected: Bool? = nil
     var lastPlayedDate: String? = nil
     var storeURL: String? = nil
 
@@ -1385,11 +1407,17 @@ struct AppSettings: Codable, Equatable {
     var fortnitePrefersNativeTouch: Bool
     var touchControlLayouts: [String: TouchControlLayout]
     var streamerPreferences: StreamerPreferences
+    /// This device's copy of the account's favourites, in Home order, by `CloudGame.favoriteID`.
     var favoriteGameIds: [String]
+    /// The account `favoriteGameIds` came from. Empty for games pinned to Home before favourites
+    /// were the account's own. The first account claims them, as `AccountFavorites.moving` and its
+    /// name until they are all added to it.
+    var favoritesAccount = ""
     /// Console Home's tile sizes (§1.4, desktop `homeTileSizes`): "square" or "wide" by
     /// `catalogStableGameKey`. A game without an entry is square.
     var homeTileSizes: [String: String] = [:]
     var dismissedContinuePlaying: [String: String] = [:]
+    /// Launchers chosen before the account's own choice was used, until they are moved to it.
     var defaultGameVariantIds: [String: String] = [:]
     /// Stream settings that apply to one game only, by `catalogStableGameKey`
     /// (`applyingGameStreamOverride(forGameKey:)`).
@@ -1442,7 +1470,7 @@ struct AppSettings: Codable, Equatable {
     // Catalog presentation
     /// On for new installs; an install that already stored a choice keeps it.
     var showCardTitles: Bool = true
-    /// "Pinned badge": a yellow star on posters of games pinned to Home. Off by default.
+    /// "Favourite badge": a yellow star on posters of games pinned to Home. Off by default.
     var showFavoriteIconOnGameCards: Bool = false
 
     // Stream HUD
@@ -1556,6 +1584,7 @@ struct AppSettings: Codable, Equatable {
         case touchControlLayouts
         case streamerPreferences
         case favoriteGameIds
+        case favoritesAccount
         case homeTileSizes
         case dismissedContinuePlaying
         case defaultGameVariantIds
@@ -1705,7 +1734,9 @@ struct AppSettings: Codable, Equatable {
             ?? TouchControlLayout.defaultProfiles
         streamerPreferences = try container.decodeIfPresent(StreamerPreferences.self, forKey: .streamerPreferences)
             ?? .default
-        favoriteGameIds = try container.decodeIfPresent([String].self, forKey: .favoriteGameIds) ?? []
+        favoriteGameIds = AccountFavorites.normalizedIDs(
+            try container.decodeIfPresent([String].self, forKey: .favoriteGameIds) ?? [])
+        favoritesAccount = (try? container.decodeIfPresent(String.self, forKey: .favoritesAccount)) ?? ""
         homeTileSizes = (try? container.decodeIfPresent([String: String].self, forKey: .homeTileSizes)) ?? [:]
         dismissedContinuePlaying = try container.decodeIfPresent([String: String].self, forKey: .dismissedContinuePlaying) ?? [:]
         defaultGameVariantIds = try container.decodeIfPresent([String: String].self, forKey: .defaultGameVariantIds) ?? [:]
@@ -3140,6 +3171,200 @@ enum SessionControlRouting {
     }
 }
 
+/// One change to what the GeForce NOW account keeps about a game.
+enum AccountLibraryChange: Equatable, Sendable {
+    case addFavorite(appID: String)
+    case removeFavorite(appID: String)
+    case addOwned(appID: String, variantID: String)
+    case removeOwned(appID: String, variantID: String)
+    case selectOwned(appID: String, variantID: String)
+
+    var appID: String {
+        switch self {
+        case .addFavorite(let appID), .removeFavorite(let appID), .addOwned(let appID, _),
+             .removeOwned(let appID, _), .selectOwned(let appID, _): return appID
+        }
+    }
+
+    private var mutation: (root: String, variable: String, argument: String, id: String) {
+        switch self {
+        case .addFavorite(let id): return ("addFavoriteApp", "appId", "appId", id)
+        case .removeFavorite(let id): return ("removeFavoriteApp", "appId", "appId", id)
+        case .addOwned(_, let id): return ("addOwnedVariant", "cmsId", "variantId", id)
+        case .removeOwned(_, let id): return ("removeOwnedVariant", "cmsId", "variantId", id)
+        case .selectOwned(_, let id): return ("selectOwnedVariant", "cmsId", "variantId", id)
+        }
+    }
+
+    var requestBody: [String: Any] {
+        let (root, variable, argument, id) = mutation
+        let name = root.prefix(1).uppercased() + root.dropFirst()
+        return [
+            "query": "mutation \(name)($\(variable): String!, $locale: String!) { \(root)(language: $locale, \(argument): $\(variable)) { app { id } } }",
+            "variables": [variable: id, "locale": "en_US"]
+        ]
+    }
+
+    /// An error that says nothing about the change itself, such as an expired sign-in or a fault on
+    /// NVIDIA's side, so the change is still worth sending later.
+    static func passingFailure(in payload: [String: Any]) -> String? {
+        for error in payload["errors"] as? [[String: Any]] ?? [] {
+            let code = (error["extensions"] as? [String: Any])?["code"] as? String ?? ""
+            if code.isEmpty || ["INTERNAL", "AUTH", "TIMEOUT", "UNAVAILABLE", "RATE", "THROTTL"]
+                .contains(where: code.uppercased().contains) {
+                return error["message"] as? String ?? "NVIDIA could not make the change."
+            }
+        }
+        return nil
+    }
+
+    /// NVIDIA made the change only when it names the same game back.
+    func isConfirmed(by payload: [String: Any]) -> Bool {
+        let result = (payload["data"] as? [String: Any])?[mutation.root] as? [String: Any]
+        return payload["errors"] == nil && (result?["app"] as? [String: Any])?["id"] as? String == appID
+    }
+
+    /// The game after the change, for the store version it names.
+    func applied(to game: CloudGame) -> CloudGame {
+        guard game.accountID == appID else { return game }
+        var result = game
+        result.launchOptions = game.launchOptions.map { option in
+            var updated = option
+            switch self {
+            case .addFavorite, .removeFavorite: break
+            case .addOwned(_, let id):
+                if option.appId == id, !option.isOwned { updated.libraryStatus = "MANUAL" }
+            case .removeOwned(_, let id):
+                if option.appId == id {
+                    updated.libraryStatus = "NOT_OWNED"
+                    updated.librarySelected = false
+                }
+            case .selectOwned(_, let id): updated.librarySelected = option.appId == id
+            }
+            return updated
+        }
+        return result
+    }
+
+    /// The library after the change: a game joins it with its first owned store version and
+    /// leaves with its last.
+    func applied(toLibrary library: [CloudGame], catalog: [CloudGame]) -> [CloudGame] {
+        let games = library.map(applied(to:)).filter {
+            $0.accountID != appID || $0.launchOptions.contains(where: \.isOwned)
+        }
+        guard case .addOwned = self, !games.contains(where: { $0.accountID == appID }),
+              let game = catalog.first(where: { $0.accountID == appID }) else { return games }
+        return [applied(to: game)] + games
+    }
+}
+
+/// NVIDIA answered and did not make the change, so sending it again would not help.
+struct AccountChangeRefused: LocalizedError {
+    var errorDescription: String? { String(localized: "NVIDIA did not make the change.") }
+}
+
+/// The requests that read and change what the account keeps. Tests answer them instead.
+struct AccountLibraryService {
+    var favorites: (AuthSession, _ vpcId: String) async throws -> [String]
+    var change: (AccountLibraryChange, AuthSession) async throws -> Void
+}
+
+/// Brings this device's copy of the favourites in line with the account's.
+struct AccountFavorites {
+    struct Write: Equatable {
+        let id: String
+        let favorited: Bool
+        /// Where the game was and how wide its tile was, to put a refused removal back.
+        var index: Int? = nil
+        var tileSize: String? = nil
+        /// A game pinned before favourites were the account's own.
+        var isPin = false
+    }
+
+    static let moving = "moving:"
+
+    /// Changes still to send, oldest first; the first is on its way while `isSending`.
+    var writes: [Write] = []
+    var isSending = false
+    var isReading = false
+    var lastRead: Date?
+    /// Goes up with every change, so an answer that was read before one is not believed.
+    var revision = 0
+    /// NVIDIA's favourites list, nil until it is read.
+    var listed: [String]?
+    /// Games flagged as favourites that the list left out; it does not promise to be complete.
+    /// Once a later list names one of them, that list alone decides about it.
+    var extras: [String] = []
+    /// The flags of the whole catalog were read, so a game in neither place is not a favourite.
+    var flagsKnown = false
+    /// A pin from an earlier version got no clear answer. The pins stay until the next catalog read.
+    var pinsFailed = false
+    /// Removed since the catalog read began, whose pages may still call them favourites.
+    var removals: Set<String> = []
+
+    /// Earlier versions named a pinned game with the store version chosen then.
+    static func normalizedIDs(_ ids: [String]) -> [String] {
+        var seen = Set<String>()
+        return ids.compactMap { id in
+            let known = isLocal(id) ? id : String(id.prefix { $0 != ":" })
+            return !known.isEmpty && seen.insert(known).inserted ? known : nil
+        }
+    }
+
+    /// A game added by its launch ID alone, which the account cannot hold.
+    static func isLocal(_ id: String) -> Bool { id.hasPrefix("added:") }
+
+    mutating func readList(_ ids: [String]) {
+        listed = ids
+        extras.removeAll(where: ids.contains)
+    }
+
+    mutating func readFlags(_ games: [CloudGame]) {
+        let known = Set(listed ?? [])
+        var seen = Set<String>()
+        extras = games.compactMap { game in
+            guard game.favorited == true, let id = game.accountID, !known.contains(id),
+                  !removals.contains(id), seen.insert(id).inserted else { return nil }
+            return id
+        }
+        flagsKnown = true
+        pinsFailed = false
+    }
+
+    mutating func queue(_ new: [Write]) {
+        let ids = Set(new.map(\.id))
+        let sent = isSending ? 1 : 0
+        writes = writes.prefix(sent) + writes.dropFirst(sent).filter { !ids.contains($0.id) } + new
+        revision += 1
+    }
+
+    mutating func confirm(_ write: Write) {
+        listed?.removeAll { $0 == write.id }
+        if write.favorited {
+            listed?.append(write.id)
+            removals.remove(write.id)
+        } else {
+            extras.removeAll { $0 == write.id }
+            removals.insert(write.id)
+        }
+    }
+
+    /// `ids` with the account's favourites, keeping the order here and putting new ones last.
+    func merged(_ ids: [String]) -> [String] {
+        guard let listed else { return ids }
+        var wanted = listed + extras
+        for write in writes {
+            wanted.removeAll { $0 == write.id }
+            if write.favorited { wanted.append(write.id) }
+        }
+        let known = Set(wanted)
+        let removing = Set(writes.filter { !$0.favorited }.map(\.id))
+        let kept = ids.filter { known.contains($0) || Self.isLocal($0) || ((!flagsKnown || pinsFailed) && !removing.contains($0)) }
+        var seen = Set(kept)
+        return kept + wanted.filter { seen.insert($0).inserted }
+    }
+}
+
 enum CatalogQueryPolicy {
     static let libraryFilter: [String: Any] = ["variants": ["gfn": ["library": ["status": ["notEquals": "NOT_OWNED"]]]]]
     static func isRegistryMiss(_ message: String) -> Bool {
@@ -4538,6 +4763,7 @@ actor GFNAPIClient {
             pageInfo { hasNextPage endCursor totalCount }
             items {
               id title shortDescription publisherName genres
+              library { favorited }
               images { GAME_BOX_ART TV_BANNER HERO_IMAGE }
               variants { id appStore storeUrl supportedControls gfn { status library { status selected lastPlayedDate } features { __typename ... on GfnSubscriptionFeatureInterface { key } ... on GfnSubscriptionFeatureValue { value } ... on GfnSubscriptionFeatureValueList { values } } } }
               gfn { playType playabilityState minimumMembershipTierLabel }
@@ -4580,6 +4806,66 @@ actor GFNAPIClient {
         }
         throw NSError(domain: "OpenNOW.Catalog", code: 2,
             userInfo: [NSLocalizedDescriptionKey: "NVIDIA returned an incomplete catalog. Pull to refresh and try again."])
+    }
+
+    /// The IDs in the account's favourites panel. It may leave some out; see `AccountFavorites`.
+    func fetchFavoriteIDs(session: AuthSession, vpcId: String) async throws -> [String] {
+        let token = session.tokens.idToken ?? session.tokens.accessToken
+        let query = """
+        query GetFavorites($vpcId: String!, $locale: String!, $panelNames: [String]!) {
+          panels(vpcId: $vpcId, language: $locale, names: $panelNames) {
+            name
+            sections { items { __typename ... on GameItem { app { id } } } }
+          }
+        }
+        """
+        let body = try JSONSerialization.data(withJSONObject: ["query": query, "variables": [
+            "vpcId": vpcId, "locale": "en_US", "panelNames": ["FAVORITES"]
+        ]])
+        let (data, response) = try await request(url: URL(string: GFNConstants.graphQL)!, method: "POST",
+            headers: Self.desktopGraphQLHeaders(token: token, contentType: "application/json"),
+            body: body, timeoutInterval: 20)
+        guard response.statusCode == 200, let ids = Self.favoriteIDs(in: try parseJSON(data)) else {
+            throw NSError(domain: "OpenNOW.Favorites", code: response.statusCode,
+                userInfo: [NSLocalizedDescriptionKey: "The favourites could not be loaded."])
+        }
+        return ids
+    }
+
+    /// Nil when the answer is not a whole favourites panel, which must not empty the list here.
+    static func favoriteIDs(in payload: [String: Any]) -> [String]? {
+        guard payload["errors"] == nil,
+              let panels = (payload["data"] as? [String: Any])?["panels"] as? [[String: Any]] else { return nil }
+        var ids: [String] = []
+        for panel in panels {
+            guard panel["name"] as? String == "FAVORITES",
+                  let sections = panel["sections"] as? [[String: Any]] else { return nil }
+            for section in sections {
+                guard let items = section["items"] as? [[String: Any]] else { return nil }
+                for item in items where item["__typename"] as? String == "GameItem" {
+                    guard let id = (item["app"] as? [String: Any])?["id"] as? String else { return nil }
+                    if !ids.contains(id) { ids.append(id) }
+                }
+            }
+        }
+        return ids
+    }
+
+    func changeAccountLibrary(_ change: AccountLibraryChange, session: AuthSession) async throws {
+        let token = session.tokens.idToken ?? session.tokens.accessToken
+        let (data, response) = try await request(url: URL(string: GFNConstants.graphQL)!, method: "POST",
+            headers: Self.desktopGraphQLHeaders(token: token, contentType: "application/json"),
+            body: try JSONSerialization.data(withJSONObject: change.requestBody), timeoutInterval: 20)
+        guard response.statusCode == 200 else {
+            if [400, 404, 422].contains(response.statusCode) { throw AccountChangeRefused() }
+            throw responseError(domain: "OpenNOW.AccountLibrary", response: response, data: data,
+                fallback: "NVIDIA could not make the change.")
+        }
+        let payload = try parseJSON(data)
+        if let failure = AccountLibraryChange.passingFailure(in: payload) {
+            throw NSError(domain: "OpenNOW.AccountLibrary", code: 200, userInfo: [NSLocalizedDescriptionKey: failure])
+        }
+        guard change.isConfirmed(by: payload) else { throw AccountChangeRefused() }
     }
 
     func fetchLibraryGames(session: AuthSession, vpcId: String) async throws -> [CloudGame] {
@@ -6362,6 +6648,7 @@ actor GFNAPIClient {
                             supportedControls: toOptionalStringArray(variant["supportedControls"]),
                             featureLabels: GFNCatalogFeatureParser.labels(variant: variant),
                             libraryStatus: toOptionalString(((variant["gfn"] as? [String: Any])?["library"] as? [String: Any])?["status"]),
+                            librarySelected: ((variant["gfn"] as? [String: Any])?["library"] as? [String: Any])?["selected"] as? Bool,
                             lastPlayedDate: toOptionalString(((variant["gfn"] as? [String: Any])?["library"] as? [String: Any])?["lastPlayedDate"]),
                             storeURL: toOptionalString(variant["storeUrl"])
                         )
@@ -6377,6 +6664,7 @@ actor GFNAPIClient {
                             appId: launchAppId,
                             supportedControls: toOptionalStringArray(selectedVariant?["supportedControls"]),
                             libraryStatus: toOptionalString(((selectedVariant?["gfn"] as? [String: Any])?["library"] as? [String: Any])?["status"]),
+                            librarySelected: ((selectedVariant?["gfn"] as? [String: Any])?["library"] as? [String: Any])?["selected"] as? Bool,
                             lastPlayedDate: toOptionalString(((selectedVariant?["gfn"] as? [String: Any])?["library"] as? [String: Any])?["lastPlayedDate"]),
                             storeURL: toOptionalString(selectedVariant?["storeUrl"])
                         )
@@ -6451,7 +6739,8 @@ actor GFNAPIClient {
                             catalogSectionId: sectionId,
                             catalogSectionTitle: sectionTitle,
                             contentRatings: GFNContentRatingParser.labels(from: app["contentRatings"]),
-                            screenshotUrls: screenshotUrls
+                            screenshotUrls: screenshotUrls,
+                            favorited: (app["library"] as? [String: Any])?["favorited"] as? Bool
                         )
                     )
                 }
@@ -6566,6 +6855,7 @@ actor GFNAPIClient {
                 guard let previous = game.launchOptions.first(where: { $0.id == option.id }) else { return option }
                 var merged = option
                 merged.libraryStatus = option.libraryStatus ?? previous.libraryStatus
+                merged.librarySelected = option.librarySelected ?? previous.librarySelected
                 merged.lastPlayedDate = option.lastPlayedDate ?? previous.lastPlayedDate
                 merged.storeURL = option.storeURL ?? previous.storeURL
                 return merged
@@ -6622,6 +6912,7 @@ actor GFNAPIClient {
                 supportedControls: toOptionalStringArray(variant["supportedControls"]),
                 featureLabels: GFNCatalogFeatureParser.labels(variant: variant),
                 libraryStatus: toOptionalString(((variant["gfn"] as? [String: Any])?["library"] as? [String: Any])?["status"]),
+                librarySelected: ((variant["gfn"] as? [String: Any])?["library"] as? [String: Any])?["selected"] as? Bool,
                 lastPlayedDate: toOptionalString(((variant["gfn"] as? [String: Any])?["library"] as? [String: Any])?["lastPlayedDate"]),
                 storeURL: toOptionalString(variant["storeUrl"])
             )
@@ -7096,7 +7387,20 @@ final class OpenNOWStore: ObservableObject {
     @Published private(set) var tvAuthLogs: [String] = []
     #endif
 
+    /// Why the last change to the account's favourites or library was undone.
+    @Published private(set) var accountChangeError: String?
+
     private let api = GFNAPIClient()
+    lazy var accountLibrary = AccountLibraryService(
+        favorites: { [api] in try await api.fetchFavoriteIDs(session: $0, vpcId: $1) },
+        change: { [api] in try await api.changeAccountLibrary($0, session: $1) }
+    )
+    private(set) var accountFavorites = AccountFavorites()
+    /// Library changes made since the last catalog read began, which its answer may not have yet.
+    private var recentLibraryChanges: [AccountLibraryChange] = []
+    private var libraryChangeTask: Task<Void, Never>?
+    /// The default store version the account last confirmed, by game, while newer choices are sent.
+    private var confirmedDefaults: [String: String] = [:]
     private let logger = Logger(subsystem: "OpenNOWiOS", category: "Session")
     private var debugEvents: [DebugLifecycleEvent] = []
     private let defaults = UserDefaults.standard
@@ -7669,12 +7973,25 @@ final class OpenNOWStore: ObservableObject {
         }
     }
 
+    /// Signs in to a made-up account, for tests of what the account keeps.
+    func installDebugAccount(_ session: AuthSession, games: [CloudGame] = []) {
+        activateAccount(session, hydrateCache: false)
+        allGames = games
+        libraryGames = games.filter { $0.launchOptions.contains(where: \.isOwned) }
+    }
+
+    /// What a finished catalog read says about favourites.
+    func debugReadFavoriteFlags(_ games: [CloudGame]) {
+        accountFavorites.readFlags(games)
+        syncFavorites()
+    }
+
     func installDebugStorePreview() {
         allGames = Self.debugStorePreviewGames
         libraryGames = [allGames[0]]
         settings.showCardTitles = true
         settings.showFavoriteIconOnGameCards = false
-        settings.favoriteGameIds = [allGames[3].id]
+        settings.favoriteGameIds = [allGames[3].favoriteID]
         if ProcessInfo.processInfo.arguments.contains("--opennow-zoom-qa-grid") {
             searchText = "New"
         }
@@ -7997,6 +8314,7 @@ final class OpenNOWStore: ObservableObject {
         hydrateImportedGames()
         user = session.user
         settings.selectedProviderIdpId = session.provider.idpId
+        claimFavorites()
         persistSettings()
         if hydrateCache {
             scheduleCatalogHydration(for: session)
@@ -8026,6 +8344,10 @@ final class OpenNOWStore: ObservableObject {
     private func clearAccountScopedState() {
         if let catalogRefreshScope { finishCatalogRefresh(for: catalogRefreshScope) }
         connectorSyncFeedback = nil
+        accountFavorites = AccountFavorites()
+        recentLibraryChanges = []
+        confirmedDefaults = [:]
+        accountChangeError = nil
         catalogCacheGeneration = UUID()
         catalogHydrationTask?.cancel()
         catalogHydrationTask = nil
@@ -8080,6 +8402,7 @@ final class OpenNOWStore: ObservableObject {
         let requestedGeneration = authGeneration
         let requestedCacheGeneration = catalogCacheGeneration
         catalogRefreshScope = requestedCacheGeneration
+        beginLibraryRead()
         isLoadingGames = true
         defer {
             finishCatalogRefresh(for: requestedCacheGeneration)
@@ -8133,6 +8456,8 @@ final class OpenNOWStore: ObservableObject {
             if allGames.isEmpty { allGames = mainGames }
             featuredGames = Array(mainGames.prefix(8))
             libraryGames = LibraryGameCollection.games(synced: library, catalog: mainGames, imported: [])
+            reapplyLibraryChanges()
+            refreshFavorites()
             await persistCachedCatalog(
                 allGames: allGames,
                 featuredGames: featuredGames,
@@ -8156,6 +8481,12 @@ final class OpenNOWStore: ObservableObject {
                 allGames = libraryWarning == nil
                     ? LibrarySyncOwnership.applying(from: fetchedLibrary, to: combined) : combined
                 libraryGames = LibraryGameCollection.games(synced: library, catalog: allGames, imported: [])
+                reapplyLibraryChanges()
+                if libraryWarning == nil {
+                    accountFavorites.readFlags(fetchedLibrary + catalog)
+                    syncFavorites()
+                    moveDefaultLaunchersToAccount()
+                }
                 await persistCachedCatalog(allGames: allGames, featuredGames: featuredGames,
                     libraryGames: libraryGames, vpcId: vpcId, for: catalogSession)
                 guard accountIsCurrent(requestedUserId, generation: requestedGeneration, catalogGeneration: requestedCacheGeneration) else { return }
@@ -8383,6 +8714,7 @@ final class OpenNOWStore: ObservableObject {
         }
         catalogRefreshScope = catalogGeneration
         defer { finishCatalogRefresh(for: catalogGeneration) }
+        beginLibraryRead()
         let vpcId = cachedVpcId
         let fetched = try await api.fetchLibraryGames(session: session, vpcId: vpcId)
         try checkScope()
@@ -8392,6 +8724,7 @@ final class OpenNOWStore: ObservableObject {
         let updated = LibrarySyncOwnership.afterSync(library: synced, catalog: allGames, syncedStore: completedStore)
         if allGames != updated.catalog { allGames = updated.catalog }
         if libraryGames != updated.library { libraryGames = updated.library }
+        reapplyLibraryChanges()
         await persistCachedCatalog(allGames: allGames, featuredGames: featuredGames,
             libraryGames: libraryGames, vpcId: vpcId, for: session)
     }
@@ -10075,6 +10408,10 @@ final class OpenNOWStore: ObservableObject {
         if phase == .active {
             sessionPollBackgroundAllowanceConsumed = false
             endSessionPollBackgroundTask()
+            // Another device may have changed them while this one was away.
+            if streamSession == nil, let read = accountFavorites.lastRead, Date().timeIntervalSince(read) > 30 {
+                refreshFavorites()
+            }
             if streamSession == nil, activeSession != nil, !showStreamLoading {
                 sessionAvailability = .checking
                 startSessionReconciliation()
@@ -10121,24 +10458,283 @@ final class OpenNOWStore: ObservableObject {
     }
 
     func isFavorite(_ game: CloudGame) -> Bool {
-        settings.favoriteGameIds.contains(game.id)
+        settings.favoriteGameIds.contains(game.favoriteID)
     }
 
+    /// The star changes at once; the account's answer confirms it or puts it back. The first
+    /// answer about a removed game also forgets its console Home tile size.
     func toggleFavorite(_ game: CloudGame) {
-        if settings.favoriteGameIds.contains(game.id) {
-            removeFromHome(game)
-            return
+        claimFavorites()
+        let id = game.favoriteID
+        let index = settings.favoriteGameIds.firstIndex(of: id)
+        let tileKey = catalogStableGameKey(game)
+        let write = AccountFavorites.Write(id: id, favorited: index == nil, index: index,
+                                           tileSize: settings.homeTileSizes[tileKey])
+        if index == nil {
+            settings.favoriteGameIds.append(id)
+        } else {
+            settings.favoriteGameIds.removeAll { $0 == id }
+            settings.homeTileSizes[tileKey] = nil
         }
-        settings.favoriteGameIds.append(game.id)
+        persistSettings()
+        guard authSession != nil, !AccountFavorites.isLocal(id) else { return }
+        accountChangeError = nil
+        accountFavorites.queue([write])
+        sendFavoriteWrites()
+    }
+
+    private var favoritesAccountKey: String {
+        authSession.map { "\($0.provider.idpId):\($0.user.userId)" } ?? ""
+    }
+
+    /// Ties the list here to the account, so another one never shows it or is sent it.
+    private func claimFavorites() {
+        let key = favoritesAccountKey
+        guard !key.isEmpty, settings.favoritesAccount != key,
+              settings.favoritesAccount != AccountFavorites.moving + key else { return }
+        if settings.favoritesAccount.isEmpty {
+            settings.favoritesAccount = AccountFavorites.moving + key
+        } else {
+            settings.favoriteGameIds = []
+            settings.favoritesAccount = key
+        }
+    }
+
+    private func sendFavoriteWrites() {
+        guard !accountFavorites.isSending, !accountFavorites.writes.isEmpty else { return }
+        accountFavorites.isSending = true
+        let generation = catalogCacheGeneration
+        Task { [weak self] in
+            while let self, generation == self.catalogCacheGeneration, let write = self.accountFavorites.writes.first {
+                do {
+                    try await self.changeAccount(write.favorited ? .addFavorite(appID: write.id)
+                                                 : .removeFavorite(appID: write.id), generation: generation)
+                    guard generation == self.catalogCacheGeneration else { return }
+                    self.finishFavoriteWrite(write, error: nil)
+                } catch {
+                    guard generation == self.catalogCacheGeneration else { return }
+                    self.finishFavoriteWrite(write, error: error)
+                }
+            }
+            // Only once this loop is over: syncing may start another one.
+            guard let self, generation == self.catalogCacheGeneration else { return }
+            self.accountFavorites.isSending = false
+            self.syncFavorites()
+            if self.accountFavorites.listed == nil { self.refreshFavorites() }
+        }
+    }
+
+    private func finishFavoriteWrite(_ write: AccountFavorites.Write, error: Error?) {
+        accountFavorites.writes.removeFirst()
+        accountFavorites.revision += 1
+        let replaced = accountFavorites.writes.contains { $0.id == write.id }
+        if let error {
+            if write.isPin {
+                // NVIDIA refused it: the pin goes. Any other failure may pass, so it stays and is
+                // offered to the account again after the next refresh. Offline, so are the rest.
+                if error is AccountChangeRefused {
+                    if !replaced { settings.favoriteGameIds.removeAll { $0 == write.id } }
+                } else {
+                    accountFavorites.pinsFailed = true
+                    if (error as NSError).domain == NSURLErrorDomain {
+                        accountFavorites.writes.removeAll(where: \.isPin)
+                    }
+                }
+            } else if !replaced {
+                settings.favoriteGameIds.removeAll { $0 == write.id }
+                if !write.favorited {
+                    let index = min(write.index ?? .max, settings.favoriteGameIds.count)
+                    settings.favoriteGameIds.insert(write.id, at: index)
+                    settings.homeTileSizes[write.id.lowercased()] = write.tileSize
+                }
+                reportAccountChangeFailure(String(localized: "The favourite could not be saved."), error)
+                accountFavorites.listed = nil
+            }
+            persistSettings()
+        } else {
+            accountFavorites.confirm(write)
+        }
+    }
+
+    /// Reads the account's favourites, unless a change on its way would make the answer old.
+    func refreshFavorites() {
+        guard let session = authSession, !accountFavorites.isReading, accountFavorites.writes.isEmpty else { return }
+        accountFavorites.isReading = true
+        let generation = catalogCacheGeneration
+        let revision = accountFavorites.revision
+        let vpcId = cachedVpcId
+        Task { [weak self] in
+            guard let self else { return }
+            var ids: [String]?
+            do {
+                let current = try await self.currentAccountSession(session, generation: generation)
+                ids = try await self.accountLibrary.favorites(current, vpcId)
+            } catch {
+                self.logger.warning("Favourites were not loaded error=\(error.localizedDescription, privacy: .public)")
+            }
+            guard generation == self.catalogCacheGeneration else { return }
+            self.accountFavorites.isReading = false
+            self.accountFavorites.lastRead = Date()
+            if revision != self.accountFavorites.revision {
+                if self.accountFavorites.listed == nil { self.refreshFavorites() }
+            } else if let ids {
+                self.accountFavorites.readList(ids)
+                self.syncFavorites()
+            }
+        }
+    }
+
+    /// Brings `favoriteGameIds` in line with the account, first giving it the games pinned here
+    /// before favourites were the account's own.
+    private func syncFavorites() {
+        guard accountFavorites.listed != nil, authSession != nil else { return }
+        claimFavorites()
+        // Earlier versions named a hand-added game by its launch ID even when NVIDIA's ID was known.
+        settings.favoriteGameIds = AccountFavorites.normalizedIDs(settings.favoriteGameIds.map { id in
+            importedGames.first { $0.id == id }?.favoriteID ?? id
+        })
+        // The catalog says which of the pins already are favourites.
+        if settings.favoritesAccount.hasPrefix(AccountFavorites.moving), accountFavorites.flagsKnown,
+           !accountFavorites.pinsFailed {
+            // Merging now would drop the pins not sent yet; the last write comes back here.
+            guard accountFavorites.writes.isEmpty else { return }
+            let known = Set(accountFavorites.merged([]))
+            let pins = settings.favoriteGameIds.filter { !known.contains($0) && !AccountFavorites.isLocal($0) }
+            if pins.isEmpty {
+                settings.favoritesAccount = favoritesAccountKey
+            } else {
+                accountFavorites.queue(pins.map { AccountFavorites.Write(id: $0, favorited: true, isPin: true) })
+                sendFavoriteWrites()
+            }
+        }
+        settings.favoriteGameIds = accountFavorites.merged(settings.favoriteGameIds)
         persistSettings()
     }
 
-    /// Unpins the game and forgets its console Home tile size, as desktop's `removeFromHome`.
-    func removeFromHome(_ game: CloudGame) {
-        guard settings.favoriteGameIds.contains(game.id) else { return }
-        settings.favoriteGameIds.removeAll { $0 == game.id }
-        settings.homeTileSizes[catalogStableGameKey(game)] = nil
-        persistSettings()
+    // MARK: Account library
+
+    private func currentAccountSession(_ session: AuthSession, generation: UUID) async throws -> AuthSession {
+        let refreshed = try await api.refreshSession(session)
+        guard generation == catalogCacheGeneration else { throw CancellationError() }
+        if refreshed != session {
+            authSession = refreshed
+            user = refreshed.user
+            persistAuthSession(refreshed)
+        }
+        return refreshed
+    }
+
+    private func changeAccount(_ change: AccountLibraryChange, generation: UUID) async throws {
+        guard let session = authSession else { throw CancellationError() }
+        try await accountLibrary.change(change, currentAccountSession(session, generation: generation))
+    }
+
+    private func reportAccountChangeFailure(_ message: String, _ error: Error) {
+        guard !OpenNOWErrorPresenter.isCancellation(error) else { return }
+        let reason = OpenNOWErrorPresenter.message(for: error, fallback: "")
+        accountChangeError = reason.isEmpty ? message : "\(message) \(reason)"
+        UIAccessibility.post(notification: .announcement, argument: accountChangeError)
+    }
+
+    func dismissAccountChangeError() { accountChangeError = nil }
+
+    private func beginLibraryRead() {
+        recentLibraryChanges = []
+        confirmedDefaults = [:]
+        accountFavorites.removals = []
+    }
+
+    private func reapplyLibraryChanges() {
+        for change in recentLibraryChanges { applyLibraryChange(change) }
+    }
+
+    private func applyLibraryChange(_ change: AccountLibraryChange) {
+        let catalog = allGames.map(change.applied(to:))
+        let library = change.applied(toLibrary: libraryGames, catalog: catalog)
+        allGames = catalog
+        libraryGames = library
+        featuredGames = featuredGames.map(change.applied(to:))
+    }
+
+    private func finishLibraryChange(_ change: AccountLibraryChange) async {
+        recentLibraryChanges.append(change)
+        applyLibraryChange(change)
+        guard let session = authSession else { return }
+        await persistCachedCatalog(allGames: allGames, featuredGames: featuredGames,
+            libraryGames: libraryGames, vpcId: cachedVpcId, for: session)
+    }
+
+    /// Whether the store version was added by hand; a store's own sync owns the others.
+    func canRemoveFromLibrary(_ option: GameLaunchOption, of game: CloudGame) -> Bool {
+        game.accountID != nil && currentOption(option, of: game).libraryStatus?.uppercased() == "MANUAL"
+    }
+
+    /// Adds a store version the player already owns to the GeForce NOW library.
+    func addToLibrary(_ option: GameLaunchOption, of game: CloudGame) async throws {
+        try await changeLibrary(of: game) { .addOwned(appID: $0, variantID: option.appId) }
+    }
+
+    func removeFromLibrary(_ option: GameLaunchOption, of game: CloudGame) async throws {
+        try await changeLibrary(of: game) { .removeOwned(appID: $0, variantID: option.appId) }
+    }
+
+    func removeFromLibraryReportingFailure(_ option: GameLaunchOption, of game: CloudGame) {
+        accountChangeError = nil
+        Task {
+            do { try await removeFromLibrary(option, of: game) } catch {
+                reportAccountChangeFailure(String(localized: "The game could not be removed from your library."), error)
+            }
+        }
+    }
+
+    private func changeLibrary(of game: CloudGame, _ change: (String) -> AccountLibraryChange) async throws {
+        guard let appID = game.accountID else { throw AccountChangeRefused() }
+        let change = change(appID)
+        let generation = catalogCacheGeneration
+        try await changeAccount(change, generation: generation)
+        guard generation == catalogCacheGeneration else { throw CancellationError() }
+        // A search result may not be in the catalog here yet.
+        if !allGames.contains(where: { $0.accountID == appID }) { allGames.append(game) }
+        await finishLibraryChange(change)
+    }
+
+    /// The option as the newest copy of the game has it; an open sheet keeps the copy it opened with.
+    private func currentOption(_ option: GameLaunchOption, of game: CloudGame) -> GameLaunchOption {
+        launchOptions(for: currentGame(game)).first { $0.id == option.id } ?? option
+    }
+
+    private func currentGame(_ game: CloudGame) -> CloudGame {
+        catalogPresentation.gamesByKey[catalogStableGameKey(game)] ?? game
+    }
+
+    /// Moves launchers chosen on this device to the account, for the stores it owns the game on.
+    func moveDefaultLaunchersToAccount() {
+        guard !settings.defaultGameVariantIds.isEmpty else { return }
+        let generation = catalogCacheGeneration
+        let earlier = libraryChangeTask
+        libraryChangeTask = Task { [weak self] in
+            await earlier?.value
+            guard let self, generation == self.catalogCacheGeneration else { return }
+            for (gameID, optionID) in self.settings.defaultGameVariantIds {
+                let appID = AccountFavorites.normalizedIDs([gameID]).first
+                if let appID, let game = self.catalogPresentation.gamesByKey.values.first(where: { $0.accountID == appID }),
+                   let option = self.launchOptions(for: game).first(where: { $0.id == optionID || $0.appId == optionID }),
+                   self.canSetDefaultLauncher(option, for: game) {
+                    let change = AccountLibraryChange.selectOwned(appID: appID, variantID: option.appId)
+                    do {
+                        try await self.changeAccount(change, generation: generation)
+                        guard generation == self.catalogCacheGeneration else { return }
+                        // The player may have chosen another one meanwhile.
+                        if self.settings.defaultGameVariantIds[gameID] != nil { await self.finishLibraryChange(change) }
+                    } catch {
+                        // Without an answer the rest wait for the next refresh.
+                        guard generation == self.catalogCacheGeneration, error is AccountChangeRefused else { return }
+                    }
+                }
+                self.settings.defaultGameVariantIds[gameID] = nil
+                self.persistSettings()
+            }
+        }
     }
 
     /// The game's console Home tile size (desktop `homeTileSize`): wide only when stored as wide.
@@ -10184,18 +10780,48 @@ final class OpenNOWStore: ObservableObject {
         return .launch(options.first)
     }
 
+    /// The owned store version the account plays, chosen here or on any other device.
     func defaultLaunchOption(for game: CloudGame) -> GameLaunchOption? {
-        guard let defaultId = settings.defaultGameVariantIds[game.id] else { return nil }
-        return launchOptions(for: game).first { $0.id == defaultId || $0.appId == defaultId }
+        launchOptions(for: currentGame(game)).first { $0.isOwned && $0.librarySelected == true }
     }
 
-    func setDefaultGameVariant(game: CloudGame, option: GameLaunchOption?) {
-        if let option {
-            settings.defaultGameVariantIds[game.id] = option.id
-        } else {
-            settings.defaultGameVariantIds.removeValue(forKey: game.id)
+    /// NVIDIA takes the choice only for a store version in the library.
+    func canSetDefaultLauncher(_ option: GameLaunchOption, for game: CloudGame) -> Bool {
+        game.accountID != nil && currentOption(option, of: game).isOwned && defaultLaunchOption(for: game)?.id != option.id
+    }
+
+    /// The choice shows at once and goes back if the account does not take it.
+    func setDefaultLauncher(_ option: GameLaunchOption, for game: CloudGame) {
+        guard authSession != nil, let appID = game.accountID, canSetDefaultLauncher(option, for: game) else { return }
+        let previous = defaultLaunchOption(for: game)
+        let change = AccountLibraryChange.selectOwned(appID: appID, variantID: option.appId)
+        accountChangeError = nil
+        if confirmedDefaults[appID] == nil { confirmedDefaults[appID] = previous?.appId ?? "" }
+        for gameID in settings.defaultGameVariantIds.keys where AccountFavorites.normalizedIDs([gameID]) == [appID] {
+            settings.defaultGameVariantIds[gameID] = nil
         }
         persistSettings()
+        applyLibraryChange(change)
+        let generation = catalogCacheGeneration
+        let earlier = libraryChangeTask
+        libraryChangeTask = Task { [weak self] in
+            await earlier?.value
+            guard let self, generation == self.catalogCacheGeneration else { return }
+            do {
+                try await self.changeAccount(change, generation: generation)
+                guard generation == self.catalogCacheGeneration else { return }
+                self.confirmedDefaults[appID] = option.appId
+                // A later choice already shows; only the last one is applied again.
+                if self.defaultLaunchOption(for: game)?.id == option.id { await self.finishLibraryChange(change) }
+            } catch {
+                guard generation == self.catalogCacheGeneration else { return }
+                // A later choice stands.
+                if self.defaultLaunchOption(for: game)?.id == option.id {
+                    self.applyLibraryChange(.selectOwned(appID: appID, variantID: self.confirmedDefaults[appID] ?? previous?.appId ?? ""))
+                }
+                self.reportAccountChangeFailure(String(localized: "The default launcher could not be saved."), error)
+            }
+        }
     }
 
     // MARK: Per-game stream settings
@@ -10250,12 +10876,6 @@ final class OpenNOWStore: ObservableObject {
         return "\(game.title) requires \(article) \(requiredTier) GeForce NOW membership."
     }
 
-    func clearFavorites() {
-        settings.favoriteGameIds.removeAll()
-        settings.homeTileSizes.removeAll()
-        persistSettings()
-    }
-
     func dismissContinuePlaying(_ game: CloudGame) {
         settings.dismissContinuePlaying(game)
         persistSettings()
@@ -10266,16 +10886,14 @@ final class OpenNOWStore: ObservableObject {
         persistSettings()
     }
 
-    func clearDefaultGameVariants() {
-        settings.defaultGameVariantIds.removeAll()
-        persistSettings()
-    }
-
-    /// Settings back to their defaults. Games' own stream settings are kept unless
-    /// `includingGameStreamOverrides`; Reset App clears everything.
+    /// Settings back to their defaults. Favourites are the account's and stay. Games' own stream
+    /// settings are kept unless `includingGameStreamOverrides`; Reset App clears everything.
     func resetSettings(includingGameStreamOverrides: Bool) {
         let gameStreamOverrides = settings.gameStreamOverrides
+        let favorites = (ids: settings.favoriteGameIds, account: settings.favoritesAccount)
         settings = .default
+        settings.favoriteGameIds = favorites.ids
+        settings.favoritesAccount = favorites.account
         if !includingGameStreamOverrides { settings.gameStreamOverrides = gameStreamOverrides }
         settings.normalizeStreamDefaults()
         persistSettings()

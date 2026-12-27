@@ -503,15 +503,14 @@ QtObject {
     property alias cloudMutationBusy: catalogOwner.mutationBusy
     property alias cloudMutationState: catalogOwner.mutationState
     property alias cloudMutationMessage: catalogOwner.mutationMessage
-    property alias remoteFavorites: catalogOwner.remoteFavorites
-    property alias remoteFavoritesState: catalogOwner.favoritesState
-    property alias remoteFavoritesError: catalogOwner.favoritesError
-    function isCloudFavorite(game) { return catalogOwner.isCloudFavorite(game) }
-    function toggleCloudFavorite(game) { catalogOwner.toggleCloudFavorite(game) }
+    property alias favoriteGameIds: catalogOwner.favoriteGameIds
+    property alias favoriteGames: catalogOwner.favoriteGames
+    property alias favoritesError: catalogOwner.favoritesError
+    property alias favoriteChangeError: catalogOwner.favoriteChangeError
     function requestOwnershipConfirmation(action) { catalogOwner.requestOwnershipConfirmation(action) }
     function confirmOwnership() { catalogOwner.confirmOwnership() }
     function selectPreferredVariant() { catalogOwner.selectPreferredVariant() }
-    function refreshCloudFavorites() { catalogOwner.refreshFavorites() }
+    function refreshFavorites() { catalogOwner.refreshFavorites() }
     function selectedGameActionLabel() {
         if (!signedIn) return qsTr("Sign in")
         if (cloudMutationBusy || launchInspectRequestId !== "") return qsTr("Checking…")
@@ -1950,14 +1949,6 @@ QtObject {
 
     function toggleHidden(game) {
         return catalogOwner.toggleHidden(game)
-    }
-
-    function addToHome(game) {
-        return catalogOwner.addToHome(game)
-    }
-
-    function removeFromHome(game) {
-        return catalogOwner.removeFromHome(game)
     }
 
     function setHomeOrder(ids) {

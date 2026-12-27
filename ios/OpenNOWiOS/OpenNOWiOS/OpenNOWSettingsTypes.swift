@@ -79,7 +79,7 @@ enum SettingsPage: String, CaseIterable, Hashable, Identifiable {
     private var keywords: String {
         switch self {
         case .privacy: return "general analytics telemetry tracking usage policy"
-        case .appData: return "general setup onboarding tutorial replay stream guide clear reload catalog image cache favorites favourites launchers defaults reset app data"
+        case .appData: return "general setup onboarding tutorial replay stream guide clear reload catalog image cache defaults reset app data"
         case .streamQuality: return "stream recommended data saver quality custom aspect ratio fps max bitrate mbps stretch fill bandwidth"
         case .dlssOverrides: return "stream nvidia dlss super resolution dlaa frame generation ray reconstruction model preset upscaling"
         case .video: return "stream h264 h265 hevc av1 8-bit 10-bit 420 444 4:4:4 hdr metal 4 metal4 metalfx upscaling sharpness display"

@@ -23,7 +23,7 @@ ConsoleChoiceSheet {
         { label: qsTr("Square tile"), value: "square", detail: root.tileSize === "square" ? qsTr("Current size") : "" },
         { label: qsTr("Wide tile"), value: "wide", detail: root.tileSize === "wide" ? qsTr("Current size") : "" },
         { label: qsTr("Game details"), value: "details" },
-        { label: qsTr("Remove from Home"), value: "remove", detail: qsTr("Still available in Library") }
+        { label: qsTr("Remove from favourites"), value: "remove", detail: qsTr("Still available in Library") }
     ]
 
     onChosen: index => {

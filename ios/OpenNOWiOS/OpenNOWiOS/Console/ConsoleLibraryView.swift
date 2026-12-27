@@ -324,7 +324,7 @@ final class ConsoleLibraryModel: ObservableObject {
     /// What a section is for, under the sheet's title while its options show.
     func description(_ section: FilterSection?) -> String {
         guard section == .show else { return "The grid updates behind the sheet as you choose." }
-        return "Favourites are the games you pin to Home."
+        return "Your GeForce NOW favourites, the same on every device."
     }
 
     /// The pill's summary (`LibraryScreen.qml` `filterSummary`): Favourites when on, then the
@@ -380,7 +380,7 @@ private extension LibraryScreenCriteria {
 /// and the A and Y actions); an iPhone in landscape has no room for it, so the focused poster
 /// shows its title instead.
 ///
-/// Controller map (§5.5): View Search, Y Pin to Home / Remove from Home, A Details, X Details
+/// Controller map (§5.5): View Search, Y Add to favourites / Remove from favourites, A Details, X Details
 /// too. The pill is a focus stop A opens.
 struct ConsoleLibraryView: View {
     @ObservedObject var navigator: ConsoleFocusNavigator
@@ -572,14 +572,14 @@ struct ConsoleLibraryView: View {
         }
         .consoleFocusable(id: id, onActivate: { onOpenDetails(game) }, onContext: { onOpenDetails(game) },
                           onSecondary: { togglePin(game) })
-        .accessibilityAction(named: pinned ? "Remove from Home" : "Pin to Home") { togglePin(game) }
+        .accessibilityAction(named: pinned ? "Remove from favourites" : "Add to favourites") { togglePin(game) }
     }
 
     private func togglePin(_ game: CloudGame) {
         let pinned = store.isFavorite(game)
         library.focusPastUnpinned(game, store: store, navigator: navigator)
         store.toggleFavorite(game)
-        UIAccessibility.post(notification: .announcement, argument: pinned ? "Removed from Home" : "Pinned to Home")
+        UIAccessibility.post(notification: .announcement, argument: pinned ? "Removed from favourites" : "Added to favourites")
     }
 
     /// Loading, failure and empty grids (`LibraryScreen.qml:379-412`). The failure offers Try
@@ -630,7 +630,7 @@ struct ConsoleLibraryView: View {
             if let game {
                 theme.seam.frame(height: 1).padding(.vertical, 8)
                 panelAction(.a, "Open details & play", glyph: .play) { onOpenDetails(game) }
-                panelAction(.y, store.isFavorite(game) ? "Remove from Home" : "Pin to Home", glyph: .star) {
+                panelAction(.y, store.isFavorite(game) ? "Remove from favourites" : "Add to favourites", glyph: .star) {
                     togglePin(game)
                 }
             }

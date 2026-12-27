@@ -116,7 +116,7 @@ struct OpenNOWLauncherPill: View {
     }
 }
 
-/// The yellow star disc a pinned poster shows when Settings › Pinned badge is on.
+/// The yellow star disc a pinned poster shows when Settings › Favourite badge is on.
 struct OpenNOWPinnedBadge: View {
     @Environment(\.openNowTheme) private var theme
 
@@ -208,7 +208,7 @@ struct OpenNOWPosterAction: Identifiable {
 }
 
 /// A game poster (§2, §6.1). Tapping opens details; there is **no inline play button**. The
-/// long-press menu offers Play, Pin to Home / Remove from Home and Choose Launcher; VoiceOver gets
+/// long-press menu offers Play, Add to favourites / Remove from favourites and Choose Launcher; VoiceOver gets
 /// the same actions as custom actions. Hover (iPad pointer) and keyboard or controller focus draw
 /// the 2 pt focus ring and scale to 1.025.
 struct OpenNOWPosterCard: View {
@@ -239,11 +239,11 @@ struct OpenNOWPosterCard: View {
     private var playAvailable: Bool { canPlay && onPlay != nil }
     private var offersLauncherChoice: Bool { playAvailable && onChooseLauncher != nil && game.launchOptions.count > 1 }
 
-    /// "<title>, <store>, owned" plus "pinned" (§7).
+    /// "<title>, <store>, owned" plus "favourite" (§7).
     static func accessibilitySummary(game: CloudGame, launchers: [OpenNOWPosterLauncher], isPinned: Bool) -> String {
         var parts = [game.title]
         parts += launchers.map { $0.owned ? "\(storeDisplayName($0.store)), owned" : storeDisplayName($0.store) }
-        if isPinned { parts.append("pinned") }
+        if isPinned { parts.append("favourite") }
         return parts.joined(separator: ", ")
     }
 
@@ -304,7 +304,7 @@ struct OpenNOWPosterCard: View {
         }
         if onTogglePin != nil {
             Button(action: togglePin) {
-                Label(isPinned ? "Remove from Home" : "Pin to Home", systemImage: isPinned ? "star.slash" : "star")
+                Label(isPinned ? "Remove from favourites" : "Add to favourites", systemImage: isPinned ? "star.slash" : "star")
             }
         }
         if offersLauncherChoice, let onChooseLauncher {
@@ -321,7 +321,7 @@ struct OpenNOWPosterCard: View {
             Button("Play", action: play)
         }
         if onTogglePin != nil {
-            Button(isPinned ? "Remove from Home" : "Pin to Home", action: togglePin)
+            Button(isPinned ? "Remove from favourites" : "Add to favourites", action: togglePin)
         }
         if offersLauncherChoice, let onChooseLauncher {
             Button("Choose Launcher", action: onChooseLauncher)

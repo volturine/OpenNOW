@@ -20,6 +20,8 @@ final class ConsoleDetailsModel: ObservableObject {
         case options
         /// Remove from Added Games?, a level under Library options.
         case confirmRemove
+        /// Remove from Library?, a level under Library options.
+        case confirmLibraryRemoval
         /// Stream settings (X): the game's own resolution, frame rate and bitrate, each row
         /// showing its value or the global one it follows, and Reset to defaults.
         case streamSettings
@@ -31,19 +33,19 @@ final class ConsoleDetailsModel: ObservableObject {
     enum LibraryOption: Equatable, Identifiable {
         case share(URL)
         case setDefaultLauncher(store: String)
-        case clearDefaultLauncher
         case viewOnStore(name: String, url: URL)
         case copyAppID(String)
         case removeAddedGame
+        case removeFromLibrary(store: String)
 
         var id: String {
             switch self {
             case .share: return "share"
             case .setDefaultLauncher: return "default.set"
-            case .clearDefaultLauncher: return "default.clear"
             case .viewOnStore(let name, let url): return "store.\(name).\(url.absoluteString)"
             case .copyAppID: return "appid"
             case .removeAddedGame: return "remove"
+            case .removeFromLibrary: return "library.remove"
             }
         }
 
@@ -51,21 +53,21 @@ final class ConsoleDetailsModel: ObservableObject {
             switch self {
             case .share: return "Share"
             case .setDefaultLauncher: return "Set as Default Launcher"
-            case .clearDefaultLauncher: return "Clear Default Launcher"
             case .viewOnStore(let name, _): return "View on \(name)"
             case .copyAppID: return "Copy App ID"
             case .removeAddedGame: return "Remove from Added Games"
+            case .removeFromLibrary: return "Remove from Library"
             }
         }
 
         var summary: String? {
             switch self {
             case .share: return "A link that opens this game in OpenNOW"
-            case .setDefaultLauncher(let store): return "Play starts on \(store) without asking"
-            case .clearDefaultLauncher: return "Play asks which store to use again"
+            case .setDefaultLauncher(let store): return "Play starts on \(store) on every device"
             case .viewOnStore: return "Opens the store page"
             case .copyAppID(let id): return id
             case .removeAddedGame: return "Takes it off this account’s added games"
+            case .removeFromLibrary(let store): return "Takes the \(store) version off your GeForce NOW library"
             }
         }
 
@@ -73,10 +75,9 @@ final class ConsoleDetailsModel: ObservableObject {
             switch self {
             case .share: return "square.and.arrow.up"
             case .setDefaultLauncher: return "pin"
-            case .clearDefaultLauncher: return "pin.slash"
             case .viewOnStore: return "arrow.up.right.square"
             case .copyAppID: return "doc.on.doc"
-            case .removeAddedGame: return "minus.circle"
+            case .removeAddedGame, .removeFromLibrary: return "minus.circle"
             }
         }
 
@@ -192,12 +193,12 @@ final class ConsoleDetailsModel: ObservableObject {
         launchRequest = GameLaunchRequest(game: game, launchOption: currentOption(store: store))
     }
 
-    /// Y, or the Pin to Home button.
+    /// Y, or the Add to favourites button.
     func togglePin(store: OpenNOWStore) {
         guard let game else { return }
         let pinned = store.isFavorite(game)
         store.toggleFavorite(game)
-        Self.announce(pinned ? "Removed from Home" : "Pinned to Home")
+        Self.announce(pinned ? "Removed from favourites" : "Added to favourites")
     }
 
     // MARK: Sheets
@@ -259,6 +260,10 @@ final class ConsoleDetailsModel: ObservableObject {
             sheet = .options
             navigator.requestSheetFocus(LibraryOption.removeAddedGame.focusID)
             return true
+        case .confirmLibraryRemoval:
+            sheet = .options
+            navigator.requestSheetFocus(LibraryOption.removeFromLibrary(store: "").focusID)
+            return true
         case .streamSetting(let field):
             sheet = .streamSettings
             navigator.requestSheetFocus(Self.streamFieldFocusID(field))
@@ -280,7 +285,7 @@ final class ConsoleDetailsModel: ObservableObject {
     }
 
     /// The ⋯ menu's actions, in its order: Share, the default launcher, the store pages, Copy
-    /// App ID and, for a game added by hand, Remove from Added Games.
+    /// App ID and, for a game added by hand, taking it out again.
     func libraryOptions(store: OpenNOWStore) -> [LibraryOption] {
         guard let game else { return [] }
         let current = currentOption(store: store)
@@ -288,9 +293,8 @@ final class ConsoleDetailsModel: ObservableObject {
         if let url = GFNGameImportReference.shareURL(game: game, option: current) {
             result.append(.share(url))
         }
-        if let current {
-            result.append(current.id == store.defaultLaunchOption(for: game)?.id
-                          ? .clearDefaultLauncher : .setDefaultLauncher(store: storeDisplayName(current.storefront)))
+        if let current, store.canSetDefaultLauncher(current, for: game) {
+            result.append(.setDefaultLauncher(store: storeDisplayName(current.storefront)))
         }
         var seen: [(String, URL)] = []
         for option in options(store: store) {
@@ -305,6 +309,9 @@ final class ConsoleDetailsModel: ObservableObject {
         }
         if importedGame(store: store) != nil {
             result.append(.removeAddedGame)
+        }
+        if let current, store.canRemoveFromLibrary(current, of: game) {
+            result.append(.removeFromLibrary(store: storeDisplayName(current.storefront)))
         }
         return result
     }
@@ -321,11 +328,8 @@ final class ConsoleDetailsModel: ObservableObject {
             isSharing = ConsoleShareSheet.present(url) { [weak self] in self?.isSharing = false }
             #endif
         case .setDefaultLauncher:
-            store.setDefaultGameVariant(game: game, option: currentOption(store: store))
+            if let current = currentOption(store: store) { store.setDefaultLauncher(current, for: game) }
             finish("Default launcher set")
-        case .clearDefaultLauncher:
-            store.setDefaultGameVariant(game: game, option: nil)
-            finish("Default launcher cleared")
         case .viewOnStore(_, let url):
             sheet = nil
             openURL(url)
@@ -337,6 +341,9 @@ final class ConsoleDetailsModel: ObservableObject {
             finish("App ID copied")
         case .removeAddedGame:
             sheet = .confirmRemove
+            navigator.requestSheetFocus(Self.removeCancelFocusID)
+        case .removeFromLibrary:
+            sheet = .confirmLibraryRemoval
             navigator.requestSheetFocus(Self.removeCancelFocusID)
         }
     }
@@ -350,6 +357,12 @@ final class ConsoleDetailsModel: ObservableObject {
         store.removeImportedGame(imported)
         Self.announce("Removed from Added Games")
         return true
+    }
+
+    func confirmLibraryRemoval(store: OpenNOWStore) {
+        guard let game, let current = currentOption(store: store) else { return }
+        sheet = nil
+        store.removeFromLibraryReportingFailure(current, of: game)
     }
 
     /// Stream settings' reset: the game follows the global settings again.
@@ -375,7 +388,7 @@ final class ConsoleDetailsModel: ObservableObject {
 /// Console Details (§5.6, `GameDetailScreen.qml`): the game's art on the right, fading into the
 /// shell; on the left the publisher and genre, the title and two lines of description; PLAY ON
 /// with a chip per store (owned or not in library, a check on the one Play uses); then Play (A),
-/// Pin to Home / Remove from Home (Y) and Library options (Menu). The NEXT LAUNCH REQUESTS panel
+/// Add to favourites / Remove from favourites (Y) and Library options (Menu). The NEXT LAUNCH REQUESTS panel
 /// sits beside them, or under them when the page is narrow. The page scrolls when it is short,
 /// following focus.
 struct ConsoleDetailsView: View {
@@ -631,7 +644,7 @@ struct ConsoleDetailsView: View {
             .consoleFocusable(id: ConsoleDetailsModel.playFocusID, enabled: canPlay, onActivate: play)
             .detailsRevealTarget(ConsoleDetailsModel.playFocusID)
 
-            ConsoleDetailsActionButton(title: pinned ? "Remove from Home" : "Pin to Home", button: .y,
+            ConsoleDetailsActionButton(title: pinned ? "Remove from favourites" : "Add to favourites", button: .y,
                                        icon: .lucide(pinned ? .starFill : .star),
                                        iconTint: pinned ? ThemeAccent.amber.color : nil,
                                        showsControllerGlyph: controllerConnected,
@@ -644,7 +657,7 @@ struct ConsoleDetailsView: View {
 
             ConsoleDetailsActionButton(title: "Library options", button: .menu, icon: .symbol("ellipsis"),
                                        showsControllerGlyph: controllerConnected,
-                                       focus: details.sheet == .options || details.sheet == .confirmRemove
+                                       focus: [.options, .confirmRemove, .confirmLibraryRemoval].contains(details.sheet)
                                            ? .parked : navigator.focus(of: ConsoleDetailsModel.optionsFocusID),
                                        action: options)
             .consoleFocusable(id: ConsoleDetailsModel.optionsFocusID, onActivate: options)
@@ -1000,6 +1013,11 @@ struct ConsoleDetailsSheet: View {
                         eyebrow: "LIBRARY", title: "Remove Added Game?",
                         subtitle: "Remove \(game.title) from this account’s added games? This won’t change ownership in your game stores or end a cloud session.")
                     rows { removeRows }
+                case .confirmLibraryRemoval:
+                    OpenNOWSideSheetHeader(
+                        eyebrow: "LIBRARY", title: "Remove from Library?",
+                        subtitle: "Remove the \(details.currentOption(store: store).map { storeDisplayName($0.storefront) } ?? "") version of \(game.title) from your GeForce NOW library? You keep the game in your store.")
+                    rows { libraryRemovalRows }
                 case .streamSettings:
                     OpenNOWSideSheetHeader(eyebrow: String(localized: "THIS GAME"), title: String(localized: "Stream settings"),
                                            subtitle: game.title)
@@ -1046,6 +1064,16 @@ struct ConsoleDetailsSheet: View {
         }
         row(ConsoleDetailsModel.removeConfirmFocusID, "Remove from Added Games", systemImage: "minus.circle") {
             if details.confirmRemove(store: store) { onRemoved() }
+        }
+    }
+
+    @ViewBuilder
+    private var libraryRemovalRows: some View {
+        row(ConsoleDetailsModel.removeCancelFocusID, "Cancel", systemImage: "xmark") {
+            _ = details.back(navigator: navigator)
+        }
+        row(ConsoleDetailsModel.removeConfirmFocusID, "Remove from Library", systemImage: "minus.circle") {
+            details.confirmLibraryRemoval(store: store)
         }
     }
 

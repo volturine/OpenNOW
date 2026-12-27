@@ -308,7 +308,7 @@ struct OpenNOWConsolePoster: View {
     @Environment(\.openNowConsoleMetrics) private var metrics
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// What VoiceOver reads: "<title>, <store>, owned" plus "pinned" (§7).
+    /// What VoiceOver reads: "<title>, <store>, owned" plus "favourite" (§7).
     static func accessibilityLabel(_ game: CloudGame, isPinned: Bool) -> String {
         OpenNOWPosterCard.accessibilitySummary(game: game, launchers: OpenNOWPosterLauncher.launchers(for: game),
                                                isPinned: isPinned)
