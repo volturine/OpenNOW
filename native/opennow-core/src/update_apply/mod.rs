@@ -1,13 +1,16 @@
 mod archive;
 mod bundle;
 pub mod launcher;
+mod leftovers;
 mod managed;
 mod process;
 mod recovery;
 mod security;
+mod swap;
 pub mod verification;
 
 use fs2::FileExt;
+pub use leftovers::{discard_transactions, leftover_transactions};
 pub use process::ProcessIdentity;
 pub use recovery::{ManagedRecovery, recover_managed_update};
 use serde::{Deserialize, Serialize};
@@ -297,15 +300,17 @@ pub fn prepare_update(request: PrepareRequest) -> Result<PreparedUpdate, String>
     ) {
         data_dir.join("updates")
     } else {
-        target
-            .parent()
-            .ok_or("Installation has no parent")?
-            .to_path_buf()
+        swap::require_writable(target.parent().ok_or("Installation has no parent")?)?;
+        swap::work_directory()?
     };
     fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
-    let directory = parent.join(format!(".opennow-update-{:032x}", rand::random::<u128>()));
+    let directory = parent.join(format!(
+        "{}{:032x}",
+        leftovers::PREFIX,
+        rand::random::<u128>()
+    ));
     security::create_private_directory(&directory)
-        .map_err(|error| format!("Cannot write beside the installed application: {error}"))?;
+        .map_err(|error| format!("Cannot prepare the update: {error}"))?;
     let result = (|| {
         let private_package = directory.join(&manifest.asset);
         copy_synced(&package, &private_package)?;
@@ -620,13 +625,6 @@ fn validate_plan(plan: &Plan, directory: &Path) -> Result<(), String> {
     {
         return Err("Invalid update installation paths".to_owned());
     }
-    if !matches!(
-        plan.kind,
-        InstallKind::WindowsMsi | InstallKind::DebianPackage
-    ) && plan.target.parent() != directory.parent()
-    {
-        return Err("Update payload is not beside its installation".to_owned());
-    }
     if plan.processes[0].executable != plan.application_executable {
         return Err("Update process identity does not match the application".to_owned());
     }
@@ -751,7 +749,11 @@ fn replace_and_restart(
         None,
         None,
     )?;
-    let installed = rename_synced(&plan.target, &directory.join("previous")).and_then(|_| {
+    let previous = directory.join("previous");
+    let installed = swap::rename_within_volume(&plan.target, &previous).and_then(|same_volume| {
+        if !same_volume {
+            swap::copy_complete(&plan.target, &previous)?;
+        }
         write_outcome(
             directory,
             plan,
@@ -760,9 +762,13 @@ fn replace_and_restart(
             None,
             None,
         )?;
-        rename_synced(payload, &plan.target)?;
+        if same_volume {
+            rename_synced(payload, &plan.target)?;
+        } else {
+            swap::replace_across_volumes(payload, &plan.target)?;
+        }
         if plan.kind == InstallKind::MacBundle {
-            bundle::verify_bundle(&plan.target, &directory.join("previous"))?;
+            bundle::verify_bundle(&plan.target, &previous)?;
         }
         Ok(())
     });
@@ -853,10 +859,13 @@ fn rollback(plan: &Plan, directory: &Path) -> Result<(), String> {
         }
         return Err("Previous installation is missing".to_owned());
     }
-    if plan.target.exists() {
-        rename_synced(&plan.target, &directory.join("failed"))?;
+    if (plan.target.exists()
+        && !swap::rename_within_volume(&plan.target, &directory.join("failed"))?)
+        || !swap::rename_within_volume(&backup, &plan.target)?
+    {
+        swap::replace_across_volumes(&backup, &plan.target)?;
     }
-    rename_synced(&backup, &plan.target)
+    Ok(())
 }
 
 fn restart_previous(plan: &Plan) -> Result<Child, String> {
@@ -1546,13 +1555,14 @@ fn atomic_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
 }
 
 fn rename_synced(source: &Path, destination: &Path) -> Result<(), String> {
-    if destination.exists() {
-        return Err("Update rename destination already exists".to_owned());
+    if swap::rename_within_volume(source, destination)? {
+        Ok(())
+    } else {
+        Err(format!(
+            "Could not replace {}: it is on another volume",
+            source.display()
+        ))
     }
-    fs::rename(source, destination)
-        .map_err(|error| format!("Could not replace {}: {error}", source.display()))?;
-    sync_directory(source.parent().ok_or("Missing source parent")?)?;
-    sync_directory(destination.parent().ok_or("Missing destination parent")?)
 }
 
 fn sync_directory(path: &Path) -> Result<(), String> {

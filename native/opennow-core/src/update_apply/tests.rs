@@ -708,7 +708,49 @@ fn spawn_without_startup_acknowledgement_rolls_back_the_complete_directory() {
 #[test]
 fn portable_directory_replacement_requires_ack_and_preserves_settings() {
     let directory = TempDir::new().unwrap();
-    let plan = plan(directory.path(), InstallKind::WindowsPortable);
+    replace_portable_directory(directory.path(), &directory);
+}
+
+/// Another volume than the temporary folder, if this system has one.
+fn other_volume() -> Option<TempDir> {
+    let path = std::env::var_os("OPENNOW_TEST_OTHER_VOLUME")
+        .map_or_else(|| PathBuf::from("/dev/shm"), PathBuf::from);
+    path.is_dir().then(|| TempDir::new_in(path).unwrap())
+}
+
+#[test]
+fn an_installation_on_another_volume_is_replaced() {
+    let Some(installation) = other_volume() else {
+        return;
+    };
+    let directory = TempDir::new().unwrap();
+    replace_portable_directory(installation.path(), &directory);
+    assert_eq!(fs::read_dir(installation.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn an_installation_on_another_volume_is_restored_after_a_failed_start() {
+    let Some(installation) = other_volume() else {
+        return;
+    };
+    let directory = TempDir::new().unwrap();
+    let plan = plan(installation.path(), InstallKind::WindowsPortable);
+    fs::create_dir_all(plan.application_executable.parent().unwrap()).unwrap();
+    fs::write(&plan.application_executable, b"old executable").unwrap();
+    let payload = directory.path().join("payload");
+    stage_native_executable(&payload.join("bin/OpenNOW.exe"));
+    assert!(
+        replace_and_restart(&plan, directory.path(), &payload, Duration::from_millis(30)).is_err()
+    );
+    assert_eq!(
+        fs::read(&plan.application_executable).unwrap(),
+        b"old executable"
+    );
+    assert_eq!(fs::read_dir(installation.path()).unwrap().count(), 1);
+}
+
+fn replace_portable_directory(installation: &Path, directory: &TempDir) {
+    let plan = plan(installation, InstallKind::WindowsPortable);
     fs::create_dir_all(plan.application_executable.parent().unwrap()).unwrap();
     fs::write(&plan.application_executable, b"old executable").unwrap();
     fs::write(plan.target.join("old-only.dll"), b"old dependency").unwrap();

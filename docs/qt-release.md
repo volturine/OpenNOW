@@ -90,7 +90,7 @@ A release has exactly three files. All are required. There are no Windows ARM64,
 ARM64, DEB, or Flatpak packages; installed apps of those kinds are not offered these releases.
 macOS is built on [the fork owner's Mac](mac-runner.md), so a release waits while that Mac is off.
 
-- `OpenNOW-Qt-<version>-Windows-x64.exe` is the whole app in one unsigned file. See
+- `OpenNOW.exe` is the whole app in one unsigned file. See
   [the single Windows executable](#the-single-windows-executable).
 - `OpenNOW-Qt-<version>-Linux-x64.AppImage`. Make the file executable before starting it.
 - `OpenNOW-Qt-<version>-Darwin-arm64.dmg` is for Apple Silicon Macs with macOS 13+, Developer
@@ -106,7 +106,13 @@ The file is a small launcher (`native/opennow-core/src/update_apply/launcher.rs`
 application ZIP. The first start unpacks the ZIP into `%LOCALAPPDATA%\OpenNOW App\app`; later
 starts reuse it and unpack again only when the content changed or a file is missing. The folder
 stays the same, so pinned icons and `opennow://` links survive updates. Settings remain in
-`%APPDATA%\OpenNOW`. An in-app update replaces the `.exe` where the user keeps it.
+`%APPDATA%\OpenNOW`. An in-app update replaces the `.exe` where the user keeps it, under the name
+it has there; that is why the released file name has no version. The update is prepared in an
+`.opennow-update-<id>` folder in the system's temporary folder, which also holds the previous version
+for rollback, and is deleted after the update. If the `.exe` is on another drive, the new file is
+copied beside it just before the two are swapped. Versions up to 1.1.14 left such folders beside the
+`.exe`; the app deletes them at startup, except one that still holds the previous app after a failed
+rollback.
 If that file was moved or deleted, the app says so instead of offering the update.
 
 Windows shows a SmartScreen warning the first time because the file is not code-signed. To remove
@@ -115,6 +121,9 @@ OpenNOW, delete the `.exe` and `%LOCALAPPDATA%\OpenNOW App`.
 Versions up to 1.1.5 used another package set and separate manifest files, so they cannot update to
 these releases. Download the new file once by hand. On Windows, uninstall the old
 OpenNOW first: the new file does not touch it, and its Start menu entry keeps opening the old version.
+
+Windows versions up to 1.1.14 look for the old file name with a version in it, so they report a new
+release but cannot install it. Download `OpenNOW.exe` once by hand and delete the old file.
 
 ## What CI verifies
 
