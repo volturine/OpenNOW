@@ -301,7 +301,7 @@ pub fn prepare_update(request: PrepareRequest) -> Result<PreparedUpdate, String>
         data_dir.join("updates")
     } else {
         swap::require_writable(target.parent().ok_or("Installation has no parent")?)?;
-        swap::work_directory()?
+        swap::work_directory(&data_dir.join("updates"))?
     };
     fs::create_dir_all(&parent).map_err(|error| error.to_string())?;
     let directory = parent.join(format!(

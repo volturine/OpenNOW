@@ -713,8 +713,18 @@ fn portable_directory_replacement_requires_ack_and_preserves_settings() {
 
 /// Another volume than the temporary folder, if this system has one.
 fn other_volume() -> Option<TempDir> {
+    // Windows build machines often keep the sources and the temporary folder on different drives.
+    let default = if cfg!(windows) {
+        env!("CARGO_MANIFEST_DIR")
+    } else {
+        "/dev/shm"
+    };
     let path = std::env::var_os("OPENNOW_TEST_OTHER_VOLUME")
-        .map_or_else(|| PathBuf::from("/dev/shm"), PathBuf::from);
+        .map_or_else(|| PathBuf::from(default), PathBuf::from);
+    #[cfg(target_os = "linux")]
+    if !swap::allows_programs(&path) {
+        return None;
+    }
     path.is_dir().then(|| TempDir::new_in(path).unwrap())
 }
 

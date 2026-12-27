@@ -30,13 +30,21 @@ pub fn discard_transactions(directories: Vec<PathBuf>) {
 }
 
 /// The folders that versions up to 1.1.14 left beside the installation, except the active one.
+/// Without an active one, this also removes the remains of an interrupted copy.
 ///
 /// Only Windows shows them to the user, and on macOS reading the folder can ask for permission.
 pub fn leftover_transactions(active: Option<&PreparedUpdate>) -> Vec<PathBuf> {
     #[cfg(windows)]
     {
-        installation_directory()
-            .map(|directory| transactions_in(&directory, active))
+        let Some(target) = installation() else {
+            return Vec::new();
+        };
+        if active.is_none() {
+            let _ = super::swap::remove_interrupted(&target);
+        }
+        target
+            .parent()
+            .map(|directory| transactions_in(directory, active))
             .unwrap_or_default()
     }
     #[cfg(not(windows))]
@@ -47,7 +55,7 @@ pub fn leftover_transactions(active: Option<&PreparedUpdate>) -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-fn installation_directory() -> Option<PathBuf> {
+fn installation() -> Option<PathBuf> {
     use super::{InstallKind, canonical_file, installation_target, launcher};
     let application =
         canonical_file(Path::new(&std::env::var_os("OPENNOW_APP_EXECUTABLE")?)).ok()?;
@@ -56,8 +64,7 @@ fn installation_directory() -> Option<PathBuf> {
     } else {
         InstallKind::WindowsPortable
     };
-    let target = installation_target(kind, &application).ok()?;
-    target.parent().map(Path::to_path_buf)
+    installation_target(kind, &application).ok()
 }
 
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]

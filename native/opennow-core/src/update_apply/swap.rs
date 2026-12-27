@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Where updates are prepared: out of the user's sight, and never beside the application.
-pub(super) fn work_directory() -> Result<PathBuf, String> {
+///
+/// The helper starts there, so on Linux systems that forbid this it is the application's own
+/// update folder.
+pub(super) fn work_directory(own: &Path) -> Result<PathBuf, String> {
     // /tmp is often held in memory, which is too small for several copies of the application.
     #[cfg(target_os = "linux")]
     let directory = std::env::var_os("TMPDIR")
@@ -15,8 +18,26 @@ pub(super) fn work_directory() -> Result<PathBuf, String> {
         .map_or_else(|| PathBuf::from("/var/tmp"), PathBuf::from);
     #[cfg(not(target_os = "linux"))]
     let directory = std::env::temp_dir();
+    #[cfg(target_os = "linux")]
+    let directory = if allows_programs(&directory) {
+        directory
+    } else {
+        own.to_path_buf()
+    };
+    let _ = own;
     fs::canonicalize(&directory)
         .map_err(|error| format!("Cannot open the temporary folder: {error}"))
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn allows_programs(directory: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(directory.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
+    unsafe { libc::statvfs(path.as_ptr(), &mut volume) == 0 }
+    &&volume.f_flag & libc::ST_NOEXEC == 0
 }
 
 /// Fails while the application is still open if its folder does not allow the replacement.
@@ -85,15 +106,22 @@ pub(super) fn replace_across_volumes(source: &Path, target: &Path) -> Result<(),
 /// Copies an application to the volume of the target, which it leaves alone.
 pub(super) fn copy_beside(source: &Path, target: &Path) -> Result<PathBuf, String> {
     let new = beside(target, "new");
-    super::remove_path(&new)?;
+    remove_interrupted(target)?;
     copy_complete(source, &new)?;
     Ok(new)
+}
+
+/// Removes what an interrupted replacement across volumes left beside the target.
+pub(super) fn remove_interrupted(target: &Path) -> Result<(), String> {
+    for purpose in ["partial", "new", "old"] {
+        super::remove_path(&beside(target, purpose))?;
+    }
+    Ok(())
 }
 
 /// Replaces the target with the copy made beside it.
 pub(super) fn swap_in(new: &Path, target: &Path) -> Result<(), String> {
     let old = beside(target, "old");
-    super::remove_path(&old)?;
     let replaced = target.exists();
     let result = if replaced {
         rename_synced(target, &old)
