@@ -8612,6 +8612,15 @@ private struct NativeStreamVirtualControllerOverlay: View {
             let compact = proxy.size.width < 600
             let buttonSize = (compact ? 34.0 : 42.0) * layout.buttonScale
             let stickSize = (compact ? 68.0 : 84.0) * layout.stickScale
+            // Three top pairs share the width: 8 pt inside each pair and between pairs.
+            let safeWidth = proxy.size.width - proxy.safeAreaInsets.leading - proxy.safeAreaInsets.trailing
+                - 2 * (8 + max(touchSettings.edgePadding, 0))
+            let topWidth = max(buttonSize * 0.6,
+                               min(buttonSize * (compact ? 1.25 : 1.5), (safeWidth / layout.scale - 40) / 6))
+            // Side by side, two mirrored clusters are wider than an upright iPhone.
+            let cluster = compact
+                ? AnyLayout(VStackLayout(spacing: 5))
+                : AnyLayout(HStackLayout(alignment: .bottom, spacing: 10))
 
             ZStack {
                 if touchSettings.controllerPreset.supportsControlModeSelection && touchSettings.controlMode == .splitTouchpad, !editing {
@@ -8645,12 +8654,14 @@ private struct NativeStreamVirtualControllerOverlay: View {
                             NativeStreamVirtualHoldButton(
                                 label: "L1",
                                 size: buttonSize,
+                                width: topWidth,
                                 part: .shoulder,
                                 pressed: { inputBridge.setVirtualButton(.leftShoulder, pressed: $0) }
                             )
                             NativeStreamVirtualHoldButton(
                                 label: "L2",
                                 size: buttonSize,
+                                width: topWidth,
                                 part: .shoulder,
                                 pressed: { inputBridge.setVirtualTrigger(.left, value: $0 ? 1 : 0) }
                             )
@@ -8668,12 +8679,16 @@ private struct NativeStreamVirtualControllerOverlay: View {
                                 label: "View",
                                 systemImage: "rectangle.on.rectangle",
                                 size: buttonSize,
+                                width: topWidth,
+                                part: .shoulder,
                                 pressed: { inputBridge.setVirtualButton(.options, pressed: $0) }
                             )
                             NativeStreamVirtualHoldButton(
                                 label: "Menu",
                                 systemImage: "line.3.horizontal",
                                 size: buttonSize,
+                                width: topWidth,
+                                part: .shoulder,
                                 pressed: { inputBridge.setVirtualButton(.menu, pressed: $0) }
                             )
                         }
@@ -8689,12 +8704,14 @@ private struct NativeStreamVirtualControllerOverlay: View {
                             NativeStreamVirtualHoldButton(
                                 label: "R2",
                                 size: buttonSize,
+                                width: topWidth,
                                 part: .shoulder,
                                 pressed: { inputBridge.setVirtualTrigger(.right, value: $0 ? 1 : 0) }
                             )
                             NativeStreamVirtualHoldButton(
                                 label: "R1",
                                 size: buttonSize,
+                                width: topWidth,
                                 part: .shoulder,
                                 pressed: { inputBridge.setVirtualButton(.rightShoulder, pressed: $0) }
                             )
@@ -8707,7 +8724,8 @@ private struct NativeStreamVirtualControllerOverlay: View {
                         containerSize: proxy.size,
                         safeAreaInsets: proxy.safeAreaInsets
                     ) {
-                        HStack(alignment: .bottom, spacing: compact ? 5 : 10) {
+                        cluster {
+                            if compact { NativeStreamVirtualDPad(size: buttonSize, inputBridge: inputBridge) }
                             if touchSettings.controlMode == .virtualSticks {
                                 NativeStreamVirtualStickView(
                                     label: "L",
@@ -8718,7 +8736,7 @@ private struct NativeStreamVirtualControllerOverlay: View {
                                     pressed: { inputBridge.setVirtualButton(.leftStick, pressed: $0) }
                                 )
                             }
-                            NativeStreamVirtualDPad(size: buttonSize * 0.72, inputBridge: inputBridge)
+                            if !compact { NativeStreamVirtualDPad(size: buttonSize, inputBridge: inputBridge) }
                         }
                     }
 
@@ -8728,7 +8746,8 @@ private struct NativeStreamVirtualControllerOverlay: View {
                         containerSize: proxy.size,
                         safeAreaInsets: proxy.safeAreaInsets
                     ) {
-                        HStack(alignment: .bottom, spacing: compact ? 5 : 10) {
+                        cluster {
+                            NativeStreamVirtualFaceButtons(size: buttonSize, inputBridge: inputBridge)
                             if touchSettings.controlMode == .virtualSticks {
                                 NativeStreamVirtualStickView(
                                     label: "R",
@@ -8739,7 +8758,6 @@ private struct NativeStreamVirtualControllerOverlay: View {
                                     pressed: { inputBridge.setVirtualButton(.rightStick, pressed: $0) }
                                 )
                             }
-                            NativeStreamVirtualFaceButtons(size: buttonSize, inputBridge: inputBridge)
                         }
                     }
 
@@ -8982,39 +9000,50 @@ private struct NativeStreamControlGroupSizePreferenceKey: PreferenceKey {
     }
 }
 
+/// Four equal buttons in a diamond. The D-pad and the face buttons share it, so they always match.
+private struct NativeStreamVirtualButtonDiamond: View {
+    @Environment(\.touchControllerSkin) private var skin
+    let size: CGFloat
+    let button: (Edge, CGFloat) -> NativeStreamVirtualHoldButton
+
+    var body: some View {
+        let size = max(size, 44)
+        let reach = size * skin.diamondReach
+        ZStack {
+            button(.top, size).offset(y: -reach)
+            button(.trailing, size).offset(x: reach)
+            button(.bottom, size).offset(y: reach)
+            button(.leading, size).offset(x: -reach)
+        }
+        .frame(width: size + reach * 2, height: size + reach * 2)
+        .accessibilityElement(children: .contain)
+    }
+}
+
 private struct NativeStreamVirtualDPad: View {
     let size: CGFloat
     let inputBridge: NativeStreamInputBridge
 
     var body: some View {
-        Grid(horizontalSpacing: 2, verticalSpacing: 2) {
-            GridRow {
-                Color.clear.frame(width: size, height: size)
-                directionButton("chevron.up", .dpadUp)
-                Color.clear.frame(width: size, height: size)
-            }
-            GridRow {
-                directionButton("chevron.left", .dpadLeft)
-                Color.clear.frame(width: size, height: size)
-                directionButton("chevron.right", .dpadRight)
-            }
-            GridRow {
-                Color.clear.frame(width: size, height: size)
-                directionButton("chevron.down", .dpadDown)
-                Color.clear.frame(width: size, height: size)
+        NativeStreamVirtualButtonDiamond(size: size) { edge, size in
+            switch edge {
+            case .top: return directionButton("up", .dpadUp, size: size)
+            case .leading: return directionButton("left", .dpadLeft, size: size)
+            case .bottom: return directionButton("down", .dpadDown, size: size)
+            case .trailing: return directionButton("right", .dpadRight, size: size)
             }
         }
-        .accessibilityElement(children: .contain)
         .accessibilityLabel("Directional pad")
     }
 
     private func directionButton(
-        _ image: String,
-        _ button: NativeStreamVirtualGamepadButton
-    ) -> some View {
+        _ direction: String,
+        _ button: NativeStreamVirtualGamepadButton,
+        size: CGFloat
+    ) -> NativeStreamVirtualHoldButton {
         NativeStreamVirtualHoldButton(
-            label: image.replacingOccurrences(of: "chevron.", with: "D-pad "),
-            systemImage: image,
+            label: "D-pad \(direction)",
+            systemImage: "chevron.\(direction)",
             size: size,
             part: .direction,
             pressed: { inputBridge.setVirtualButton(button, pressed: $0) }
@@ -9027,15 +9056,14 @@ private struct NativeStreamVirtualFaceButtons: View {
     let inputBridge: NativeStreamInputBridge
 
     var body: some View {
-        let size = max(size, 44)
-        ZStack {
-            faceButton("Y", .y, color: .yellow, size: size).offset(y: -size * 0.82)
-            faceButton("B", .b, color: .red, size: size).offset(x: size * 0.82)
-            faceButton("A", .a, color: .green, size: size).offset(y: size * 0.82)
-            faceButton("X", .x, color: .blue, size: size).offset(x: -size * 0.82)
+        NativeStreamVirtualButtonDiamond(size: size) { edge, size in
+            switch edge {
+            case .top: return faceButton("Y", .y, color: .yellow, size: size)
+            case .leading: return faceButton("X", .x, color: .blue, size: size)
+            case .bottom: return faceButton("A", .a, color: .green, size: size)
+            case .trailing: return faceButton("B", .b, color: .red, size: size)
+            }
         }
-        .frame(width: size * 2.7, height: size * 2.7)
-        .accessibilityElement(children: .contain)
         .accessibilityLabel("Face buttons")
     }
 
@@ -9044,7 +9072,7 @@ private struct NativeStreamVirtualFaceButtons: View {
         _ button: NativeStreamVirtualGamepadButton,
         color: Color,
         size: CGFloat
-    ) -> some View {
+    ) -> NativeStreamVirtualHoldButton {
         NativeStreamVirtualHoldButton(
             label: label,
             size: size,

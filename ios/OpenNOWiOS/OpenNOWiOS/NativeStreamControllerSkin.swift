@@ -56,6 +56,10 @@ struct NativeStreamControllerSkin: Equatable {
         }
     }
 
+    /// How far a diamond's buttons sit from its centre, in button sizes. Square caps need more
+    /// room than round ones to keep their corners apart.
+    var diamondReach: CGFloat { style == .retro || style == .contrast ? 1.02 : 0.82 }
+
     func capFill(pressed: Bool) -> AnyShapeStyle {
         switch style {
         case .solid:
@@ -131,7 +135,7 @@ private struct NativeStreamControllerSkinKey: EnvironmentKey {
     static let defaultValue = NativeStreamControllerSkin(settings: .default)
 }
 
-/// The skin only changes painting. All existing touch targets and input mappings stay in place.
+/// The skin changes painting, and `diamondReach` spaces out square caps. Input mappings stay in place.
 enum NativeStreamControllerShape: Shape {
     case circle, capsule, rounded(CGFloat), polygon(Int)
 

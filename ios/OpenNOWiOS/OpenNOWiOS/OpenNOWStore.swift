@@ -1941,6 +1941,14 @@ struct AppSettings: Codable, Equatable {
         if touchControlLayouts["fortnite-mobile"] == .legacyFortniteMobile || touchControlLayouts["fortnite-mobile"] == .legacyShrunkFortniteMobile {
             touchControlLayouts["fortnite-mobile"] = .fortniteMobile
         }
+        // The right cluster's old default did not mirror the left one. Move it only if the player
+        // never dragged it; their other layout choices stay.
+        if touchControlLayouts["default"]?.rightCluster == TouchControlLayout.legacyStandardRightCluster {
+            touchControlLayouts["default"]?.rightCluster = TouchControlLayout.standard.rightCluster
+        }
+        if touchControlLayouts["fortnite-mobile"]?.rightCluster == TouchControlLayout.legacyFortniteMobileRightCluster {
+            touchControlLayouts["fortnite-mobile"]?.rightCluster = TouchControlLayout.fortniteMobile.rightCluster
+        }
     }
 
     mutating func normalizeStreamDefaults() {
@@ -2333,7 +2341,7 @@ struct TouchControlLayout: Codable, Equatable {
         topCenter: .init(x: 0.50, y: 0.12),
         topRight: .init(x: 0.86, y: 0.12),
         leftStick: .init(x: 0.18, y: 0.77),
-        rightCluster: .init(x: 0.83, y: 0.76),
+        rightCluster: .init(x: 0.82, y: 0.77),
         bottomCenter: .init(x: 0.50, y: 0.88)
     )
 
@@ -2346,9 +2354,12 @@ struct TouchControlLayout: Codable, Equatable {
         topCenter: .init(x: 0.50, y: 0.11),
         topRight: .init(x: 0.84, y: 0.11),
         leftStick: .init(x: 0.17, y: 0.77),
-        rightCluster: .init(x: 0.84, y: 0.75),
+        rightCluster: .init(x: 0.83, y: 0.77),
         bottomCenter: .init(x: 0.50, y: 0.86)
     )
+
+    static let legacyStandardRightCluster = TouchControlPoint(x: 0.83, y: 0.76)
+    static let legacyFortniteMobileRightCluster = TouchControlPoint(x: 0.84, y: 0.75)
 
     static let legacyStandard = TouchControlLayout(
         scale: 1,

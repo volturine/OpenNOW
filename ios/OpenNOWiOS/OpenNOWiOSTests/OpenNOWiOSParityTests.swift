@@ -157,6 +157,27 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertEqual(settings, expected)
     }
 
+    func testTouchLayoutMigrationMirrorsOnlyAnUntouchedRightCluster() {
+        var settings = AppSettings.default
+        var saved = TouchControlLayout.standard
+        saved.scale = 1.4
+        saved.rightCluster = TouchControlPoint(x: 0.83, y: 0.76)
+        settings.touchControlLayouts["default"] = saved
+        var dragged = TouchControlLayout.fortniteMobile
+        dragged.rightCluster = TouchControlPoint(x: 0.7, y: 0.6)
+        settings.touchControlLayouts["fortnite-mobile"] = dragged
+
+        settings.migrateLegacyTouchControlDefaults()
+
+        saved.rightCluster = TouchControlLayout.standard.rightCluster
+        XCTAssertEqual(settings.touchControlLayouts["default"], saved)
+        XCTAssertEqual(settings.touchControlLayouts["fortnite-mobile"], dragged)
+        for layout in TouchControlLayout.defaultProfiles.values {
+            XCTAssertEqual(layout.leftStick.x + layout.rightCluster.x, 1, accuracy: 0.0001)
+            XCTAssertEqual(layout.leftStick.y, layout.rightCluster.y)
+        }
+    }
+
     func testEndAllConfirmationRejectsReplacedAndAdvancedSessions() {
         var session = queueFixture()
         let target = SessionTerminationConfirmation(generation: UUID(), operation: UUID(),
