@@ -2275,26 +2275,25 @@ struct TouchControlLayout: Codable, Equatable {
     /// Optional per-control positions used by independent presets. Old group layouts omit
     /// these keys and continue using their existing grouped positions.
     var independentPositions: [String: TouchControlPoint]
-    /// Each control's own size, on top of the layout-wide scales. A control at 100% is left out.
+    /// Each control's own size, on top of the layout-wide scales.
     private(set) var controlScales: [String: Double] = [:]
 
     static let controlScaleRange = 0.5...2.0
 
+    /// The top buttons were once resized in pairs. Until one has its own size it keeps its pair's.
+    private static let pairs = [
+        "standard.l1": "topLeft", "standard.l2": "topLeft",
+        "standard.view": "topCenter", "standard.menu": "topCenter",
+        "standard.r2": "topRight", "standard.r1": "topRight",
+    ]
+
     func controlScale(_ id: String) -> Double {
-        min(max(controlScales[id] ?? 1, Self.controlScaleRange.lowerBound), Self.controlScaleRange.upperBound)
+        let scale = controlScales[id] ?? Self.pairs[id].flatMap { controlScales[$0] } ?? 1
+        return min(max(scale, Self.controlScaleRange.lowerBound), Self.controlScaleRange.upperBound)
     }
 
     mutating func setControlScale(_ scale: Double, for id: String) {
-        controlScales[id] = abs(scale - 1) < 0.001 ? nil : scale
-    }
-
-    mutating func setPoint(_ point: TouchControlPoint, for id: String) {
-        switch id {
-        case "topLeft": topLeft = point
-        case "topCenter": topCenter = point
-        case "topRight": topRight = point
-        default: independentPositions[id] = point
-        }
+        controlScales[id] = scale
     }
 
     enum CodingKeys: String, CodingKey {

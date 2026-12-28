@@ -236,6 +236,40 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(TouchControlLayout.self, from: JSONEncoder().encode(resized)), resized)
     }
 
+    func testTopButtonsKeepTheirSavedPairUntilEditedAlone() throws {
+        let size = CGSize(width: 1180, height: 820)
+        let geometry = TouchLayoutGeometry(container: size, insets: EdgeInsets(), settings: .default)
+        var layout = TouchControlLayout.standard
+        layout.topLeft = TouchControlPoint(x: 0.2, y: 0.45)
+        layout.topRight = TouchControlPoint(x: 0.8, y: 0.45)
+        layout.setControlScale(0.85, for: "topLeft")
+        layout.setControlScale(0.85, for: "topRight")
+        let metrics = NativeStreamStandardMetrics(width: size.width, layout: layout, settings: .default, geometry: geometry)
+        func control(_ id: NativeStreamStandardControl, _ layout: TouchControlLayout) throws -> TouchLayoutControl {
+            try XCTUnwrap(metrics.controls(layout).first { $0.id == id.rawValue })
+        }
+        let r2 = try control(.r2, layout), r1 = try control(.r1, layout)
+        let pair = geometry.center(for: layout.topRight, size: .zero)
+        XCTAssertEqual((r2.center.x + r1.center.x) / 2, pair.x, accuracy: 0.01)
+        XCTAssertEqual(r1.center.y, pair.y, accuracy: 0.01)
+        XCTAssertEqual(r1.frame.minX - r2.frame.maxX, 8 * 0.85, accuracy: 0.01)
+        XCTAssertEqual(r1.frame.width, metrics.topWidth * 0.85, accuracy: 0.01)
+        XCTAssertTrue(geometry.isMirrored(metrics.controls(layout)))
+
+        let target = CGPoint(x: 900, y: 250)
+        let moved = TouchLayoutEdit(id: r1.id, change: .move(target))
+            .applied(to: layout, controls: metrics.controls(layout), mirroring: true, geometry: geometry)
+        XCTAssertEqual(try control(.r1, moved).center.x, target.x, accuracy: 0.01)
+        XCTAssertEqual(try control(.l1, moved).center.x, size.width - target.x, accuracy: 0.01)
+        XCTAssertEqual(try control(.r2, moved), r2, "The other button of the pair stays")
+
+        // Back to 100% means 100%, not the pair's saved size.
+        let resized = TouchLayoutEdit(id: r1.id, change: .resize(1))
+            .applied(to: layout, controls: metrics.controls(layout), mirroring: false, geometry: geometry)
+        XCTAssertEqual(try control(.r1, resized).scale, 1)
+        XCTAssertEqual(try control(.r2, resized), r2)
+    }
+
     func testEndAllConfirmationRejectsReplacedAndAdvancedSessions() {
         var session = queueFixture()
         let target = SessionTerminationConfirmation(generation: UUID(), operation: UUID(),
