@@ -169,9 +169,6 @@
         }
       }
     },
-    "%lld saved positions" : {
-
-    },
     "%lld users" : {
 
     },
@@ -729,13 +726,13 @@
     "Down arrow" : {
 
     },
-    "Drag the highlighted controls" : {
+    "Drag a control to move it. Tap it to resize." : {
 
     },
     "Drag the left half to move and the right half to look." : {
 
     },
-    "Drag to move this control group" : {
+    "Drag to move this control" : {
 
     },
     "Duration" : {
@@ -1322,6 +1319,9 @@
     "Minimize" : {
 
     },
+    "Mirror" : {
+
+    },
     "Mirrored buttons share a shortcut. Assign an unused controller input to keep it separate." : {
 
     },
@@ -1566,7 +1566,7 @@
     "Outer Ring" : {
 
     },
-    "Outlined controls with separate sticks and stick-click buttons. The center gamepad opens stream controls. Edit the layout to move each control." : {
+    "Outlined controls with separate sticks and stick-click buttons. The center gamepad opens stream controls. Edit the layout to move and resize each control." : {
 
     },
     "Owned on %@" : {
@@ -1854,6 +1854,9 @@
 
     },
     "Reset filters" : {
+
+    },
+    "Reset layout" : {
 
     },
     "Reset settings?" : {
@@ -2157,6 +2160,9 @@
 
     },
     "Single Button" : {
+
+    },
+    "Size" : {
 
     },
     "Size and position controls adjust the default layout. Game-specific layouts are kept. To move individual controls while playing, choose Edit Layout in stream controls. Native touch can take priority over the on-screen controller in supported games." : {
@@ -2560,6 +2566,9 @@
 
     },
     "Unavailable" : {
+
+    },
+    "Undo" : {
 
     },
     "Unmute ad" : {

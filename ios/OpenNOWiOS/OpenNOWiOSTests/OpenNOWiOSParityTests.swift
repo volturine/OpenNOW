@@ -178,6 +178,45 @@ final class OpenNOWiOSParityTests: XCTestCase {
         }
     }
 
+    func testTouchLayoutEditMovesSnapsMirrorsAndResizes() throws {
+        var settings = TouchSettings.default
+        settings.leftOffsetX = 12
+        settings.rightOffsetY = -9
+        let size = CGSize(width: 1180, height: 820)
+        let geometry = TouchLayoutGeometry(container: size, insets: EdgeInsets(), settings: settings)
+        let layout = TouchControlLayout.standard
+        let metrics = NativeStreamStandardMetrics(width: size.width, layout: layout, settings: settings, geometry: geometry)
+        func control(_ id: NativeStreamStandardControl, _ layout: TouchControlLayout) throws -> TouchLayoutControl {
+            try XCTUnwrap(metrics.controls(layout).first { $0.id == id.rawValue })
+        }
+        let stick = try control(.leftStick, layout)
+        let dpad = try control(.dpad, layout)
+
+        // Free of other lines, a control goes where it is dragged, and its mirror goes opposite.
+        let target = CGPoint(x: 330, y: 400)
+        let move = TouchLayoutEdit.moving(stick, to: target, among: metrics.controls(layout), mirroring: true, geometry: geometry)
+        XCTAssertEqual(move.change, .move(target))
+        XCTAssertEqual(move.guides, [])
+        let moved = move.applied(to: layout, controls: metrics.controls(layout), mirroring: true, geometry: geometry)
+        XCTAssertEqual(try control(.leftStick, moved).center.x, target.x, accuracy: 0.01)
+        XCTAssertEqual(try control(.leftStick, moved).center.y, target.y, accuracy: 0.01)
+        XCTAssertEqual(try control(.rightStick, moved).center.x, size.width - target.x, accuracy: 0.01)
+        XCTAssertEqual(try control(.rightStick, moved).center.y, target.y, accuracy: 0.01)
+        XCTAssertEqual(try control(.dpad, moved), dpad, "The neighbour stays")
+
+        // Close to another control's middle, it lines up with it and says so.
+        let near = CGPoint(x: target.x, y: dpad.center.y + 1)
+        let snapped = TouchLayoutEdit.moving(stick, to: near, among: metrics.controls(layout), mirroring: true, geometry: geometry)
+        XCTAssertEqual(snapped.change, .move(CGPoint(x: near.x, y: dpad.center.y)))
+        XCTAssertEqual(snapped.guides, [.horizontal(dpad.center.y)])
+
+        let resized = TouchLayoutEdit(id: dpad.id, change: .resize(1.5))
+            .applied(to: moved, controls: metrics.controls(moved), mirroring: false, geometry: geometry)
+        XCTAssertEqual(try control(.dpad, resized).frame.width, dpad.frame.width * 1.5, accuracy: 0.01)
+        XCTAssertEqual(resized.controlScale(NativeStreamStandardControl.faceButtons.rawValue), 1)
+        XCTAssertEqual(try JSONDecoder().decode(TouchControlLayout.self, from: JSONEncoder().encode(resized)), resized)
+    }
+
     func testEndAllConfirmationRejectsReplacedAndAdvancedSessions() {
         var session = queueFixture()
         let target = SessionTerminationConfirmation(generation: UUID(), operation: UUID(),

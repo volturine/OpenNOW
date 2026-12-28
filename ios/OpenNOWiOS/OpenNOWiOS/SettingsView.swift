@@ -1605,7 +1605,7 @@ struct SettingsView: View {
                     )
                 }
                 if store.settings.touch.controllerPreset.usesIndependentControls {
-                    Text("Outlined controls with separate sticks and stick-click buttons. The center gamepad opens stream controls. Edit the layout to move each control.")
+                    Text("Outlined controls with separate sticks and stick-click buttons. The center gamepad opens stream controls. Edit the layout to move and resize each control.")
                         .font(.openNow.caption).foregroundStyle(theme.textMuted)
                 }
                 #if os(iOS) && canImport(WebRTC)
