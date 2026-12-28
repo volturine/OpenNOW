@@ -2661,7 +2661,7 @@ struct NativeStreamControlsPanel: View {
             NativeStreamPanelSection(title: "Position") {
                 NativeStreamActionRow(
                     title: "Edit layout",
-                    value: touch.controllerPreset.usesIndependentControls ? "Drag individual controls" : "Drag control groups",
+                    value: "Move and resize controls",
                     actionLabel: coordinator.touchLayoutEditing ? "Resume" : "Edit"
                 ) {
                     coordinator.beginTouchLayoutEditing()
@@ -5096,25 +5096,8 @@ final class NativeStreamCoordinator: NSObject, ObservableObject {
         onTouchLayoutChange(touchLayoutProfile, touchLayout)
     }
 
-    fileprivate func setTouchLayoutPosition(
-        _ group: String,
-        _ point: TouchControlPoint
-    ) {
-        let normalized = TouchControlPoint(
-            x: min(max(point.x, 0), 1),
-            y: min(max(point.y, 0), 1)
-        )
-        updateTouchLayout { layout in
-            switch group {
-            case "topLeft": layout.topLeft = normalized
-            case "topCenter": layout.topCenter = normalized
-            case "topRight": layout.topRight = normalized
-            case "leftStick": layout.leftStick = normalized
-            case "rightCluster": layout.rightCluster = normalized
-            case "bottomCenter": layout.bottomCenter = normalized
-            default: layout.independentPositions[group] = normalized
-            }
-        }
+    fileprivate func setTouchLayout(_ layout: TouchControlLayout) {
+        updateTouchLayout { $0 = layout }
     }
 
     fileprivate func sendVirtualKey(_ key: NativeStreamVirtualKey) {
@@ -8492,7 +8475,7 @@ struct NativeStreamTouchControlsLayer: View {
                         touchSettings: coordinator.liveSettings.touch,
                         editing: coordinator.touchLayoutEditing,
                         inputEnabled: coordinator.virtualControllerInputEnabled,
-                        onPositionChange: coordinator.setTouchLayoutPosition,
+                        onLayoutChange: coordinator.setTouchLayout,
                         onOpenHub: coordinator.toggleControlsPanel,
                         onReset: coordinator.resetTouchLayout,
                         onDoneEditing: coordinator.endTouchLayoutEditing
@@ -8577,51 +8560,134 @@ private extension GeometryProxy {
     }
 }
 
-private enum NativeStreamTouchControlGroup: String, CaseIterable {
+/// The parts of the Standard layout that move and resize on their own.
+enum NativeStreamStandardControl: String, CaseIterable {
     case topLeft
     case topCenter
     case topRight
-    case leftStick
-    case rightCluster
+    case leftStick = "standard.leftStick"
+    case dpad = "standard.dpad"
+    case faceButtons = "standard.faceButtons"
+    case rightStick = "standard.rightStick"
 
     var label: String {
         switch self {
-        case .topLeft: return "Left shoulder buttons"
-        case .topCenter: return "View and Menu buttons"
-        case .topRight: return "Right shoulder buttons"
-        case .leftStick: return "Left stick and directional pad"
-        case .rightCluster: return "Right stick and face buttons"
+        case .topLeft: return "L1 and L2"
+        case .topCenter: return "View and Menu"
+        case .topRight: return "R2 and R1"
+        case .leftStick: return "Left stick"
+        case .dpad: return "D-pad"
+        case .faceButtons: return "Face buttons"
+        case .rightStick: return "Right stick"
+        }
+    }
+
+    var counterpart: Self? {
+        switch self {
+        case .topLeft: return .topRight
+        case .topRight: return .topLeft
+        case .topCenter: return nil
+        case .leftStick: return .rightStick
+        case .rightStick: return .leftStick
+        case .dpad: return .faceButtons
+        case .faceButtons: return .dpad
         }
     }
 }
 
-private struct NativeStreamVirtualControllerOverlay: View {
+/// Sizes and default places of the Standard layout's controls on one screen.
+struct NativeStreamStandardMetrics {
+    let compact: Bool
+    let buttonSize: CGFloat
+    let stickSize: CGFloat
+    let topWidth: CGFloat
+    let diamondSize: CGFloat
+    let showsSticks: Bool
+    let geometry: TouchLayoutGeometry
+
+    init(width: CGFloat, layout: TouchControlLayout, settings: TouchSettings, geometry: TouchLayoutGeometry) {
+        compact = width < 600
+        buttonSize = (compact ? 34.0 : 42.0) * layout.buttonScale
+        stickSize = (compact ? 68.0 : 84.0) * layout.stickScale
+        // Three top pairs share the width: 8 pt inside each pair and between pairs.
+        topWidth = max(buttonSize * 0.6, min(buttonSize * (compact ? 1.25 : 1.5),
+                                             (geometry.safeRect.width / layout.scale - 40) / 6))
+        diamondSize = NativeStreamVirtualButtonDiamond.extent(size: buttonSize, skin: NativeStreamControllerSkin(settings: settings))
+        showsSticks = settings.controlMode == .virtualSticks
+        self.geometry = geometry
+    }
+
+    func controls(_ layout: TouchControlLayout) -> [TouchLayoutControl] {
+        NativeStreamStandardControl.allCases.compactMap { control in
+            switch control {
+            case .topLeft: return place(control, at: layout.topLeft, in: layout)
+            case .topCenter: return place(control, at: layout.topCenter, in: layout)
+            case .topRight: return place(control, at: layout.topRight, in: layout)
+            case .leftStick, .rightStick:
+                guard showsSticks else { return nil }
+                fallthrough
+            case .dpad, .faceButtons:
+                if let point = layout.independentPositions[control.rawValue] { return place(control, at: point, in: layout) }
+                return placeInCluster(control, layout)
+            }
+        }
+    }
+
+    private func size(_ control: NativeStreamStandardControl) -> CGSize {
+        switch control {
+        case .topLeft, .topCenter, .topRight: return CGSize(width: topWidth * 2 + 8, height: buttonSize)
+        case .leftStick, .rightStick: return CGSize(width: stickSize, height: stickSize)
+        case .dpad, .faceButtons: return CGSize(width: diamondSize, height: diamondSize)
+        }
+    }
+
+    private func place(_ control: NativeStreamStandardControl, at point: TouchControlPoint,
+                       in layout: TouchControlLayout) -> TouchLayoutControl {
+        geometry.control(control.rawValue, control.label, at: point, size: size(control), in: layout,
+                         counterpart: control.counterpart?.rawValue)
+    }
+
+    /// Until it is moved on its own, a stick or diamond sits beside its neighbour in the side's
+    /// cluster. Side by side, two mirrored clusters are wider than an upright iPhone, so there the
+    /// diamond is above the stick.
+    private func placeInCluster(_ control: NativeStreamStandardControl, _ layout: TouchControlLayout) -> TouchLayoutControl {
+        let left = control == .leftStick || control == .dpad
+        let isStick = control == .leftStick || control == .rightStick
+        let own = isStick ? stickSize : diamondSize
+        var cluster = CGSize(width: diamondSize, height: diamondSize)
+        var offset = CGPoint.zero
+        if showsSticks, compact {
+            cluster = CGSize(width: max(diamondSize, stickSize), height: diamondSize + 5 + stickSize)
+            offset.y = (cluster.height - own) / 2 * (isStick ? 1 : -1)
+        } else if showsSticks {
+            cluster = CGSize(width: stickSize + 10 + diamondSize, height: max(diamondSize, stickSize))
+            offset = CGPoint(x: (cluster.width - own) / 2 * (isStick == left ? -1 : 1), y: (cluster.height - own) / 2)
+        }
+        let center = geometry.center(for: left ? layout.leftStick : layout.rightCluster,
+                                     size: CGSize(width: cluster.width * layout.scale, height: cluster.height * layout.scale))
+        let scale = layout.scale * layout.controlScale(control.rawValue)
+        return TouchLayoutControl(
+            id: control.rawValue, label: control.label, size: size(control), scale: scale,
+            center: geometry.clamped(CGPoint(x: center.x + offset.x * layout.scale, y: center.y + offset.y * layout.scale),
+                                     size: CGSize(width: own * scale, height: own * scale)),
+            counterpart: control.counterpart?.rawValue)
+    }
+}
+
+struct NativeStreamVirtualControllerOverlay: View {
     let inputBridge: NativeStreamInputBridge
     let layout: TouchControlLayout
     /// Behaviour that is not geometry: dead zone, follow-finger, and the outline style.
     var touchSettings: TouchSettings = .default
     let editing: Bool
     let inputEnabled: Bool
-    let onPositionChange: (String, TouchControlPoint) -> Void
+    let onLayoutChange: (TouchControlLayout) -> Void
     let onOpenHub: () -> Void
     let onReset: () -> Void
     let onDoneEditing: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
-            let compact = proxy.size.width < 600
-            let buttonSize = (compact ? 34.0 : 42.0) * layout.buttonScale
-            let stickSize = (compact ? 68.0 : 84.0) * layout.stickScale
-            // Three top pairs share the width: 8 pt inside each pair and between pairs.
-            let safeWidth = proxy.size.width - proxy.safeAreaInsets.leading - proxy.safeAreaInsets.trailing
-                - 2 * (8 + max(touchSettings.edgePadding, 0))
-            let topWidth = max(buttonSize * 0.6,
-                               min(buttonSize * (compact ? 1.25 : 1.5), (safeWidth / layout.scale - 40) / 6))
-            // Side by side, two mirrored clusters are wider than an upright iPhone.
-            let cluster = compact
-                ? AnyLayout(VStackLayout(spacing: 5))
-                : AnyLayout(HStackLayout(alignment: .bottom, spacing: 10))
-
             ZStack {
                 if touchSettings.controllerPreset.supportsControlModeSelection && touchSettings.controlMode == .splitTouchpad, !editing {
                     NativeStreamSplitTouchpadSurface(
@@ -8635,140 +8701,20 @@ private struct NativeStreamVirtualControllerOverlay: View {
 
                 if touchSettings.controllerPreset.usesIndependentControls {
                     NativeStreamPresetControls(inputBridge: inputBridge, layout: layout,
-                        settings: touchSettings, editing: editing, onPositionChange: onPositionChange,
-                        onOpenHub: onOpenHub)
-                    if editing {
-                        NativeStreamTouchLayoutEditorToolbar(onReset: onReset, onDone: onDoneEditing)
-                            .frame(maxWidth: min(max(proxy.size.width - 24, 1), 430))
-                            .position(x: proxy.size.width / 2, y: proxy.size.height * 0.48)
-                            .zIndex(100)
-                    }
+                        settings: touchSettings, editing: editing, onLayoutChange: onLayoutChange,
+                        onReset: onReset, onDoneEditing: onDoneEditing, onOpenHub: onOpenHub)
                 } else {
-                    controlGroup(
-                        .topLeft,
-                        point: layout.topLeft,
-                        containerSize: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets
-                    ) {
-                        HStack(spacing: 8) {
-                            NativeStreamVirtualHoldButton(
-                                label: "L1",
-                                size: buttonSize,
-                                width: topWidth,
-                                part: .shoulder,
-                                pressed: { inputBridge.setVirtualButton(.leftShoulder, pressed: $0) }
-                            )
-                            NativeStreamVirtualHoldButton(
-                                label: "L2",
-                                size: buttonSize,
-                                width: topWidth,
-                                part: .shoulder,
-                                pressed: { inputBridge.setVirtualTrigger(.left, value: $0 ? 1 : 0) }
-                            )
+                    let geometry = TouchLayoutGeometry(container: proxy.size, insets: proxy.safeAreaInsets, settings: touchSettings)
+                    let metrics = NativeStreamStandardMetrics(width: proxy.size.width, layout: layout,
+                                                              settings: touchSettings, geometry: geometry)
+                    NativeStreamTouchLayoutCanvas(
+                        layout: layout, geometry: geometry, containerSize: proxy.size, editing: editing,
+                        controls: metrics.controls,
+                        onLayoutChange: onLayoutChange, onReset: onReset, onDone: onDoneEditing
+                    ) { placed in
+                        if let control = NativeStreamStandardControl(rawValue: placed.id) {
+                            standardControl(control, metrics)
                         }
-                    }
-
-                    controlGroup(
-                        .topCenter,
-                        point: layout.topCenter,
-                        containerSize: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets
-                    ) {
-                        HStack(spacing: 8) {
-                            NativeStreamVirtualHoldButton(
-                                label: "View",
-                                systemImage: "rectangle.on.rectangle",
-                                size: buttonSize,
-                                width: topWidth,
-                                part: .shoulder,
-                                pressed: { inputBridge.setVirtualButton(.options, pressed: $0) }
-                            )
-                            NativeStreamVirtualHoldButton(
-                                label: "Menu",
-                                systemImage: "line.3.horizontal",
-                                size: buttonSize,
-                                width: topWidth,
-                                part: .shoulder,
-                                pressed: { inputBridge.setVirtualButton(.menu, pressed: $0) }
-                            )
-                        }
-                    }
-
-                    controlGroup(
-                        .topRight,
-                        point: layout.topRight,
-                        containerSize: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets
-                    ) {
-                        HStack(spacing: 8) {
-                            NativeStreamVirtualHoldButton(
-                                label: "R2",
-                                size: buttonSize,
-                                width: topWidth,
-                                part: .shoulder,
-                                pressed: { inputBridge.setVirtualTrigger(.right, value: $0 ? 1 : 0) }
-                            )
-                            NativeStreamVirtualHoldButton(
-                                label: "R1",
-                                size: buttonSize,
-                                width: topWidth,
-                                part: .shoulder,
-                                pressed: { inputBridge.setVirtualButton(.rightShoulder, pressed: $0) }
-                            )
-                        }
-                    }
-
-                    controlGroup(
-                        .leftStick,
-                        point: layout.leftStick,
-                        containerSize: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets
-                    ) {
-                        cluster {
-                            if compact { NativeStreamVirtualDPad(size: buttonSize, inputBridge: inputBridge) }
-                            if touchSettings.controlMode == .virtualSticks {
-                                NativeStreamVirtualStickView(
-                                    label: "L",
-                                    size: stickSize,
-                                    deadZone: touchSettings.joystickDeadZone,
-                                    followsFinger: touchSettings.joystickMode == .dynamic,
-                                    changed: { x, y in inputBridge.setVirtualStick(.left, x: x, y: y) },
-                                    pressed: { inputBridge.setVirtualButton(.leftStick, pressed: $0) }
-                                )
-                            }
-                            if !compact { NativeStreamVirtualDPad(size: buttonSize, inputBridge: inputBridge) }
-                        }
-                    }
-
-                    controlGroup(
-                        .rightCluster,
-                        point: layout.rightCluster,
-                        containerSize: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets
-                    ) {
-                        cluster {
-                            NativeStreamVirtualFaceButtons(size: buttonSize, inputBridge: inputBridge)
-                            if touchSettings.controlMode == .virtualSticks {
-                                NativeStreamVirtualStickView(
-                                    label: "R",
-                                    size: stickSize,
-                                    deadZone: touchSettings.joystickDeadZone,
-                                    followsFinger: touchSettings.joystickMode == .dynamic,
-                                    changed: { x, y in inputBridge.setVirtualStick(.right, x: x, y: y) },
-                                    pressed: { inputBridge.setVirtualButton(.rightStick, pressed: $0) }
-                                )
-                            }
-                        }
-                    }
-
-                    if editing {
-                        NativeStreamTouchLayoutEditorToolbar(
-                            onReset: onReset,
-                            onDone: onDoneEditing
-                        )
-                        .frame(maxWidth: min(max(proxy.size.width - 24, 1), 430))
-                        .position(x: proxy.size.width / 2, y: proxy.size.height * 0.48)
-                        .zIndex(100)
                     }
                 }
             }
@@ -8781,233 +8727,67 @@ private struct NativeStreamVirtualControllerOverlay: View {
         .accessibilityLabel(editing ? "Edit touch controller layout" : "Touch controller")
     }
 
-    private func controlGroup<Content: View>(
-        _ group: NativeStreamTouchControlGroup,
-        point: TouchControlPoint,
-        containerSize: CGSize,
-        safeAreaInsets: EdgeInsets,
-        @ViewBuilder content: @escaping () -> Content
-    ) -> some View {
-        NativeStreamPositionedControlGroup(
-            label: group.label,
-            point: point,
-            containerSize: containerSize,
-            safeAreaInsets: safeAreaInsets,
-            scale: layout.scale,
-            opacity: layout.opacity,
-            edgePadding: touchSettings.edgePadding,
-            bottomPadding: touchSettings.bottomPadding,
-            sideOffset: touchSettings.sideOffset(for: point),
-            editing: editing,
-            onPositionChange: { onPositionChange(group.rawValue, $0) },
-            content: content
-        )
-    }
-
-}
-
-private struct NativeStreamTouchLayoutEditorToolbar: View {
-    let onReset: () -> Void
-    let onDone: () -> Void
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Label("Drag the highlighted controls", systemImage: "hand.draw")
-                .font(.subheadline.weight(.semibold))
-                .multilineTextAlignment(.center)
-
-            HStack(spacing: 10) {
-                Button(role: .destructive) {
-                    onReset()
-                } label: {
-                    Label("Reset", systemImage: "arrow.counterclockwise")
-                }
-                .buttonStyle(.bordered)
-
-                Button {
-                    onDone()
-                } label: {
-                    Label("Done", systemImage: "checkmark")
-                }
-                .buttonStyle(.borderedProminent)
+    @ViewBuilder
+    private func standardControl(_ control: NativeStreamStandardControl, _ metrics: NativeStreamStandardMetrics) -> some View {
+        switch control {
+        case .topLeft:
+            HStack(spacing: 8) {
+                topButton("L1", metrics) { inputBridge.setVirtualButton(.leftShoulder, pressed: $0) }
+                topButton("L2", metrics) { inputBridge.setVirtualTrigger(.left, value: $0 ? 1 : 0) }
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.accentColor.opacity(0.55), lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.28), radius: 14, y: 7)
-    }
-}
-
-struct NativeStreamPositionedControlGroup<Content: View>: View {
-    let label: String
-    let point: TouchControlPoint
-    let containerSize: CGSize
-    let safeAreaInsets: EdgeInsets
-    let scale: Double
-    let opacity: Double
-    /// Extra inset beyond the safe area, for phones whose curved corners or case swallow the
-    /// outermost few points.
-    var edgePadding: Double = 0
-    var bottomPadding: Double = 0
-    /// Whole-side nudges, so a left-handed grip can shift both left controls without dragging
-    /// each group individually.
-    var sideOffset: CGSize = .zero
-    let editing: Bool
-    let onPositionChange: (TouchControlPoint) -> Void
-    @ViewBuilder let content: () -> Content
-
-    @State private var contentSize = CGSize.zero
-    @GestureState private var dragTranslation = CGSize.zero
-
-    var body: some View {
-        positionedContent
-        .onPreferenceChange(NativeStreamControlGroupSizePreferenceKey.self) { size in
-            guard size.width > 0, size.height > 0 else { return }
-            contentSize = size
+        case .topCenter:
+            HStack(spacing: 8) {
+                topButton("View", systemImage: "rectangle.on.rectangle", metrics) { inputBridge.setVirtualButton(.options, pressed: $0) }
+                topButton("Menu", systemImage: "line.3.horizontal", metrics) { inputBridge.setVirtualButton(.menu, pressed: $0) }
+            }
+        case .topRight:
+            HStack(spacing: 8) {
+                topButton("R2", metrics) { inputBridge.setVirtualTrigger(.right, value: $0 ? 1 : 0) }
+                topButton("R1", metrics) { inputBridge.setVirtualButton(.rightShoulder, pressed: $0) }
+            }
+        case .leftStick:
+            stick("L", metrics, changed: { inputBridge.setVirtualStick(.left, x: $0, y: $1) },
+                  pressed: { inputBridge.setVirtualButton(.leftStick, pressed: $0) })
+        case .rightStick:
+            stick("R", metrics, changed: { inputBridge.setVirtualStick(.right, x: $0, y: $1) },
+                  pressed: { inputBridge.setVirtualButton(.rightStick, pressed: $0) })
+        case .dpad:
+            NativeStreamVirtualDPad(size: metrics.buttonSize, inputBridge: inputBridge)
+        case .faceButtons:
+            NativeStreamVirtualFaceButtons(size: metrics.buttonSize, inputBridge: inputBridge)
         }
     }
 
-    private var positionedContent: some View {
-        content()
-            .allowsHitTesting(!editing)
-            .overlay {
-                if editing {
-                    // The overlay inherits the control's size; a background Color in a ZStack
-                    // would expand every group to the viewport and swallow neighboring drags.
-                    Color.clear.contentShape(Rectangle())
-                }
-            }
-            .opacity(editing ? max(opacity, 0.82) : opacity)
-            .padding(editing ? 7 : 0)
-            .background {
-                GeometryReader { proxy in
-                    Color.clear.preference(
-                        key: NativeStreamControlGroupSizePreferenceKey.self,
-                        value: proxy.size
-                    )
-                }
-            }
-            .overlay {
-                if editing {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .strokeBorder(
-                            Color.accentColor,
-                            style: StrokeStyle(lineWidth: 2, dash: [6, 4])
-                        )
-                }
-            }
-            .overlay(alignment: .topLeading) {
-                if editing {
-                    Text(label)
-                        .font(.caption2.weight(.bold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .foregroundStyle(.white)
-                        .background(Color.accentColor, in: Capsule())
-                        .offset(y: -12)
-                }
-            }
-            // Attach the gesture before position expands the group to the entire viewport.
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .updating($dragTranslation) { value, state, _ in state = value.translation }
-                    .onEnded { value in onPositionChange(normalizedPoint(after: value.translation)) },
-                including: editing ? .all : .subviews
-            )
-            .accessibilityHint(editing ? "Drag to move this control group" : "")
-            .scaleEffect(scale)
-            .position(basePosition)
-            .offset(dragTranslation)
-            .zIndex(editing ? 20 : 1)
-            .accessibilityLabel(label)
+    private func topButton(_ label: String, systemImage: String? = nil, _ metrics: NativeStreamStandardMetrics,
+                           pressed: @escaping (Bool) -> Void) -> some View {
+        NativeStreamVirtualHoldButton(label: label, systemImage: systemImage, size: metrics.buttonSize,
+                                      width: metrics.topWidth, part: .shoulder, pressed: pressed)
     }
 
-    private var safeRect: CGRect {
-        let margin = CGFloat(8 + max(edgePadding, 0))
-        let left = safeAreaInsets.leading + margin
-        let top = safeAreaInsets.top + margin
-        let right = safeAreaInsets.trailing + margin
-        let bottom = safeAreaInsets.bottom + margin + CGFloat(max(bottomPadding, 0))
-        return CGRect(
-            x: left,
-            y: top,
-            width: max(1, containerSize.width - left - right),
-            height: max(1, containerSize.height - top - bottom)
-        )
-    }
-
-    private var scaledContentSize: CGSize {
-        CGSize(
-            width: contentSize.width * max(scale, 0.01),
-            height: contentSize.height * max(scale, 0.01)
-        )
-    }
-
-    private var basePosition: CGPoint {
-        clampedPosition(
-            CGPoint(
-                x: safeRect.minX + safeRect.width * CGFloat(point.x) + sideOffset.width,
-                y: safeRect.minY + safeRect.height * CGFloat(point.y) + sideOffset.height
-            )
-        )
-    }
-
-    private func normalizedPoint(after translation: CGSize) -> TouchControlPoint {
-        let center = clampedPosition(
-            CGPoint(
-                x: basePosition.x + translation.width,
-                y: basePosition.y + translation.height
-            )
-        )
-        // Subtract the side nudge again, so dragging a group stores where it sits relative to the
-        // layout rather than baking the current offset into the saved point.
-        return TouchControlPoint(
-            x: Double(min(max((center.x - sideOffset.width - safeRect.minX) / safeRect.width, 0), 1)),
-            y: Double(min(max((center.y - sideOffset.height - safeRect.minY) / safeRect.height, 0), 1))
-        )
-    }
-
-    private func clampedPosition(_ proposed: CGPoint) -> CGPoint {
-        let halfWidth = scaledContentSize.width / 2
-        let halfHeight = scaledContentSize.height / 2
-        return CGPoint(
-            x: clamped(proposed.x, lower: safeRect.minX + halfWidth, upper: safeRect.maxX - halfWidth),
-            y: clamped(proposed.y, lower: safeRect.minY + halfHeight, upper: safeRect.maxY - halfHeight)
-        )
-    }
-
-    private func clamped(_ value: CGFloat, lower: CGFloat, upper: CGFloat) -> CGFloat {
-        guard lower <= upper else { return (lower + upper) / 2 }
-        return min(max(value, lower), upper)
-    }
-}
-
-private struct NativeStreamControlGroupSizePreferenceKey: PreferenceKey {
-    static var defaultValue = CGSize.zero
-
-    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
-        let next = nextValue()
-        if next.width > 0, next.height > 0 {
-            value = next
-        }
+    private func stick(_ label: String, _ metrics: NativeStreamStandardMetrics,
+                       changed: @escaping (CGFloat, CGFloat) -> Void, pressed: @escaping (Bool) -> Void) -> some View {
+        NativeStreamVirtualStickView(
+            label: label, size: metrics.stickSize, deadZone: touchSettings.joystickDeadZone,
+            followsFinger: touchSettings.joystickMode == .dynamic, changed: changed, pressed: pressed)
     }
 }
 
 /// Four equal buttons in a diamond. The D-pad and the face buttons share it, so they always match.
-private struct NativeStreamVirtualButtonDiamond: View {
+struct NativeStreamVirtualButtonDiamond: View {
     @Environment(\.touchControllerSkin) private var skin
     let size: CGFloat
     let button: (Edge, CGFloat) -> NativeStreamVirtualHoldButton
 
+    private static func capSize(_ size: CGFloat) -> CGFloat { max(size, 44) }
+
+    /// The whole diamond's width and height.
+    static func extent(size: CGFloat, skin: NativeStreamControllerSkin) -> CGFloat {
+        capSize(size) * (1 + skin.diamondReach * 2)
+    }
+
     var body: some View {
-        let size = max(size, 44)
+        let extent = Self.extent(size: size, skin: skin)
+        let size = Self.capSize(size)
         let reach = size * skin.diamondReach
         ZStack {
             button(.top, size).offset(y: -reach)
@@ -9015,7 +8795,7 @@ private struct NativeStreamVirtualButtonDiamond: View {
             button(.bottom, size).offset(y: reach)
             button(.leading, size).offset(x: -reach)
         }
-        .frame(width: size + reach * 2, height: size + reach * 2)
+        .frame(width: extent, height: extent)
         .accessibilityElement(children: .contain)
     }
 }

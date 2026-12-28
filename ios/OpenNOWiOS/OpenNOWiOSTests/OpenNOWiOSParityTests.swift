@@ -178,6 +178,64 @@ final class OpenNOWiOSParityTests: XCTestCase {
         }
     }
 
+    func testTouchLayoutEditMovesSnapsMirrorsAndResizes() throws {
+        var settings = TouchSettings.default
+        settings.leftOffsetX = 12
+        settings.rightOffsetY = -9
+        let size = CGSize(width: 1180, height: 820)
+        let geometry = TouchLayoutGeometry(container: size, insets: EdgeInsets(), settings: settings)
+        let layout = TouchControlLayout.standard
+        let metrics = NativeStreamStandardMetrics(width: size.width, layout: layout, settings: settings, geometry: geometry)
+        func control(_ id: NativeStreamStandardControl, _ layout: TouchControlLayout) throws -> TouchLayoutControl {
+            try XCTUnwrap(metrics.controls(layout).first { $0.id == id.rawValue })
+        }
+        let stick = try control(.leftStick, layout)
+        let dpad = try control(.dpad, layout)
+
+        // Free of other lines, a control goes where it is dragged, and its mirror goes opposite.
+        let target = CGPoint(x: 330, y: 440)
+        let move = TouchLayoutEdit.moving(stick, to: target, among: metrics.controls(layout), mirroring: true, geometry: geometry)
+        XCTAssertEqual(move.guides, [])
+        let moved = move.applied(to: layout, controls: metrics.controls(layout), mirroring: true, geometry: geometry)
+        XCTAssertEqual(try control(.leftStick, moved).center.x, target.x, accuracy: 0.01)
+        XCTAssertEqual(try control(.leftStick, moved).center.y, target.y, accuracy: 0.01)
+        XCTAssertEqual(try control(.rightStick, moved).center.x, size.width - target.x, accuracy: 0.01)
+        XCTAssertEqual(try control(.rightStick, moved).center.y, target.y, accuracy: 0.01)
+        XCTAssertEqual(try control(.dpad, moved), dpad, "The neighbour stays")
+        let plain = TouchLayoutGeometry(container: size, insets: EdgeInsets(), settings: .default)
+        func isMirrored(_ layout: TouchControlLayout) -> Bool {
+            plain.isMirrored(NativeStreamStandardMetrics(width: size.width, layout: layout, settings: .default, geometry: plain).controls(layout))
+        }
+        var uneven = layout
+        uneven.rightCluster.y = 0.6
+        XCTAssertTrue(isMirrored(layout))
+        XCTAssertFalse(isMirrored(uneven))
+
+        // Close to another control's middle, it lines up with it and says so.
+        let near = CGPoint(x: target.x, y: dpad.center.y + 1)
+        let snapped = TouchLayoutEdit.moving(stick, to: near, among: metrics.controls(layout), mirroring: true, geometry: geometry)
+        guard case let .move(center) = snapped.change else { return XCTFail("Expected a move") }
+        XCTAssertEqual(center.y, dpad.center.y, accuracy: 0.01)
+        XCTAssertEqual(snapped.guides, [.horizontal(dpad.center.y)])
+
+        // Side offsets leave a gap no saved point reaches; the drag shows where it will really land.
+        settings.leftOffsetX = -40
+        let gapped = TouchLayoutGeometry(container: size, insets: EdgeInsets(), settings: settings)
+        for x in stride(from: CGFloat(380), through: 560, by: 7) {
+            let edit = TouchLayoutEdit.moving(stick, to: CGPoint(x: x, y: 450), among: [stick], mirroring: false, geometry: gapped)
+            guard case let .move(shown) = edit.change else { return XCTFail("Expected a move") }
+            let saved = gapped.center(for: gapped.point(for: shown), size: stick.frame.size)
+            XCTAssertEqual(saved.x, shown.x, accuracy: 0.01)
+            XCTAssertEqual(shown.x, x, accuracy: 41)
+        }
+
+        let resized = TouchLayoutEdit(id: dpad.id, change: .resize(1.5))
+            .applied(to: moved, controls: metrics.controls(moved), mirroring: false, geometry: geometry)
+        XCTAssertEqual(try control(.dpad, resized).frame.width, dpad.frame.width * 1.5, accuracy: 0.01)
+        XCTAssertEqual(resized.controlScale(NativeStreamStandardControl.faceButtons.rawValue), 1)
+        XCTAssertEqual(try JSONDecoder().decode(TouchControlLayout.self, from: JSONEncoder().encode(resized)), resized)
+    }
+
     func testEndAllConfirmationRejectsReplacedAndAdvancedSessions() {
         var session = queueFixture()
         let target = SessionTerminationConfirmation(generation: UUID(), operation: UUID(),

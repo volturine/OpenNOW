@@ -99,6 +99,40 @@ enum NativeStreamPresetControl: String, CaseIterable, Identifiable {
         }
     }
 
+    /// The control in the same place on the other side.
+    var counterpart: Self? {
+        switch self {
+        case .lt: return .rt
+        case .rt: return .lt
+        case .lb: return .rb
+        case .rb: return .lb
+        case .back: return .start
+        case .start: return .back
+        case .up: return .y
+        case .y: return .up
+        case .left: return .b
+        case .b: return .left
+        case .right: return .x
+        case .x: return .right
+        case .down: return .a
+        case .a: return .down
+        case .leftStick: return .rightStick
+        case .rightStick: return .leftStick
+        case .l3: return .r3
+        case .r3: return .l3
+        case .hub: return nil
+        }
+    }
+
+    func size(buttonSize: CGFloat, stickSize: CGFloat) -> CGSize {
+        switch self {
+        case .hub: return CGSize(width: buttonSize * 0.78, height: buttonSize * 0.78)
+        case .leftStick, .rightStick: return CGSize(width: stickSize, height: stickSize)
+        case .back, .start: return CGSize(width: buttonSize, height: buttonSize * 0.5)
+        default: return CGSize(width: buttonSize, height: buttonSize)
+        }
+    }
+
     var part: NativeStreamControllerPart {
         switch self {
         case .lt, .lb, .rb, .rt, .back, .start: return .shoulder
@@ -108,35 +142,42 @@ enum NativeStreamPresetControl: String, CaseIterable, Identifiable {
     }
 }
 
-/// Screenshot-style layout, using the same input controls and editable geometry as other presets.
+/// The GeForce NOW and Xbox layouts, where every control is placed on its own.
 struct NativeStreamPresetControls: View {
     let inputBridge: NativeStreamInputBridge
     let layout: TouchControlLayout
     let settings: TouchSettings
     let editing: Bool
-    let onPositionChange: (String, TouchControlPoint) -> Void
+    let onLayoutChange: (TouchControlLayout) -> Void
+    let onReset: () -> Void
+    let onDoneEditing: () -> Void
     let onOpenHub: () -> Void
 
     var body: some View {
         GeometryReader { proxy in
-            let xbox = settings.controllerPreset == .xbox
+            let preset = settings.controllerPreset
+            let xbox = preset == .xbox
             let buttonSize = max(44, min(110, proxy.size.height * (xbox ? 0.13 : 0.15))) * layout.buttonScale
             let stickSize = max(96, min(230, proxy.size.height * (xbox ? 0.29 : 0.32))) * layout.stickScale
-            ZStack {
-                ForEach(NativeStreamPresetControl.allCases) { control in
-                    let key = control.layoutID(for: settings.controllerPreset)
-                    let point = layout.independentPositions[key] ?? control.point(for: settings.controllerPreset)
-                    NativeStreamPositionedControlGroup(
-                        label: control.label(for: settings.controllerPreset), point: point, containerSize: proxy.size,
-                        safeAreaInsets: proxy.safeAreaInsets, scale: layout.scale, opacity: layout.opacity,
-                        edgePadding: settings.edgePadding, bottomPadding: settings.bottomPadding,
-                        sideOffset: settings.sideOffset(for: point), editing: editing,
-                        onPositionChange: { onPositionChange(key, $0) }
-                    ) {
-                        controlView(control, buttonSize: buttonSize, stickSize: stickSize)
+            let geometry = TouchLayoutGeometry(container: proxy.size, insets: proxy.safeAreaInsets, settings: settings)
+            NativeStreamTouchLayoutCanvas(
+                layout: layout, geometry: geometry, containerSize: proxy.size, editing: editing,
+                controls: { layout in
+                    NativeStreamPresetControl.allCases.map { control in
+                        let id = control.layoutID(for: preset)
+                        return geometry.control(id, control.label(for: preset),
+                            at: layout.independentPositions[id] ?? control.point(for: preset),
+                            size: control.size(buttonSize: buttonSize, stickSize: stickSize), in: layout,
+                            counterpart: control.counterpart?.layoutID(for: preset))
                     }
+                },
+                onLayoutChange: onLayoutChange, onReset: onReset, onDone: onDoneEditing
+            ) { placed in
+                if let control = NativeStreamPresetControl.allCases.first(where: { $0.layoutID(for: preset) == placed.id }) {
+                    controlView(control, buttonSize: buttonSize, stickSize: stickSize)
                 }
             }
+            .id(preset)
         }
         .environment(\.touchControllerSkin, NativeStreamControllerSkin(settings: settings))
     }
@@ -223,11 +264,14 @@ private struct GeForceNOWHubIcon: Shape {
 
 #if DEBUG
 /// Interactive layout QA without allocating a cloud session or requiring an account.
+/// `--opennow-touch-layout-preset=<preset>` picks the layout; the Xbox one is the default.
 struct NativeStreamTouchLayoutPreview: View {
     @State private var layout = TouchControlLayout.standard
     @State private var settings: TouchSettings = {
+        let prefix = "--opennow-touch-layout-preset="
+        let name = ProcessInfo.processInfo.arguments.first { $0.hasPrefix(prefix) }?.dropFirst(prefix.count)
         var value = TouchSettings()
-        value.controllerPreset = .xbox
+        value.controllerPreset = name.flatMap { TouchControllerPreset(rawValue: String($0)) } ?? .xbox
         return value
     }()
     @State private var editing = true
@@ -235,25 +279,14 @@ struct NativeStreamTouchLayoutPreview: View {
 
     var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
-            NativeStreamPresetControls(inputBridge: inputBridge, layout: layout, settings: settings,
-                editing: editing, onPositionChange: { layout.independentPositions[$0] = $1 },
-                onOpenHub: { editing.toggle() })
-            VStack {
-                Spacer()
-                HStack {
-                    Button(settings.controllerPreset.label) {
-                        settings.controllerPreset = settings.controllerPreset == .xbox ? .geForceNOW : .xbox
-                    }
-                    Button(editing ? "Done" : "Edit") { editing.toggle() }
-                    Button("Reset") { layout = .standard }
-                }
-                .buttonStyle(.borderedProminent)
-                Text("\(layout.independentPositions.count) saved positions")
-                    .font(.caption).foregroundStyle(.white)
-                Spacer()
+            Color(hex: 0x27402B).ignoresSafeArea()
+            NativeStreamVirtualControllerOverlay(
+                inputBridge: inputBridge, layout: layout, touchSettings: settings, editing: editing,
+                inputEnabled: !editing, onLayoutChange: { layout = $0 }, onOpenHub: { editing.toggle() },
+                onReset: { layout = .standard }, onDoneEditing: { editing = false })
+            if !editing {
+                Button("Edit") { editing = true }.buttonStyle(.borderedProminent)
             }
-            .allowsHitTesting(true)
         }
     }
 }

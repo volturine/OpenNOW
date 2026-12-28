@@ -2275,6 +2275,27 @@ struct TouchControlLayout: Codable, Equatable {
     /// Optional per-control positions used by independent presets. Old group layouts omit
     /// these keys and continue using their existing grouped positions.
     var independentPositions: [String: TouchControlPoint]
+    /// Each control's own size, on top of the layout-wide scales. A control at 100% is left out.
+    private(set) var controlScales: [String: Double] = [:]
+
+    static let controlScaleRange = 0.5...2.0
+
+    func controlScale(_ id: String) -> Double {
+        min(max(controlScales[id] ?? 1, Self.controlScaleRange.lowerBound), Self.controlScaleRange.upperBound)
+    }
+
+    mutating func setControlScale(_ scale: Double, for id: String) {
+        controlScales[id] = abs(scale - 1) < 0.001 ? nil : scale
+    }
+
+    mutating func setPoint(_ point: TouchControlPoint, for id: String) {
+        switch id {
+        case "topLeft": topLeft = point
+        case "topCenter": topCenter = point
+        case "topRight": topRight = point
+        default: independentPositions[id] = point
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case scale
@@ -2288,6 +2309,7 @@ struct TouchControlLayout: Codable, Equatable {
         case rightCluster
         case bottomCenter
         case independentPositions
+        case controlScales
     }
 
     init(
@@ -2330,6 +2352,7 @@ struct TouchControlLayout: Codable, Equatable {
         rightCluster = try container.decodeIfPresent(TouchControlPoint.self, forKey: .rightCluster) ?? fallback.rightCluster
         bottomCenter = try container.decodeIfPresent(TouchControlPoint.self, forKey: .bottomCenter) ?? fallback.bottomCenter
         independentPositions = try container.decodeIfPresent([String: TouchControlPoint].self, forKey: .independentPositions) ?? [:]
+        controlScales = try container.decodeIfPresent([String: Double].self, forKey: .controlScales) ?? [:]
     }
 
     static let standard = TouchControlLayout(
