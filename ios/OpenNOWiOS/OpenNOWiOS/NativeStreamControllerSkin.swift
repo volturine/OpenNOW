@@ -135,7 +135,7 @@ private struct NativeStreamControllerSkinKey: EnvironmentKey {
     static let defaultValue = NativeStreamControllerSkin(settings: .default)
 }
 
-/// The skin only changes painting. All existing touch targets and input mappings stay in place.
+/// The skin changes painting, and `diamondReach` spaces out square caps. Input mappings stay in place.
 enum NativeStreamControllerShape: Shape {
     case circle, capsule, rounded(CGFloat), polygon(Int)
 
