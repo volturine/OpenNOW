@@ -18,6 +18,7 @@ mod nvst_input_delivery;
 mod nvst_invalidation;
 mod nvst_microphone;
 mod nvst_network;
+mod nvst_receive_wait;
 mod nvst_recovery_policy;
 mod nvst_server_control;
 mod nvst_shutdown_reason;

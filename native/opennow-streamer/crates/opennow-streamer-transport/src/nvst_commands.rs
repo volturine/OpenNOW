@@ -1,6 +1,6 @@
-use super::receive_wait::{CommandSignal, ReceiveWait};
 use super::{NvstStopCause, TransportError, UdpReceiverCommand};
 use crate::nvst_input::{native_input_type_is_motion, native_input_types};
+use crate::nvst_receive_wait::{CommandSignal, DatagramReceiver};
 use std::collections::VecDeque;
 use std::io;
 use std::net::{SocketAddr, UdpSocket};
@@ -130,7 +130,7 @@ impl CommandReceiver {
     /// interrupt it. Commands left over from a full iteration do not signal again.
     pub(super) fn receive_datagram(
         &self,
-        receive_wait: &mut ReceiveWait,
+        datagram_receiver: &mut DatagramReceiver,
         socket: &UdpSocket,
         buffer: &mut [u8],
         wait: Duration,
@@ -142,7 +142,7 @@ impl CommandReceiver {
             .pending
             .is_empty();
         let wait = if pending { Duration::ZERO } else { wait };
-        receive_wait.receive(socket, buffer, wait, &self.1)
+        datagram_receiver.receive(socket, buffer, wait, &self.1)
     }
 
     pub(super) fn try_recv(&self) -> Result<UdpReceiverCommand, TryRecvError> {
@@ -198,7 +198,7 @@ mod tests {
         let (queued_at, queued) = std::sync::mpsc::channel::<std::time::Instant>();
         let worker = std::thread::spawn(move || {
             let wait = Duration::from_millis(1);
-            let mut receive_wait = ReceiveWait::new(&socket);
+            let mut datagram_receiver = DatagramReceiver::new(&socket);
             let mut buffer = [0; 64];
             let (mut delays, mut datagrams) = (Vec::new(), 0);
             loop {
@@ -208,7 +208,7 @@ mod tests {
                     Err(_) => {
                         socket.set_read_timeout(Some(wait)).unwrap();
                         match receiver.receive_datagram(
-                            &mut receive_wait,
+                            &mut datagram_receiver,
                             &socket,
                             &mut buffer,
                             wait,
