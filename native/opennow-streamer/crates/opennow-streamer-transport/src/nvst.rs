@@ -30,6 +30,7 @@ use thiserror::Error;
 
 use super::nvst_microphone::{MICROPHONE_QUEUE_CAPACITY, MicrophoneQueue};
 use super::nvst_network::is_vpn_interface;
+use super::nvst_receive_wait::DatagramReceiver;
 use super::nvst_server_control::{
     ControlKeepaliveHealth, FramePacingFeedbackMode, NvstServerTermination, NvstSessionTimer,
     ServerControlDiagnostics, ServerControlMessage, server_control_messages,
@@ -5416,10 +5417,6 @@ fn handle_stun_datagram(
 mod rollover;
 use rollover::RolloverSearch;
 
-#[path = "nvst_receive_wait.rs"]
-mod receive_wait;
-use receive_wait::ReceiveWait;
-
 #[path = "nvst_commands.rs"]
 mod commands;
 use commands::{COMMANDS_PER_ITERATION, CommandReceiver, CommandSender, command_queue};
@@ -7718,7 +7715,7 @@ fn run_nvst_webrtc_bundle(
         .map(|track| AudioJitterBuffer::new(track.clock_rate_hz));
     let mut last_audio_jitter_log = Instant::now();
     let mut liveness = BundleLiveness::default();
-    let mut receive_wait = ReceiveWait::new(&socket);
+    let mut datagram_receiver = DatagramReceiver::new(&socket);
     'bundle: loop {
         let now = Instant::now();
         if let Some(ready) = upstream_ready.as_ref() {
@@ -8800,7 +8797,7 @@ fn run_nvst_webrtc_bundle(
                 );
                 break 'bundle;
             }
-            match commands.receive_datagram(&mut receive_wait, &socket, &mut datagram, wait) {
+            match commands.receive_datagram(&mut datagram_receiver, &socket, &mut datagram, wait) {
                 Ok((length, source)) => {
                     inbound_datagrams += 1;
                     liveness.last_inbound = Some(Instant::now());
@@ -9089,6 +9086,7 @@ fn run_nvst_video_receiver(
     let mut last_stats_log = Instant::now();
     let mut last_inbound_at = None;
     let mut port_unreachable = 0_u64;
+    let mut datagram_receiver = DatagramReceiver::new(&socket);
     loop {
         for _ in 0..COMMANDS_PER_ITERATION {
             match commands.try_recv() {
@@ -9186,7 +9184,12 @@ fn run_nvst_video_receiver(
         }
 
         let inbound_before = inbound_datagrams;
-        match socket.recv_from(&mut datagram) {
+        match commands.receive_datagram(
+            &mut datagram_receiver,
+            &socket,
+            &mut datagram,
+            UDP_RECEIVE_POLL_INTERVAL,
+        ) {
             Ok((length, source)) => 'datagram: {
                 inbound_datagrams += 1;
                 if inbound_datagrams == 1 {

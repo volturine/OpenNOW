@@ -99,26 +99,26 @@ These test packages have no
 update manifests, and `RELEASE-INFO.json` records `updates` as `manual-download`.
 `platformSigning` is `unsigned`, and the macOS validation ZIP is not included.
 
-The release uses `qt-release.yml` and `qt-release-candidate.yml` and signs three packages:
-the Windows executable, the Linux x64 AppImage, and the macOS DMG. It uses optional Windows platform signing and
+The release uses `qt-release.yml` and `qt-release-candidate.yml` and signs four files:
+the Windows executable under two names, the Linux x64 AppImage, and the macOS DMG. It uses optional Windows platform signing and
 required macOS platform signing, isolated update signing, and a signed candidate inventory.
 See [Set up signed Qt releases](qt-release-signing-setup.md) for production credentials.
 The publish job assembles the release only from that run's inventory, with the exact tagged
 source SHA and the version from the tag. It verifies the production-key signatures before flattening
 and publishing the unchanged packages.
-A complete release has three files. The macOS Developer ID identity and notarization are preserved; releases must
+A complete release has four files. The macOS Developer ID identity and notarization are preserved; releases must
 not replace these with ad-hoc packages because the update helper rejects a changed signing
 identity. Installation guidance is in
 [`qt-release.md`](qt-release.md).
 
 | Inventory | Assets | Manifests | Other files | Total files |
 | --- | --- | --- | --- | --- |
-| Signed candidate | 3 | 3 | 4 | 10 |
-| Promoted stable | 3 | 0 | 0 | 3 |
+| Signed candidate | 4 | 4 | 4 | 12 |
+| Promoted stable | 4 | 0 | 0 | 4 |
 
 The nested candidate retains three platform
 `SHA256SUMS` files, one each for Windows, macOS, and Linux, plus
-`RELEASE-CANDIDATE-INVENTORY.txt`. The candidate inventory covers all 9 other
+`RELEASE-CANDIDATE-INVENTORY.txt`. The candidate inventory covers all 11 other
 files.
 
 These counts follow the candidate workflow's inventory step and `promote_candidate.py`. Recheck the package list and generated inventories with

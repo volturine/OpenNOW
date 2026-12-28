@@ -86,12 +86,15 @@ release; delete the draft, and the tag if you want it gone, before moving on.
 
 ## Package set
 
-A release has exactly three files. All are required. There are no Windows ARM64, Intel Mac, Linux
+A release has exactly four files. All are required. There are no Windows ARM64, Intel Mac, Linux
 ARM64, DEB, or Flatpak packages; installed apps of those kinds are not offered these releases.
 macOS is built on [the fork owner's Mac](mac-runner.md), so a release waits while that Mac is off.
 
 - `OpenNOW.exe` is the whole app in one unsigned file. See
   [the single Windows executable](#the-single-windows-executable).
+- `OpenNOW-Qt-<version>-Windows-x64.exe` is the same file again. Windows versions 1.1.6 to 1.1.14 find an
+  update only under this name. Without it they report a new release but cannot install it, as
+  happened with 1.1.15.
 - `OpenNOW-Qt-<version>-Linux-x64.AppImage`. Make the file executable before starting it.
 - `OpenNOW-Qt-<version>-Darwin-arm64.dmg` is for Apple Silicon Macs with macOS 13+, Developer
   ID-signed and notarized.
@@ -121,9 +124,6 @@ OpenNOW, delete the `.exe` and `%LOCALAPPDATA%\OpenNOW App`.
 Versions up to 1.1.5 used another package set and separate manifest files, so they cannot update to
 these releases. Download the new file once by hand. On Windows, uninstall the old
 OpenNOW first: the new file does not touch it, and its Start menu entry keeps opening the old version.
-
-Windows versions up to 1.1.14 look for the old file name with a version in it, so they report a new
-release but cannot install it. Download `OpenNOW.exe` once by hand and delete the old file.
 
 ## What CI verifies
 

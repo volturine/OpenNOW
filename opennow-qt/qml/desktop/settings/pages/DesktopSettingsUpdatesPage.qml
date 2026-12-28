@@ -10,6 +10,9 @@ Column {
     required property real availableWidth
     required property var settingsScreen
     readonly property var updater: ShellStore.updaterState || ({})
+    // A newer release that this version cannot install has to be downloaded by hand.
+    readonly property bool manualDownload: page.updater.status === "available"
+        && page.updater.canDownload !== true && page.updater.canInstall !== true
     readonly property string channel: page.settingsScreen.valueSetting("updateChannel", "stable") === "nightly" ? qsTr("NIGHTLY") : qsTr("STABLE")
     readonly property string versionLine: page.updater.availableVersion && page.updater.availableVersion !== page.updater.currentVersion
         ? qsTr("%1  →  %2 · %3").arg(page.updater.currentVersion || Qt.application.version).arg(page.updater.availableVersion).arg(page.channel)
@@ -93,7 +96,10 @@ Column {
                 Flow {
                     width: parent.width
                     spacing: DesktopTokens.px(10)
-                    DesktopUpdatePrimaryAction { id: primaryAction }
+                    DesktopUpdatePrimaryAction {
+                        id: primaryAction
+                        primary: !page.manualDownload
+                    }
                     DesktopUpdatePrimaryAction {
                         objectName: "updatesPageInstallStaged"
                         installOnly: true
@@ -107,7 +113,9 @@ Column {
                         onClicked: ShellStore.checkForUpdates()
                     }
                     DesktopSettingsButton {
+                        objectName: "updatesPageOpenReleases"
                         text: qsTr("Open releases")
+                        primary: page.manualDownload
                         enabled: Boolean(page.updater.releaseUrl)
                         onClicked: AppController.openExternalUrl(page.updater.releaseUrl || "")
                     }

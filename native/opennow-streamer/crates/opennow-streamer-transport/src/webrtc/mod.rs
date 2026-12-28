@@ -16,6 +16,7 @@ use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig}
 use thiserror::Error;
 
 use crate::nvst::IceResponseTracker;
+use crate::nvst_receive_wait::{CommandSignal, DatagramReceiver};
 use crate::{EncodedMediaFrame, MediaConsumer, install_crypto};
 
 mod diagnostics;
@@ -999,6 +1000,8 @@ impl TransportWorker {
 
     fn run(&mut self) -> Result<(), String> {
         let mut bytes = [0_u8; 65_536];
+        let mut datagrams = DatagramReceiver::new(&self.socket);
+        let uninterrupted = CommandSignal::new();
         let destination = self
             .socket
             .local_addr()
@@ -1127,7 +1130,7 @@ impl TransportWorker {
             self.socket
                 .set_read_timeout(Some(wait))
                 .map_err(|error| error.to_string())?;
-            match self.socket.recv_from(&mut bytes) {
+            match datagrams.receive(&self.socket, &mut bytes, wait, &uninterrupted) {
                 Ok((length, source)) => {
                     self.traffic.received.record(&bytes[..length]);
                     self.traffic.last_rx_port = Some(source.port());

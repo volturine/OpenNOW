@@ -260,7 +260,7 @@ impl UpdaterService {
                 });
             state.message = if state.available.is_none() {
                 format!(
-                    "OpenNOW {version} is available; this release has no signed Qt update package for this platform."
+                    "OpenNOW {version} is available, but this version can't install it. Choose Open releases to download it."
                 )
             } else if embedded_update_key().is_err() {
                 format!(
@@ -883,7 +883,7 @@ fn compatible_asset_for_target<'a>(
         "x86_64" => &["x64", "x86_64", "amd64"],
         _ => return None,
     };
-    assets.iter().find(|asset| {
+    let compatible = assets.iter().filter(|asset| {
         let windows_release =
             asset.name == WINDOWS_ASSET && os == "windows" && architecture == "x86_64";
         let name = asset.name.to_ascii_lowercase();
@@ -901,7 +901,9 @@ fn compatible_asset_for_target<'a>(
             && package
             && asset.size > 0
             && asset.size <= MAXIMUM_UPDATE_BYTES
-    })
+    });
+    // A release also has the Windows file under its old name, for versions up to 1.1.14.
+    compatible.min_by_key(|asset| asset.name != WINDOWS_ASSET)
 }
 
 fn manifest_matches_release(manifest: &UpdateManifest, available: &AvailableUpdate) -> bool {
@@ -2032,6 +2034,7 @@ mod tests {
         let assets = [
             asset("OpenNOW-Qt-1.0.0-Darwin-arm64.dmg"),
             asset("OpenNOW-Qt-1.0.0-Linux-x64.AppImage"),
+            asset("OpenNOW-Qt-1.0.0-Windows-x64.exe"),
             asset(WINDOWS_ASSET),
         ];
         let find = |os, architecture, extension| {
