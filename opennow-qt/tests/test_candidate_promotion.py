@@ -61,9 +61,10 @@ class CandidatePromotionTest(unittest.TestCase):
                 for path in sorted(self.source.rglob("*")) if path.is_file() and path != inventory]
         inventory.write_text("\n".join(header + sums) + "\n")
 
-    def test_publishes_exactly_the_three_signed_packages_and_puts_their_manifests_in_the_notes(self):
+    def test_publishes_exactly_the_signed_packages_and_puts_their_manifests_in_the_notes(self):
         notes = self.promote()
-        names = ["OpenNOW-Qt-1.2.3-Darwin-arm64.dmg", "OpenNOW-Qt-1.2.3-Linux-x64.AppImage", "OpenNOW.exe"]
+        names = ["OpenNOW-Qt-1.2.3-Darwin-arm64.dmg", "OpenNOW-Qt-1.2.3-Linux-x64.AppImage",
+                 "OpenNOW-Qt-1.2.3-Windows-x64.exe", "OpenNOW.exe"]
         self.assertEqual(sorted(path.name for path in self.destination.iterdir()), names)
         start, end = "<!-- opennow-update-manifests\n", "\n-->\n"
         self.assertTrue(notes.startswith(start) and notes.endswith(end))
@@ -151,7 +152,8 @@ class CandidatePromotionTest(unittest.TestCase):
                 path.unlink()
 
     def test_requires_the_mac_and_windows_packages_and_signed_manifests(self):
-        for package in (f"OpenNOW-Qt-{self.version}-Darwin-arm64.dmg", "OpenNOW.exe"):
+        for package in (f"OpenNOW-Qt-{self.version}-Darwin-arm64.dmg", "OpenNOW.exe",
+                        f"OpenNOW-Qt-{self.version}-Windows-x64.exe"):
             for suffix in ("", ".manifest.json"):
                 name = package + suffix
                 with self.subTest(name=name):
@@ -162,6 +164,14 @@ class CandidatePromotionTest(unittest.TestCase):
                         self.promote()
                     self.assertFalse(self.destination.exists())
                     path.write_bytes(content)
+
+    def test_rejects_two_different_windows_packages(self):
+        path = self.source / "packages" / f"OpenNOW-Qt-{self.version}-Windows-x64.exe"
+        path.write_bytes(b"another build")
+        self.rehash()
+        with self.assertRaisesRegex(ValueError, "same file"):
+            self.promote()
+        self.assertFalse(self.destination.exists())
 
     def test_rejects_the_manifest_of_another_package(self):
         packages = self.source / "packages"

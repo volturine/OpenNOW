@@ -122,7 +122,7 @@ jobs:
           - **Mac with Apple silicon, macOS 13 or later:** \`OpenNOW-Qt-$RELEASE_VERSION-Darwin-arm64.dmg\`. Signed and notarized.
           - **Linux x64:** \`OpenNOW-Qt-$RELEASE_VERSION-Linux-x64.AppImage\`. Make it executable, then run it.
 
-          The app updates itself from here on. Coming from upstream OpenNOW, or from this fork's 1.1.5 or earlier (Windows: 1.1.14 or earlier), download it once by hand; your settings are kept. On Windows, delete the old \`OpenNOW-Qt-...exe\`. If OpenNOW was installed, uninstall it first, or its Start menu entry keeps opening the old version.
+          The app updates itself from here on. Coming from upstream OpenNOW, or from this fork's 1.1.5 or earlier, download it once by hand; your settings are kept. \`OpenNOW-Qt-$RELEASE_VERSION-Windows-x64.exe\` is the same file as \`OpenNOW.exe\`, for the updater of older versions. If OpenNOW was installed, uninstall it first, or its Start menu entry keeps opening the old version.
 
           Source commit: \`$SOURCE_SHA\`.
 

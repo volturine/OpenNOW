@@ -486,6 +486,9 @@ jobs:
             "OpenNOW-Qt-$RELEASE_VERSION-Linux-x64.AppImage" OpenNOW.exe)
           actual=$(find candidate -type f ! -name SHA256SUMS -printf '%f\n' | LC_ALL=C sort)
           [[ "$actual" == "$(printf '%s\n' "$expected" | LC_ALL=C sort)" ]]
+          # Windows versions 1.1.6 to 1.1.14 find an update only under this name.
+          windows=$(find candidate -type f -name OpenNOW.exe)
+          cp "$windows" "$(dirname "$windows")/OpenNOW-Qt-$RELEASE_VERSION-Windows-x64.exe"
 
           signing_dir=$(mktemp -d "$RUNNER_TEMP/opennow-update-signing.XXXXXX")
           trap 'rm -rf "$signing_dir"' EXIT
@@ -524,7 +527,7 @@ jobs:
           done < <(find candidate -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.exe' \) -print0)
 
           manifests=$(find candidate -type f -name '*.manifest.json' | wc -l)
-          [[ "$manifests" -eq $(printf '%s\n' "$expected" | wc -l) ]]
+          [[ "$manifests" -eq $(($(printf '%s\n' "$expected" | wc -l) + 1)) ]]
           inventory="$RUNNER_TEMP/RELEASE-CANDIDATE-INVENTORY.txt"
           {
             echo "OpenNOW Qt release candidate"

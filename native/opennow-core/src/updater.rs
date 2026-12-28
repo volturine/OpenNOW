@@ -260,7 +260,7 @@ impl UpdaterService {
                 });
             state.message = if state.available.is_none() {
                 format!(
-                    "OpenNOW {version} is available; this release has no signed Qt update package for this platform."
+                    "OpenNOW {version} is available, but this version can't install it. Choose Open releases to download it."
                 )
             } else if embedded_update_key().is_err() {
                 format!(

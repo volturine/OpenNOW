@@ -9,10 +9,15 @@ from nightly_release import BASE_VERSION
 from update_signing import digest, verify_manifests
 
 
-def release_packages(version):
+def windows_packages(version):
     # The app keeps its file name when it updates itself, so the Windows file names no version.
+    # Versions 1.1.6 to 1.1.14 find an update only under the second name, so the same file has both.
+    return "OpenNOW.exe", f"OpenNOW-Qt-{version}-Windows-x64.exe"
+
+
+def release_packages(version):
     return {f"OpenNOW-Qt-{version}-Darwin-arm64.dmg", f"OpenNOW-Qt-{version}-Linux-x64.AppImage",
-            "OpenNOW.exe"}
+            *windows_packages(version)}
 
 
 def assemble(source, destination, version, commit, public_key):
@@ -43,6 +48,8 @@ def assemble(source, destination, version, commit, public_key):
         files[path.name] = path
     if files.keys() != expected:
         raise ValueError("Missing candidate asset or manifest")
+    if len({digest(files[name]) for name in windows_packages(version)}) != 1:
+        raise ValueError("The two Windows packages must be the same file")
     inventory = source / "RELEASE-CANDIDATE-INVENTORY.txt"
     lines = inventory.read_text().splitlines()
     if (len(lines) < 4 or lines[:3] != ["OpenNOW Qt release candidate",
