@@ -41,17 +41,18 @@ struct TouchLayoutGeometry {
     }
 
     /// The point that puts a control back at `center`. The left and right offsets depend on the
-    /// point's own side, so this looks for the side whose offset leads back to itself.
+    /// point's own side, so a place between two sides may be out of reach; the nearest one is used.
     func point(for center: CGPoint) -> TouchControlPoint {
-        func point(removing offset: CGSize) -> TouchControlPoint {
-            TouchControlPoint(x: min(max((center.x - offset.width - safeRect.minX) / safeRect.width, 0), 1),
-                              y: min(max((center.y - offset.height - safeRect.minY) / safeRect.height, 0), 1))
+        let sides = [0...0.4.nextDown, 0.4...0.6.nextDown, 0.6...1]
+        let candidates = sides.map { side -> (point: TouchControlPoint, distance: CGFloat) in
+            let offset = settings.sideOffset(for: TouchControlPoint(x: side.lowerBound, y: 0))
+            let point = TouchControlPoint(
+                x: min(max((center.x - offset.width - safeRect.minX) / safeRect.width, side.lowerBound), side.upperBound),
+                y: min(max((center.y - offset.height - safeRect.minY) / safeRect.height, 0), 1))
+            let placed = self.center(for: point, size: .zero)
+            return (point, hypot(placed.x - center.x, placed.y - center.y))
         }
-        let offsets = [settings.sideOffset(for: point(removing: .zero)), .zero,
-                       CGSize(width: settings.leftOffsetX, height: settings.leftOffsetY),
-                       CGSize(width: settings.rightOffsetX, height: settings.rightOffsetY)]
-        let match = offsets.first { settings.sideOffset(for: point(removing: $0)) == $0 }
-        return point(removing: match ?? offsets[0])
+        return candidates.min { $0.distance < $1.distance }!.point
     }
 
     func clamped(_ center: CGPoint, size: CGSize) -> CGPoint {
@@ -94,7 +95,7 @@ struct TouchLayoutEdit: Equatable {
         // A mirrored counterpart moves along, so it is not a fixed line to snap to.
         let others = controls.filter { $0.id != control.id && !(mirroring && $0.id == control.counterpart) }.map(\.frame)
         var columns = [(geometry.safeRect.midX, geometry.safeRect.midX)]
-        var rows: [(CGFloat, CGFloat)] = []
+        var rows = [(geometry.safeRect.midY, geometry.safeRect.midY)]
         if !mirroring, let counterpart = controls.first(where: { $0.id == control.counterpart }) {
             let x = geometry.mirrored(counterpart.center).x
             columns.append((x, x))
@@ -108,7 +109,8 @@ struct TouchLayoutEdit: Equatable {
             candidates.filter { abs($0.0 - value) <= snapDistance }.min { abs($0.0 - value) < abs($1.0 - value) }
         }
         let column = nearest(start.x, columns), row = nearest(start.y, rows)
-        let center = geometry.clamped(CGPoint(x: column?.0 ?? start.x, y: row?.0 ?? start.y), size: size)
+        // Where the saved point will really put it, so the drag shows what it leaves behind.
+        let center = geometry.center(for: geometry.point(for: CGPoint(x: column?.0 ?? start.x, y: row?.0 ?? start.y)), size: size)
         var guides: [Guide] = []
         if let column, abs(center.x - column.0) < 0.5 { guides.append(.vertical(column.1)) }
         if let row, abs(center.y - row.0) < 0.5 { guides.append(.horizontal(row.1)) }
