@@ -133,8 +133,8 @@ struct TouchLayoutEdit: Equatable {
         let counterpart = mirroring ? controls.first { $0.id == id }?.counterpart : nil
         switch change {
         case let .move(center):
-            layout.setPoint(geometry.point(for: center), for: id)
-            if let counterpart { layout.setPoint(geometry.point(for: geometry.mirrored(center)), for: counterpart) }
+            layout.independentPositions[id] = geometry.point(for: center)
+            if let counterpart { layout.independentPositions[counterpart] = geometry.point(for: geometry.mirrored(center)) }
         case let .resize(scale):
             layout.setControlScale(scale, for: id)
             if let counterpart { layout.setControlScale(scale, for: counterpart) }

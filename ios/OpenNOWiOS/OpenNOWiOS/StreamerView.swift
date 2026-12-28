@@ -8562,9 +8562,12 @@ private extension GeometryProxy {
 
 /// The parts of the Standard layout that move and resize on their own.
 enum NativeStreamStandardControl: String, CaseIterable {
-    case topLeft
-    case topCenter
-    case topRight
+    case l1 = "standard.l1"
+    case l2 = "standard.l2"
+    case view = "standard.view"
+    case menu = "standard.menu"
+    case r2 = "standard.r2"
+    case r1 = "standard.r1"
     case leftStick = "standard.leftStick"
     case dpad = "standard.dpad"
     case faceButtons = "standard.faceButtons"
@@ -8572,9 +8575,12 @@ enum NativeStreamStandardControl: String, CaseIterable {
 
     var label: String {
         switch self {
-        case .topLeft: return "L1 and L2"
-        case .topCenter: return "View and Menu"
-        case .topRight: return "R2 and R1"
+        case .l1: return "L1"
+        case .l2: return "L2"
+        case .view: return "View"
+        case .menu: return "Menu"
+        case .r2: return "R2"
+        case .r1: return "R1"
         case .leftStick: return "Left stick"
         case .dpad: return "D-pad"
         case .faceButtons: return "Face buttons"
@@ -8584,9 +8590,11 @@ enum NativeStreamStandardControl: String, CaseIterable {
 
     var counterpart: Self? {
         switch self {
-        case .topLeft: return .topRight
-        case .topRight: return .topLeft
-        case .topCenter: return nil
+        case .l1: return .r1
+        case .r1: return .l1
+        case .l2: return .r2
+        case .r2: return .l2
+        case .view, .menu: return nil
         case .leftStick: return .rightStick
         case .rightStick: return .leftStick
         case .dpad: return .faceButtons
@@ -8619,32 +8627,37 @@ struct NativeStreamStandardMetrics {
 
     func controls(_ layout: TouchControlLayout) -> [TouchLayoutControl] {
         NativeStreamStandardControl.allCases.compactMap { control in
+            if !showsSticks, control == .leftStick || control == .rightStick { return nil }
+            if let point = layout.independentPositions[control.rawValue] {
+                return geometry.control(control.rawValue, control.label, at: point, size: size(control), in: layout,
+                                        counterpart: control.counterpart?.rawValue)
+            }
             switch control {
-            case .topLeft: return place(control, at: layout.topLeft, in: layout)
-            case .topCenter: return place(control, at: layout.topCenter, in: layout)
-            case .topRight: return place(control, at: layout.topRight, in: layout)
-            case .leftStick, .rightStick:
-                guard showsSticks else { return nil }
-                fallthrough
-            case .dpad, .faceButtons:
-                if let point = layout.independentPositions[control.rawValue] { return place(control, at: point, in: layout) }
-                return placeInCluster(control, layout)
+            case .l1: return placeInPair(control, "topLeft", at: layout.topLeft, side: -1, layout)
+            case .l2: return placeInPair(control, "topLeft", at: layout.topLeft, side: 1, layout)
+            case .view: return placeInPair(control, "topCenter", at: layout.topCenter, side: -1, layout)
+            case .menu: return placeInPair(control, "topCenter", at: layout.topCenter, side: 1, layout)
+            case .r2: return placeInPair(control, "topRight", at: layout.topRight, side: -1, layout)
+            case .r1: return placeInPair(control, "topRight", at: layout.topRight, side: 1, layout)
+            case .leftStick, .rightStick, .dpad, .faceButtons: return placeInCluster(control, layout)
             }
         }
     }
 
     private func size(_ control: NativeStreamStandardControl) -> CGSize {
         switch control {
-        case .topLeft, .topCenter, .topRight: return CGSize(width: topWidth * 2 + 8, height: buttonSize)
+        case .l1, .l2, .view, .menu, .r2, .r1: return CGSize(width: topWidth, height: buttonSize)
         case .leftStick, .rightStick: return CGSize(width: stickSize, height: stickSize)
         case .dpad, .faceButtons: return CGSize(width: diamondSize, height: diamondSize)
         }
     }
 
-    private func place(_ control: NativeStreamStandardControl, at point: TouchControlPoint,
-                       in layout: TouchControlLayout) -> TouchLayoutControl {
-        geometry.control(control.rawValue, control.label, at: point, size: size(control), in: layout,
-                         counterpart: control.counterpart?.rawValue)
+    /// Until it is moved on its own, a top button sits in its pair, 8 pt from the other one.
+    private func placeInPair(_ control: NativeStreamStandardControl, _ pair: String, at point: TouchControlPoint,
+                             side: CGFloat, _ layout: TouchControlLayout) -> TouchLayoutControl {
+        place(control, inGroupAt: point, size: CGSize(width: topWidth * 2 + 8, height: buttonSize),
+              offset: CGPoint(x: side * (topWidth + 8) / 2, y: 0),
+              scale: layout.scale * layout.controlScale(pair), layout)
     }
 
     /// Until it is moved on its own, a stick or diamond sits beside its neighbour in the side's
@@ -8663,13 +8676,18 @@ struct NativeStreamStandardMetrics {
             cluster = CGSize(width: stickSize + 10 + diamondSize, height: max(diamondSize, stickSize))
             offset = CGPoint(x: (cluster.width - own) / 2 * (isStick == left ? -1 : 1), y: (cluster.height - own) / 2)
         }
-        let center = geometry.center(for: left ? layout.leftStick : layout.rightCluster,
-                                     size: CGSize(width: cluster.width * layout.scale, height: cluster.height * layout.scale))
-        let scale = layout.scale * layout.controlScale(control.rawValue)
+        return place(control, inGroupAt: left ? layout.leftStick : layout.rightCluster, size: cluster,
+                     offset: offset, scale: layout.scale, layout)
+    }
+
+    private func place(_ control: NativeStreamStandardControl, inGroupAt point: TouchControlPoint, size group: CGSize,
+                       offset: CGPoint, scale groupScale: Double, _ layout: TouchControlLayout) -> TouchLayoutControl {
+        let center = geometry.center(for: point, size: CGSize(width: group.width * groupScale, height: group.height * groupScale))
+        let size = size(control), scale = layout.scale * layout.controlScale(control.rawValue)
         return TouchLayoutControl(
-            id: control.rawValue, label: control.label, size: size(control), scale: scale,
-            center: geometry.clamped(CGPoint(x: center.x + offset.x * layout.scale, y: center.y + offset.y * layout.scale),
-                                     size: CGSize(width: own * scale, height: own * scale)),
+            id: control.rawValue, label: control.label, size: size, scale: scale,
+            center: geometry.clamped(CGPoint(x: center.x + offset.x * groupScale, y: center.y + offset.y * groupScale),
+                                     size: CGSize(width: size.width * scale, height: size.height * scale)),
             counterpart: control.counterpart?.rawValue)
     }
 }
@@ -8730,21 +8748,18 @@ struct NativeStreamVirtualControllerOverlay: View {
     @ViewBuilder
     private func standardControl(_ control: NativeStreamStandardControl, _ metrics: NativeStreamStandardMetrics) -> some View {
         switch control {
-        case .topLeft:
-            HStack(spacing: 8) {
-                topButton("L1", metrics) { inputBridge.setVirtualButton(.leftShoulder, pressed: $0) }
-                topButton("L2", metrics) { inputBridge.setVirtualTrigger(.left, value: $0 ? 1 : 0) }
-            }
-        case .topCenter:
-            HStack(spacing: 8) {
-                topButton("View", systemImage: "rectangle.on.rectangle", metrics) { inputBridge.setVirtualButton(.options, pressed: $0) }
-                topButton("Menu", systemImage: "line.3.horizontal", metrics) { inputBridge.setVirtualButton(.menu, pressed: $0) }
-            }
-        case .topRight:
-            HStack(spacing: 8) {
-                topButton("R2", metrics) { inputBridge.setVirtualTrigger(.right, value: $0 ? 1 : 0) }
-                topButton("R1", metrics) { inputBridge.setVirtualButton(.rightShoulder, pressed: $0) }
-            }
+        case .l1:
+            topButton("L1", metrics) { inputBridge.setVirtualButton(.leftShoulder, pressed: $0) }
+        case .l2:
+            topButton("L2", metrics) { inputBridge.setVirtualTrigger(.left, value: $0 ? 1 : 0) }
+        case .view:
+            topButton("View", systemImage: "rectangle.on.rectangle", metrics) { inputBridge.setVirtualButton(.options, pressed: $0) }
+        case .menu:
+            topButton("Menu", systemImage: "line.3.horizontal", metrics) { inputBridge.setVirtualButton(.menu, pressed: $0) }
+        case .r2:
+            topButton("R2", metrics) { inputBridge.setVirtualTrigger(.right, value: $0 ? 1 : 0) }
+        case .r1:
+            topButton("R1", metrics) { inputBridge.setVirtualButton(.rightShoulder, pressed: $0) }
         case .leftStick:
             stick("L", metrics, changed: { inputBridge.setVirtualStick(.left, x: $0, y: $1) },
                   pressed: { inputBridge.setVirtualButton(.leftStick, pressed: $0) })
