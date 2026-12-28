@@ -61,7 +61,7 @@ mod windows_receive {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT};
     use windows_sys::Win32::Networking::WinSock::{
         AF_INET, AF_INET6, SOCKADDR_INET, SOCKET, WSA_IO_INCOMPLETE, WSA_IO_PENDING, WSABUF,
-        WSAGetLastError, WSAGetOverlappedResult, WSARecvFrom,
+        WSAEMSGSIZE, WSAGetLastError, WSAGetOverlappedResult, WSARecvFrom,
     };
     use windows_sys::Win32::System::IO::{CancelIoEx, OVERLAPPED};
     use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects};
@@ -255,9 +255,12 @@ mod windows_receive {
             let operation = unsafe { &*self.operation };
             let datagram = &operation.datagram[..result?];
             let source = socket_address(&operation.source).ok_or(io::ErrorKind::InvalidData)?;
-            let length = datagram.len().min(buffer.len());
-            buffer[..length].copy_from_slice(&datagram[..length]);
-            Ok((length, source))
+            // The same error as `recv_from` for a buffer that is too small.
+            buffer
+                .get_mut(..datagram.len())
+                .ok_or_else(|| io::Error::from_raw_os_error(WSAEMSGSIZE))?
+                .copy_from_slice(datagram);
+            Ok((datagram.len(), source))
         }
     }
 
@@ -321,6 +324,19 @@ mod tests {
                 assert_eq!(source, peer.local_addr().unwrap());
             }
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_datagram_larger_than_the_buffer_is_an_error() {
+        let (socket, peer) = sockets("127.0.0.1:0");
+        let mut receiver = DatagramReceiver::new(&socket);
+        peer.send(&[1; 65]).unwrap();
+        peer.send(&[2; 64]).unwrap();
+        let mut buffer = [0; 64];
+        assert!(receive(&mut receiver, &socket, &mut buffer).is_err());
+        assert_eq!(receive(&mut receiver, &socket, &mut buffer).unwrap().0, 64);
+        assert_eq!(buffer, [2; 64]);
     }
 
     #[test]
