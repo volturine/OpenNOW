@@ -162,8 +162,6 @@ struct NativeStreamPresetControls: View {
             let geometry = TouchLayoutGeometry(container: proxy.size, insets: proxy.safeAreaInsets, settings: settings)
             NativeStreamTouchLayoutCanvas(
                 layout: layout, geometry: geometry, containerSize: proxy.size, editing: editing,
-                // The Xbox layout is uneven on purpose, like the real controller.
-                mirrorsByDefault: !xbox,
                 controls: { layout in
                     NativeStreamPresetControl.allCases.map { control in
                         let id = control.layoutID(for: preset)

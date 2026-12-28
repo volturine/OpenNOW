@@ -65,6 +65,15 @@ struct TouchLayoutGeometry {
 
     func mirrored(_ center: CGPoint) -> CGPoint { CGPoint(x: 2 * safeRect.midX - center.x, y: center.y) }
 
+    func isMirrored(_ controls: [TouchLayoutControl]) -> Bool {
+        controls.allSatisfy { control in
+            guard let other = controls.first(where: { $0.id == control.counterpart }) else { return true }
+            let expected = mirrored(control.center)
+            return hypot(other.center.x - expected.x, other.center.y - expected.y) <= 2
+                && abs(other.scale - control.scale) < 0.01
+        }
+    }
+
     /// Places a control saved at `point`.
     func control(_ id: String, _ label: String, at point: TouchControlPoint, size: CGSize,
                  in layout: TouchControlLayout, counterpart: String? = nil) -> TouchLayoutControl {
@@ -147,29 +156,13 @@ struct NativeStreamTouchLayoutCanvas<Content: View>: View {
     @ViewBuilder let content: (TouchLayoutControl) -> Content
 
     @State private var selected: String?
-    @State private var mirroring: Bool
+    @State private var mirroring = false
     @State private var history: [TouchControlLayout] = []
     /// Where the player put the toolbar; nil until they move it.
     @State private var toolbarCenter: CGPoint?
     @GestureState private var toolbarDrag = CGSize.zero
     /// Resets itself when iOS cancels the touch, so an interrupted drag changes nothing.
     @GestureState private var edit: TouchLayoutEdit?
-
-    init(layout: TouchControlLayout, geometry: TouchLayoutGeometry, containerSize: CGSize, editing: Bool,
-         mirrorsByDefault: Bool, controls: @escaping (TouchControlLayout) -> [TouchLayoutControl],
-         onLayoutChange: @escaping (TouchControlLayout) -> Void, onReset: @escaping () -> Void,
-         onDone: @escaping () -> Void, @ViewBuilder content: @escaping (TouchLayoutControl) -> Content) {
-        self.layout = layout
-        self.geometry = geometry
-        self.containerSize = containerSize
-        self.editing = editing
-        self.controls = controls
-        self.onLayoutChange = onLayoutChange
-        self.onReset = onReset
-        self.onDone = onDone
-        self.content = content
-        _mirroring = State(initialValue: mirrorsByDefault)
-    }
 
     var body: some View {
         let resting = controls(layout)
@@ -192,11 +185,17 @@ struct NativeStreamTouchLayoutCanvas<Content: View>: View {
                 toolbar(shown.first { $0.id == selected }, resting: resting)
             }
         }
-        .onChangeCompat(of: editing) { _ in
-            selected = nil
-            history = []
-        }
+        .onAppear { startEditing() }
+        .onChangeCompat(of: editing) { _ in startEditing() }
         .onChangeCompat(of: edit?.guides ?? []) { if !$0.isEmpty { Haptics.selection() } }
+    }
+
+    /// Mirror starts on only if the sides match already, so it never moves the far side of a
+    /// layout that is uneven on purpose, such as the Xbox one.
+    private func startEditing() {
+        selected = nil
+        history = []
+        mirroring = geometry.isMirrored(controls(layout))
     }
 
     private func controlView(_ control: TouchLayoutControl, resting: TouchLayoutControl,

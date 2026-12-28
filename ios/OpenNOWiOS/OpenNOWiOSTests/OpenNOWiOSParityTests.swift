@@ -202,6 +202,14 @@ final class OpenNOWiOSParityTests: XCTestCase {
         XCTAssertEqual(try control(.rightStick, moved).center.x, size.width - target.x, accuracy: 0.01)
         XCTAssertEqual(try control(.rightStick, moved).center.y, target.y, accuracy: 0.01)
         XCTAssertEqual(try control(.dpad, moved), dpad, "The neighbour stays")
+        let plain = TouchLayoutGeometry(container: size, insets: EdgeInsets(), settings: .default)
+        func isMirrored(_ layout: TouchControlLayout) -> Bool {
+            plain.isMirrored(NativeStreamStandardMetrics(width: size.width, layout: layout, settings: .default, geometry: plain).controls(layout))
+        }
+        var uneven = layout
+        uneven.rightCluster.y = 0.6
+        XCTAssertTrue(isMirrored(layout))
+        XCTAssertFalse(isMirrored(uneven))
 
         // Close to another control's middle, it lines up with it and says so.
         let near = CGPoint(x: target.x, y: dpad.center.y + 1)

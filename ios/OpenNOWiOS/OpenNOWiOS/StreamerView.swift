@@ -8709,7 +8709,7 @@ struct NativeStreamVirtualControllerOverlay: View {
                                                               settings: touchSettings, geometry: geometry)
                     NativeStreamTouchLayoutCanvas(
                         layout: layout, geometry: geometry, containerSize: proxy.size, editing: editing,
-                        mirrorsByDefault: true, controls: metrics.controls,
+                        controls: metrics.controls,
                         onLayoutChange: onLayoutChange, onReset: onReset, onDone: onDoneEditing
                     ) { placed in
                         if let control = NativeStreamStandardControl(rawValue: placed.id) {
