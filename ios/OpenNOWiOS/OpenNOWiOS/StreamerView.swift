@@ -8612,7 +8612,11 @@ private struct NativeStreamVirtualControllerOverlay: View {
             let compact = proxy.size.width < 600
             let buttonSize = (compact ? 34.0 : 42.0) * layout.buttonScale
             let stickSize = (compact ? 68.0 : 84.0) * layout.stickScale
-            let topWidth = buttonSize * (compact ? 1.25 : 1.5)
+            // Three top pairs share the width: 8 pt inside each pair and between pairs.
+            let safeWidth = proxy.size.width - proxy.safeAreaInsets.leading - proxy.safeAreaInsets.trailing
+                - 2 * (8 + max(touchSettings.edgePadding, 0))
+            let topWidth = max(buttonSize * 0.6,
+                               min(buttonSize * (compact ? 1.25 : 1.5), (safeWidth / layout.scale - 40) / 6))
             // Side by side, two mirrored clusters are wider than an upright iPhone.
             let cluster = compact
                 ? AnyLayout(VStackLayout(spacing: 5))
