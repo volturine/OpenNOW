@@ -56,6 +56,10 @@ struct NativeStreamControllerSkin: Equatable {
         }
     }
 
+    /// How far a diamond's buttons sit from its centre, in button sizes. Square caps need more
+    /// room than round ones to keep their corners apart.
+    var diamondReach: CGFloat { style == .retro || style == .contrast ? 1.02 : 0.82 }
+
     func capFill(pressed: Bool) -> AnyShapeStyle {
         switch style {
         case .solid:
