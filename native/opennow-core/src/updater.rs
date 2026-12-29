@@ -582,8 +582,15 @@ fn state_json(state: &State) -> Value {
 /// Removes earlier downloads. A download is only offered until OpenNOW closes, and the update helper
 /// works with its own copy.
 fn remove_staged_files(directory: &Path) {
+    // A link can lead to a folder with the user's own files.
+    if !fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
+        return;
+    }
     for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
-        if entry.file_name() != "active-apply.json"
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if (name.trim_start_matches('.').starts_with("OpenNOW")
+            || name.starts_with(".active-apply-"))
             && entry.file_type().is_ok_and(|kind| kind.is_file())
         {
             let _ = fs::remove_file(entry.path());
@@ -2070,7 +2077,9 @@ mod tests {
             "OpenNOW.exe",
             "OpenNOW.exe.manifest.json",
             ".OpenNOW.exe.part",
+            ".active-apply-0123456789abcdef.part",
             "active-apply.json",
+            "notes.txt",
         ] {
             fs::write(updates.join(name), "{}").unwrap();
         }
@@ -2081,7 +2090,7 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         left.sort();
-        assert_eq!(left, ["active-apply.json", "transaction"]);
+        assert_eq!(left, ["active-apply.json", "notes.txt", "transaction"]);
     }
 
     #[test]

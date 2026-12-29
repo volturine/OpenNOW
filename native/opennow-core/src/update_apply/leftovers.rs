@@ -40,7 +40,10 @@ pub fn discard_transactions(directories: Vec<PathBuf>) {
 /// Only Windows shows the ones beside the installation to the user, and on macOS reading that
 /// folder can ask for permission.
 pub fn leftover_transactions(active: Option<&PreparedUpdate>, own: &Path) -> Vec<PathBuf> {
-    let directories = swap::work_directory(own).into_iter();
+    // Linux prepares them in OpenNOW's own folder if programs cannot run in the temporary one.
+    let directories = swap::work_directory(own)
+        .into_iter()
+        .chain([own.to_path_buf()]);
     #[cfg(windows)]
     let directories = directories.chain(installation().and_then(|target| {
         if active.is_none() {
@@ -256,8 +259,6 @@ mod tests {
                 .unwrap();
             assert_eq!(transactions_in(root.path(), None), [directory]);
         }
-        #[cfg(not(unix))]
-        drop(directory);
     }
 
     #[test]
