@@ -337,6 +337,7 @@ fn start_helper(fixture: &Fixture) -> OwnedChild {
         command
             .arg("--apply")
             .arg(fixture.directory.join("plan.json"))
+            .current_dir(&fixture.directory)
             .spawn()
             .unwrap(),
     );
@@ -524,8 +525,9 @@ fn single_executable(root: &Path, application: &Path, output: &Path) {
 fn single_executable_fixture() -> Fixture {
     let temporary = TempDir::new().unwrap();
     let root = fs::canonicalize(temporary.path()).unwrap();
-    let directory = root.join(".opennow-update-integration");
-    fs::create_dir(&directory).unwrap();
+    // Beside the executable, where versions up to 1.1.14 made it.
+    let directory = root.join(format!("{}{:032x}", leftovers::PREFIX, 1));
+    security::create_private_directory(&directory).unwrap();
     let previous = fixture_path("OPENNOW_TEST_UPDATE_PREVIOUS");
     let target = root.join("OpenNOW-Qt-1.0.0-Windows-x64.exe");
     single_executable(&root, &previous, &target);
@@ -649,6 +651,29 @@ fn signed_single_executable_replaces_itself_and_starts_the_new_application() {
         fs::read(&fixture.plan.application_executable).unwrap(),
         fs::read(fixture_path("OPENNOW_TEST_UPDATE_CANDIDATE")).unwrap()
     );
+
+    // What the new version does at startup, while it runs.
+    unsafe { std::env::set_var("OPENNOW_APP_EXECUTABLE", &ack.application.executable) };
+    let leftovers = leftover_transactions(None, &fixture.plan.data_dir);
+    assert!(leftovers.contains(&fixture.directory), "{leftovers:?}");
+    discard_transactions(vec![fixture.directory.clone()]);
+    let start = Instant::now();
+    while fixture.directory.exists() {
+        assert!(
+            start.elapsed() < Duration::from_secs(30),
+            "The update folder stayed beside the application: {:?}",
+            fs::read_dir(&fixture.directory).map(|entries| entries
+                .flatten()
+                .map(|entry| entry.path())
+                .collect::<Vec<_>>())
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(ack.application.is_running().unwrap());
+
+    // The fixture stops the application through this folder.
+    fs::create_dir(&fixture.directory).unwrap();
+    atomic_json(&fixture.directory.join("ack.json"), &ack).unwrap();
 }
 
 #[cfg(windows)]

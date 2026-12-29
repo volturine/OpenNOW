@@ -126,8 +126,10 @@ impl UpdaterService {
                     },
                 }
             };
+        remove_staged_files(&staging_dir);
         update_apply::discard_transactions(update_apply::leftover_transactions(
             transaction.as_ref(),
+            &staging_dir,
         ));
         Ok(Self {
             client,
@@ -575,6 +577,18 @@ fn state_json(state: &State) -> Value {
         },
         "signaturePolicy": if embedded_update_key().is_ok() { "ed25519-pinned" } else { "unconfigured-fail-closed" }
     })
+}
+
+/// Removes earlier downloads. A download is only offered until OpenNOW closes, and the update helper
+/// works with its own copy.
+fn remove_staged_files(directory: &Path) {
+    for entry in fs::read_dir(directory).into_iter().flatten().flatten() {
+        if entry.file_name() != "active-apply.json"
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn read_prepared_update(directory: &Path) -> Result<Option<update_apply::PreparedUpdate>, String> {
@@ -2045,6 +2059,29 @@ mod tests {
         assert_eq!(find("windows", "aarch64", "exe"), None);
         assert_eq!(find("windows", "x86_64", "zip"), None);
         assert_eq!(find("linux", "x86_64", "exe"), None);
+    }
+
+    #[test]
+    fn earlier_downloads_are_deleted_at_startup() {
+        let directory = tempfile::tempdir().unwrap();
+        let updates = directory.path().join("updates");
+        fs::create_dir(&updates).unwrap();
+        for name in [
+            "OpenNOW.exe",
+            "OpenNOW.exe.manifest.json",
+            ".OpenNOW.exe.part",
+            "active-apply.json",
+        ] {
+            fs::write(updates.join(name), "{}").unwrap();
+        }
+        fs::create_dir(updates.join("transaction")).unwrap();
+        remove_staged_files(&updates);
+        let mut left: Vec<_> = fs::read_dir(&updates)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["active-apply.json", "transaction"]);
     }
 
     #[test]

@@ -113,9 +113,14 @@ stays the same, so pinned icons and `opennow://` links survive updates. Settings
 it has there; that is why the released file name has no version. The update is prepared in an
 `.opennow-update-<id>` folder in the system's temporary folder, which also holds the previous version
 for rollback, and is deleted after the update. If the `.exe` is on another drive, the new file is
-copied beside it just before the two are swapped. Versions up to 1.1.14 left such folders beside the
-`.exe`; the app deletes them at startup, except one that still holds the previous app after a failed
-rollback.
+copied beside it just before the two are swapped.
+
+At startup the app deletes earlier downloads and the folders of finished or interrupted updates: in
+the temporary folder on every system, and beside the `.exe` on Windows, where versions up to 1.1.14
+made them. An update from one of those versions therefore still shows the folder until the new
+version has started. The app keeps a folder that can hold the only copy of the application, which
+is the case when a rollback failed and the installation is missing.
+
 If that file was moved or deleted, the app says so instead of offering the update.
 
 Windows shows a SmartScreen warning the first time because the file is not code-signed. To remove
