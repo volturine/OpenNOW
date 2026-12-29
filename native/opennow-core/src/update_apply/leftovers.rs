@@ -245,6 +245,7 @@ mod tests {
     fn leaves_a_folder_alone_while_its_update_may_still_be_prepared() {
         let root = tempfile::tempdir().unwrap();
         let directory = transaction(root.path(), 1, None);
+        assert!(directory.exists());
         assert!(transactions_in(root.path(), None).is_empty());
         #[cfg(unix)]
         {

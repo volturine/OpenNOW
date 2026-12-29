@@ -121,7 +121,7 @@ made them. An update from one of those versions therefore still shows the folder
 version has started. The app keeps a folder that can hold the only copy of the application, which
 is the case when a rollback failed and the installation is missing.
 
-If that file was moved or deleted, the app says so instead of offering the update.
+If the `.exe` was moved or deleted, the app says so instead of offering the update.
 
 Windows shows a SmartScreen warning the first time because the file is not code-signed. To remove
 OpenNOW, delete the `.exe` and `%LOCALAPPDATA%\OpenNOW App`.
