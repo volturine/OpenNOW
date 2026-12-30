@@ -622,8 +622,7 @@ static quint16 modifierFlag(quint16 virtualKey)
 
 // The host holds a modifier for a key that carries its flag. When the modifier's own key was
 // not sent, because it went down while input was not captured, nothing would let it go again.
-void StreamVideoItem::noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardModifiers modifiers,
-                                           quint16 releasedKey)
+void StreamVideoItem::noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardModifiers modifiers)
 {
     // A flag that is gone without its key coming up, so the host is told to let the key go.
     for (const quint16 virtualKey : {0xa0, 0xa2, 0xa4, 0x5b}) {
@@ -631,14 +630,9 @@ void StreamVideoItem::noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardMo
             s_nativeRuntime->submitKey(virtualKey, 0, false);
     }
     m_impliedModifiers &= wireModifiers;
-    // AltGr travels as Control and Alt flags that belong to no key of their own. Windows
-    // reports it as Control with right Alt, so right Alt accounts for both flags as well.
-    const auto heldBy = [](quint16 virtualKey) -> quint16 {
-        return virtualKey == 0xa5 ? 0x06 : modifierFlag(virtualKey);
-    };
-    quint16 held = heldBy(releasedKey);
-    if (modifiers.testFlag(Qt::GroupSwitchModifier)) held |= 0x06;
-    for (const auto &pressed : std::as_const(m_pressedKeys)) held |= heldBy(pressed.virtualKey);
+    // AltGr travels as Control and Alt flags that belong to no key of their own.
+    quint16 held = modifiers.testFlag(Qt::GroupSwitchModifier) ? 0x06 : 0;
+    for (const auto &pressed : std::as_const(m_pressedKeys)) held |= modifierFlag(pressed.virtualKey);
     m_impliedModifiers |= wireModifiers & ~held;
 }
 
@@ -745,7 +739,7 @@ void StreamVideoItem::keyReleaseEvent(QKeyEvent *event)
         const auto wireModifiers = inputModifiers(modifiers,
                                                   pressed.altGr ? Qt::Key_AltGr : event->key());
         s_nativeRuntime->submitKey(virtualKey, wireModifiers, false);
-        noteImpliedModifiers(wireModifiers, modifiers, virtualKey);
+        noteImpliedModifiers(wireModifiers, modifiers);
     } else if (m_impliedModifiers & modifierFlag(virtualKey)) {
         // The release of a modifier the host only knows from the flags on other keys.
         m_impliedModifiers &= ~modifierFlag(virtualKey);

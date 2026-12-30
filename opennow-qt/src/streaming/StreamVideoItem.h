@@ -224,8 +224,7 @@ private:
     void setNativeWindowMoveLoop(bool active);
     void connectFrameSwaps();
     void releaseInput();
-    void noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardModifiers modifiers,
-                              quint16 releasedKey = 0);
+    void noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardModifiers modifiers);
     void releaseQtMouseButtons();
     void updateCursorConfinement();
     void updateSwapGate();

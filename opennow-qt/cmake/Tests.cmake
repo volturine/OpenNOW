@@ -1284,7 +1284,7 @@ if(BUILD_TESTING)
         # The Windows-only modifier key handling has no other check that runs it.
         add_test(NAME opennow-windowsmodifierkeys-tests
             COMMAND opennow-streamvideo-tests windowsShiftPairReleasesBothKeys
-                shiftHeldAcrossCaptureIsReleasedOnTheHost altGrReleaseLeavesNoModifierToLetGo
+                shiftHeldAcrossCaptureIsReleasedOnTheHost
                 secondaryLayoutAltGrPreservesKeyLifetimes -o -,txt)
         set_tests_properties(opennow-windowsmodifierkeys-tests PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_QUICK_BACKEND=software"

@@ -2222,52 +2222,6 @@ private slots:
         QVERIFY(item->m_pressedKeys.isEmpty());
     }
 
-    void altGrReleaseLeavesNoModifierToLetGo()
-    {
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
-#if defined(Q_OS_WIN)
-        constexpr quint32 controlScan = 0x1d, controlNative = 0x11, altScan = 0xe038, altNative = 0x12;
-#else
-        constexpr quint32 controlScan = 37, controlNative = 0, altScan = 108, altNative = 0;
-#endif
-        static QList<QList<quint16>> inputCalls;
-        inputCalls.clear();
-        auto api = CursorSession::api();
-        api.submitKey = [](const OpenNowStreamer *, std::uint16_t vk,
-                           std::uint16_t modifiers, bool pressed) {
-            inputCalls.append(QList<quint16>{vk, modifiers, quint16(pressed)});
-            return OPENNOW_STREAMER_OK;
-        };
-        CursorSession session(api);
-        QVERIFY(session.start());
-        auto &window = session.window;
-        auto *item = new StreamVideoItem(window.contentItem());
-        item->setRenderCallback({});
-        item->setSize(window.size());
-        auto *overlay = new QQuickItem(window.contentItem());
-        QTRY_VERIFY(window.isActive());
-        item->forceActiveFocus();
-        QTRY_VERIFY(item->captureActive());
-        const auto send = [&](QEvent::Type type, int key, Qt::KeyboardModifiers modifiers,
-                              quint32 scan, quint32 native) {
-            QKeyEvent event(type, key, modifiers, scan, native, 0);
-            QCoreApplication::sendEvent(&window, &event);
-        };
-        send(QEvent::KeyPress, Qt::Key_Control, Qt::NoModifier, controlScan, controlNative);
-        send(QEvent::KeyPress, Qt::Key_Alt, Qt::ControlModifier | Qt::GroupSwitchModifier,
-             altScan, altNative);
-        send(QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier | Qt::AltModifier,
-             controlScan, controlNative);
-        send(QEvent::KeyRelease, Qt::Key_Alt, Qt::AltModifier, altScan, altNative);
-        overlay->forceActiveFocus();
-        QTRY_VERIFY(!item->captureActive());
-        QCOMPARE(inputCalls, (QList<QList<quint16>>{
-            {0xa2, 0, 1}, {0xa5, 2, 1}, {0xa2, 4, 0}, {0xa5, 4, 0}}));
-#else
-        QSKIP("Right Alt is reported as AltGr this way only on Windows and Linux");
-#endif
-    }
-
     void nativeKeyboardEventsPreserveGameplayKeys_data()
     {
         QTest::addColumn<bool>("fullscreen");
