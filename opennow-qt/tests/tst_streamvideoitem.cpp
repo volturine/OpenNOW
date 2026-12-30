@@ -2122,10 +2122,13 @@ private slots:
     {
 #if defined(Q_OS_WIN)
         constexpr quint32 shiftScan = 0x2a, shiftNative = 0x10, letterScan = 0x1f, letterNative = 0x53;
+        constexpr quint32 rightShiftScan = 0x36, rightShiftNative = 0x10;
 #elif defined(Q_OS_MACOS)
         constexpr quint32 shiftScan = 0, shiftNative = 0x38, letterScan = 0, letterNative = 0x01;
+        constexpr quint32 rightShiftScan = 0, rightShiftNative = 0x3c;
 #else
         constexpr quint32 shiftScan = 50, shiftNative = 0, letterScan = 39, letterNative = 0;
+        constexpr quint32 rightShiftScan = 62, rightShiftNative = 0;
 #endif
         static QList<QList<quint16>> inputCalls;
         inputCalls.clear();
@@ -2176,6 +2179,36 @@ private slots:
         shift(false);
         QCOMPARE(inputCalls, (QList<QList<quint16>>{{0x53, 1, 1}, {0x53, 1, 0}, {0xa0, 0, 0}}));
 
+        // The Shift flag goes away without the release of Shift reaching the game.
+        inputCalls.clear();
+        shift(true);
+        capture(true);
+        letter(true, Qt::ShiftModifier);
+        letter(false, Qt::ShiftModifier);
+        letter(true, Qt::NoModifier);
+        letter(false, Qt::NoModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0x53, 1, 1}, {0x53, 1, 0}, {0xa0, 0, 0}, {0x53, 0, 1}, {0x53, 0, 0}}));
+
+        // The other Shift goes down, which carries no Shift flag of its own.
+        inputCalls.clear();
+        capture(false);
+        shift(true);
+        capture(true);
+        letter(true, Qt::ShiftModifier);
+        const auto rightShift = [&](bool pressed) {
+            QKeyEvent event(pressed ? QEvent::KeyPress : QEvent::KeyRelease, Qt::Key_Shift,
+                            Qt::ShiftModifier, rightShiftScan, rightShiftNative, 0);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        rightShift(true);
+        letter(false, Qt::ShiftModifier);
+        rightShift(false);
+        shift(false);
+        capture(false);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0x53, 1, 1}, {0xa0, 0, 0}, {0xa1, 0, 1}, {0x53, 1, 0}, {0xa1, 0, 0}}));
+
         // Shift sent as a key is released once, as before.
         inputCalls.clear();
         capture(true);
@@ -2187,6 +2220,52 @@ private slots:
         QCOMPARE(inputCalls, (QList<QList<quint16>>{
             {0xa0, 0, 1}, {0x53, 1, 1}, {0xa0, 0, 0}, {0x53, 0, 0}}));
         QVERIFY(item->m_pressedKeys.isEmpty());
+    }
+
+    void altGrReleaseLeavesNoModifierToLetGo()
+    {
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_WIN)
+        constexpr quint32 controlScan = 0x1d, controlNative = 0x11, altScan = 0xe038, altNative = 0x12;
+#else
+        constexpr quint32 controlScan = 37, controlNative = 0, altScan = 108, altNative = 0;
+#endif
+        static QList<QList<quint16>> inputCalls;
+        inputCalls.clear();
+        auto api = CursorSession::api();
+        api.submitKey = [](const OpenNowStreamer *, std::uint16_t vk,
+                           std::uint16_t modifiers, bool pressed) {
+            inputCalls.append(QList<quint16>{vk, modifiers, quint16(pressed)});
+            return OPENNOW_STREAMER_OK;
+        };
+        CursorSession session(api);
+        QVERIFY(session.start());
+        auto &window = session.window;
+        auto *item = new StreamVideoItem(window.contentItem());
+        item->setRenderCallback({});
+        item->setSize(window.size());
+        auto *overlay = new QQuickItem(window.contentItem());
+        QTRY_VERIFY(window.isActive());
+        item->forceActiveFocus();
+        QTRY_VERIFY(item->captureActive());
+        const auto send = [&](QEvent::Type type, int key, Qt::KeyboardModifiers modifiers,
+                              quint32 scan, quint32 native) {
+            QKeyEvent event(type, key, modifiers, scan, native, 0);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        send(QEvent::KeyPress, Qt::Key_Control, Qt::NoModifier, controlScan, controlNative);
+        send(QEvent::KeyPress, Qt::Key_Alt, Qt::ControlModifier | Qt::GroupSwitchModifier,
+             altScan, altNative);
+        send(QEvent::KeyRelease, Qt::Key_Control, Qt::ControlModifier | Qt::AltModifier,
+             controlScan, controlNative);
+        send(QEvent::KeyRelease, Qt::Key_Alt, Qt::AltModifier, altScan, altNative);
+        overlay->forceActiveFocus();
+        QTRY_VERIFY(!item->captureActive());
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0xa2, 0, 1}, {0xa5, 2, 1}, {0xa2, 4, 0}, {0xa5, 4, 0}}));
+#else
+        QSKIP("Right Alt is reported as AltGr this way only on Windows and Linux");
+#endif
     }
 
     void nativeKeyboardEventsPreserveGameplayKeys_data()
@@ -3372,6 +3451,9 @@ private slots:
         for (const auto movement : {Qt::Key_W, Qt::Key_A, Qt::Key_S, Qt::Key_D}) {
             inputCalls.clear();
             movementClick(movement);
+            // Backtab carried a Shift flag with no Shift key, which the next key lets go.
+            if (key == Qt::Key_Backtab && movement == Qt::Key_W)
+                QCOMPARE(inputCalls.takeFirst(), (QList<quint16>{0xa0, 0, 0}));
             QCOMPARE(inputCalls, (QList<QList<quint16>>{
                 {quint16(movement), 0, 1}, {quint16(movement), 0, 0}}));
         }
@@ -3502,8 +3584,11 @@ private slots:
                                       modifiers, candidate, 0, 0);
                     QCoreApplication::sendEvent(&window, &release);
                     QVERIFY(release.isAccepted());
-                    QCOMPARE(inputCalls, (QList<QList<quint16>>{
-                        {virtualKey, 1, 1}, {virtualKey, quint16(shiftReleasedFirst ? 0 : 1), 0}}));
+                    // Shift reached the host only as the key's flag, so it is let go once
+                    // the flag is gone.
+                    QCOMPARE(inputCalls, shiftReleasedFirst
+                        ? (QList<QList<quint16>>{{virtualKey, 1, 1}, {virtualKey, 0, 0}, {0xa0, 0, 0}})
+                        : (QList<QList<quint16>>{{virtualKey, 1, 1}, {virtualKey, 1, 0}}));
                     QVERIFY(item->m_pressedKeys.isEmpty());
                 }
             }

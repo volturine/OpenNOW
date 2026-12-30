@@ -1281,6 +1281,14 @@ if(BUILD_TESTING)
             RUN_SERIAL TRUE TIMEOUT 30 LABELS "ci-unit")
         set_tests_properties(opennow-windowsmoveloop-tests PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=windows" RUN_SERIAL TRUE TIMEOUT 30)
+        # The Windows-only modifier key handling has no other check that runs it.
+        add_test(NAME opennow-windowsmodifierkeys-tests
+            COMMAND opennow-streamvideo-tests windowsShiftPairReleasesBothKeys
+                shiftHeldAcrossCaptureIsReleasedOnTheHost altGrReleaseLeavesNoModifierToLetGo
+                secondaryLayoutAltGrPreservesKeyLifetimes -o -,txt)
+        set_tests_properties(opennow-windowsmodifierkeys-tests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_QUICK_BACKEND=software"
+            RUN_SERIAL TRUE TIMEOUT 60 LABELS "ci-unit")
     else()
         set_tests_properties(opennow-windowsmoveloop-tests PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
