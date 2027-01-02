@@ -2817,6 +2817,9 @@ private slots:
                 QKeyEvent press(QEvent::KeyPress, position.key, modifiers,
                                 position.xkbKeycode, 0, 0);
                 QCoreApplication::sendEvent(&window, &press);
+                // The shifted key before this one had no Shift key, so its Shift is let go here.
+                if (modifiers == Qt::GroupSwitchModifier)
+                    QCOMPARE(inputCalls.takeFirst(), (QList<quint16>{0xa0, 0, 0}));
                 QCOMPARE(inputCalls, (QList<QList<quint16>>{
                     {position.virtualKey, wireModifiers, 1}}));
                 QKeyEvent release(QEvent::KeyRelease, Qt::Key_unknown, modifiers,
@@ -2913,6 +2916,9 @@ private slots:
                 QKeyEvent press(QEvent::KeyPress, position.key, modifiers,
                                 position.xkbKeycode, 0, 0);
                 QCoreApplication::sendEvent(&session.window, &press);
+                // The shifted key before this one had no Shift key, so its Shift is let go here.
+                if (modifiers == Qt::GroupSwitchModifier)
+                    QCOMPARE(inputCalls.takeFirst(), (QList<quint16>{0xa0, 0, 0}));
                 QCOMPARE(inputCalls, (QList<QList<quint16>>{
                     {position.virtualKey, wireModifiers, 1}}));
                 item.setKeyboardLayout(QStringLiteral("fr-FR"));
@@ -3304,8 +3310,10 @@ private slots:
         QCOMPARE(inputCalls, (QList<QList<quint16>>{{expectedKey, expectedModifiers, 1}}));
         QKeyEvent release(QEvent::KeyRelease, Qt::Key_unknown, Qt::NoModifier, xkbKeycode, 0, 0);
         QCoreApplication::sendEvent(&window, &release);
-        QCOMPARE(inputCalls.last().at(0), expectedKey);
-        QCOMPARE(inputCalls.last().at(2), quint16(0));
+        // A modifier that reached the host only as the key's flag is let go after the key.
+        QVERIFY(inputCalls.size() >= 2);
+        QCOMPARE(inputCalls.at(1).at(0), expectedKey);
+        QCOMPARE(inputCalls.at(1).at(2), quint16(0));
     }
 #endif
 
