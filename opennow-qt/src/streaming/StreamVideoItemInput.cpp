@@ -595,7 +595,45 @@ quint32 StreamVideoItem::keyIdentity(const QKeyEvent *event) const
 {
     if (event->nativeScanCode() != 0) return event->nativeScanCode();
     const auto virtualKey = eventVirtualKey(event);
+#if defined(Q_OS_MACOS)
+    // With both keys of a modifier pair held, Qt reports only the first going down and the
+    // last coming up. The pair shares an identity, so that release lets go of the key sent.
+    switch (virtualKey) {
+    case 0xa1: return 0xa0;
+    case 0xa3: return 0xa2;
+    case 0xa5: return 0xa4;
+    case 0x5c: return 0x5b;
+    default: break;
+    }
+#endif
     return virtualKey != 0 ? virtualKey : static_cast<quint32>(event->key());
+}
+
+static quint16 modifierFlag(quint16 virtualKey)
+{
+    switch (virtualKey) {
+    case 0xa0: case 0xa1: return 0x01;
+    case 0xa2: case 0xa3: return 0x02;
+    case 0xa4: case 0xa5: return 0x04;
+    case 0x5b: case 0x5c: return 0x08;
+    default: return 0;
+    }
+}
+
+// The host holds a modifier for a key that carries its flag. When the modifier's own key was
+// not sent, because it went down while input was not captured, nothing would let it go again.
+void StreamVideoItem::noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardModifiers modifiers)
+{
+    // A flag that is gone without its key coming up, so the host is told to let the key go.
+    for (const quint16 virtualKey : {0xa0, 0xa2, 0xa4, 0x5b}) {
+        if (m_impliedModifiers & ~wireModifiers & modifierFlag(virtualKey))
+            s_nativeRuntime->submitKey(virtualKey, 0, false);
+    }
+    m_impliedModifiers &= wireModifiers;
+    // AltGr travels as Control and Alt flags that belong to no key of their own.
+    quint16 held = modifiers.testFlag(Qt::GroupSwitchModifier) ? 0x06 : 0;
+    for (const auto &pressed : std::as_const(m_pressedKeys)) held |= modifierFlag(pressed.virtualKey);
+    m_impliedModifiers |= wireModifiers & ~held;
 }
 
 void StreamVideoItem::keyPressEvent(QKeyEvent *event)
@@ -676,6 +714,7 @@ void StreamVideoItem::keyPressEvent(QKeyEvent *event)
         const auto wireModifiers = inputModifiers(modifiers,
                                                  altGr ? Qt::Key_AltGr : event->key());
         m_pressedKeys.insert(identity, {virtualKey, wireModifiers, altGr});
+        noteImpliedModifiers(wireModifiers, modifiers);
         s_nativeRuntime->submitKey(virtualKey, wireModifiers, true);
     }
     event->accept();
@@ -693,13 +732,39 @@ void StreamVideoItem::keyReleaseEvent(QKeyEvent *event)
         return;
     }
     const auto pressed = m_pressedKeys.take(identity);
-    if (pressed.virtualKey == 0) {
+    const auto virtualKey = pressed.virtualKey != 0 ? pressed.virtualKey : eventVirtualKey(event);
+    bool released = pressed.virtualKey != 0;
+    if (released) {
+        const auto modifiers = eventModifiers(event);
+        const auto wireModifiers = inputModifiers(modifiers,
+                                                  pressed.altGr ? Qt::Key_AltGr : event->key());
+        s_nativeRuntime->submitKey(virtualKey, wireModifiers, false);
+        noteImpliedModifiers(wireModifiers, modifiers);
+    } else if (m_impliedModifiers & modifierFlag(virtualKey)) {
+        // The release of a modifier the host only knows from the flags on other keys.
+        m_impliedModifiers &= ~modifierFlag(virtualKey);
+        s_nativeRuntime->submitKey(virtualKey, 0, false);
+        released = true;
+    }
+#if defined(Q_OS_WIN)
+    // With both Shift keys held, Windows reports no release for the first one let go, only
+    // for the last, so that release lets go of the other Shift too.
+    if (virtualKey == 0xa0 || virtualKey == 0xa1) {
+        for (auto key = m_pressedKeys.begin(); key != m_pressedKeys.end();) {
+            if (key->virtualKey == 0xa0 || key->virtualKey == 0xa1) {
+                s_nativeRuntime->submitKey(key->virtualKey, 0, false);
+                key = m_pressedKeys.erase(key);
+                released = true;
+            } else {
+                ++key;
+            }
+        }
+    }
+#endif
+    if (!released) {
         event->ignore();
         return;
     }
-    s_nativeRuntime->submitKey(pressed.virtualKey,
-                             inputModifiers(eventModifiers(event),
-                                            pressed.altGr ? Qt::Key_AltGr : event->key()), false);
     event->accept();
 }
 
@@ -1072,7 +1137,12 @@ void StreamVideoItem::releaseInput()
     if (s_nativeRuntime) {
         for (const auto &pressed : std::as_const(m_pressedKeys))
             s_nativeRuntime->submitKey(pressed.virtualKey, 0, false);
+        for (const quint16 virtualKey : {0xa0, 0xa2, 0xa4, 0x5b}) {
+            if (m_impliedModifiers & modifierFlag(virtualKey))
+                s_nativeRuntime->submitKey(virtualKey, 0, false);
+        }
     }
+    m_impliedModifiers = 0;
     m_pressedKeys.clear();
     m_pressedShortcuts.clear();
 #if defined(Q_OS_WIN)

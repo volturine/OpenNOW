@@ -224,6 +224,7 @@ private:
     void setNativeWindowMoveLoop(bool active);
     void connectFrameSwaps();
     void releaseInput();
+    void noteImpliedModifiers(quint16 wireModifiers, Qt::KeyboardModifiers modifiers);
     void releaseQtMouseButtons();
     void updateCursorConfinement();
     void updateSwapGate();
@@ -251,6 +252,8 @@ private:
     QVariantMap m_shortcutBindings;
     std::shared_ptr<StreamVideoRenderCallback> m_renderCallback;
     QHash<quint32, PressedKey> m_pressedKeys;
+    // Modifier flags sent with a key while the modifier's own key was not down on the host.
+    quint16 m_impliedModifiers = 0;
     QSet<quint32> m_pressedShortcuts;
     QSet<quint8> m_pressedMouseButtons;
     // The subset Qt pressed on the host; raw input owns the others.

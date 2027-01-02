@@ -1994,6 +1994,234 @@ private slots:
 #endif
     }
 
+    void macModifierPairReleasesTheKeyThatWentDown_data()
+    {
+        QTest::addColumn<int>("key");
+        QTest::addColumn<quint32>("leftKeyCode");
+        QTest::addColumn<quint32>("rightKeyCode");
+        QTest::addColumn<quint16>("leftVirtualKey");
+        QTest::addColumn<quint16>("rightVirtualKey");
+        QTest::newRow("shift") << int(Qt::Key_Shift) << quint32(0x38) << quint32(0x3c)
+                               << quint16(0xa0) << quint16(0xa1);
+        QTest::newRow("command") << int(Qt::Key_Control) << quint32(0x37) << quint32(0x36)
+                                 << quint16(0xa2) << quint16(0xa3);
+        QTest::newRow("option") << int(Qt::Key_Alt) << quint32(0x3a) << quint32(0x3d)
+                                << quint16(0xa4) << quint16(0xa5);
+        QTest::newRow("control") << int(Qt::Key_Meta) << quint32(0x3b) << quint32(0x3e)
+                                 << quint16(0x5b) << quint16(0x5c);
+    }
+
+    // With both keys of a pair held, macOS Qt reports only the first going down and the last
+    // coming up, as two different keys.
+    void macModifierPairReleasesTheKeyThatWentDown()
+    {
+#if defined(Q_OS_MACOS)
+        QFETCH(int, key);
+        QFETCH(quint32, leftKeyCode);
+        QFETCH(quint32, rightKeyCode);
+        QFETCH(quint16, leftVirtualKey);
+        QFETCH(quint16, rightVirtualKey);
+        static QList<QList<quint16>> inputCalls;
+        inputCalls.clear();
+        auto api = CursorSession::api();
+        api.submitKey = [](const OpenNowStreamer *, std::uint16_t vk,
+                           std::uint16_t modifiers, bool pressed) {
+            inputCalls.append(QList<quint16>{vk, modifiers, quint16(pressed)});
+            return OPENNOW_STREAMER_OK;
+        };
+        CursorSession session(api);
+        QVERIFY(session.start());
+        auto &window = session.window;
+        auto *item = new StreamVideoItem(window.contentItem());
+        item->setRenderCallback({});
+        item->setSize(window.size());
+        QTRY_VERIFY(window.isActive());
+        item->forceActiveFocus();
+        QTRY_VERIFY(item->captureActive());
+        const Qt::KeyboardModifiers modifier = key == Qt::Key_Shift ? Qt::ShiftModifier
+            : key == Qt::Key_Control ? Qt::ControlModifier
+            : key == Qt::Key_Alt ? Qt::AltModifier : Qt::MetaModifier;
+        const auto holdBoth = [&](quint32 first, quint32 last, quint16 expected) {
+            inputCalls.clear();
+            QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, 0, first, 0);
+            QCoreApplication::sendEvent(&window, &press);
+            QKeyEvent release(QEvent::KeyRelease, key, modifier, 0, last, 0);
+            QCoreApplication::sendEvent(&window, &release);
+            QCOMPARE(inputCalls, (QList<QList<quint16>>{{expected, 0, 1}, {expected, 0, 0}}));
+            QVERIFY(item->m_pressedKeys.isEmpty());
+        };
+        holdBoth(leftKeyCode, rightKeyCode, leftVirtualKey);
+        holdBoth(rightKeyCode, leftKeyCode, rightVirtualKey);
+        holdBoth(rightKeyCode, rightKeyCode, rightVirtualKey);
+#else
+        QSKIP("Only macOS Qt reports a modifier pair as one press and one release.");
+#endif
+    }
+
+    // With both Shift keys held, Windows reports both going down but only the last coming up.
+    void windowsShiftPairReleasesBothKeys()
+    {
+#if defined(Q_OS_WIN)
+        static QList<QList<quint16>> inputCalls;
+        inputCalls.clear();
+        auto api = CursorSession::api();
+        api.submitKey = [](const OpenNowStreamer *, std::uint16_t vk,
+                           std::uint16_t modifiers, bool pressed) {
+            inputCalls.append(QList<quint16>{vk, modifiers, quint16(pressed)});
+            return OPENNOW_STREAMER_OK;
+        };
+        CursorSession session(api);
+        QVERIFY(session.start());
+        auto &window = session.window;
+        auto *item = new StreamVideoItem(window.contentItem());
+        item->setRenderCallback({});
+        item->setSize(window.size());
+        QTRY_VERIFY(window.isActive());
+        item->forceActiveFocus();
+        QTRY_VERIFY(item->captureActive());
+        const auto send = [&](QEvent::Type type, quint32 scanCode, Qt::KeyboardModifiers modifiers) {
+            QKeyEvent event(type, Qt::Key_Shift, modifiers, scanCode, 0x10, 0);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        constexpr quint32 left = 0x2a;
+        constexpr quint32 right = 0x36;
+        send(QEvent::KeyPress, left, Qt::NoModifier);
+        send(QEvent::KeyPress, right, Qt::ShiftModifier);
+        send(QEvent::KeyRelease, right, Qt::ShiftModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0xa0, 0, 1}, {0xa1, 0, 1}, {0xa1, 0, 0}, {0xa0, 0, 0}}));
+        QVERIFY(item->m_pressedKeys.isEmpty());
+
+        inputCalls.clear();
+        send(QEvent::KeyPress, right, Qt::NoModifier);
+        send(QEvent::KeyPress, left, Qt::ShiftModifier);
+        send(QEvent::KeyRelease, left, Qt::ShiftModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0xa1, 0, 1}, {0xa0, 0, 1}, {0xa0, 0, 0}, {0xa1, 0, 0}}));
+        QVERIFY(item->m_pressedKeys.isEmpty());
+
+        inputCalls.clear();
+        send(QEvent::KeyPress, left, Qt::NoModifier);
+        send(QEvent::KeyRelease, left, Qt::ShiftModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{{0xa0, 0, 1}, {0xa0, 0, 0}}));
+
+        // The left Shift went down before the game took input, so only the right one was sent.
+        inputCalls.clear();
+        send(QEvent::KeyPress, right, Qt::ShiftModifier);
+        send(QEvent::KeyRelease, left, Qt::ShiftModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{{0xa1, 0, 1}, {0xa1, 0, 0}}));
+        QVERIFY(item->m_pressedKeys.isEmpty());
+#else
+        QSKIP("Only Windows withholds the release of the first Shift let go.");
+#endif
+    }
+
+    // Shift that went down while input was not captured reaches the host only as a flag on
+    // the keys typed with it, so the host needs its release spelled out.
+    void shiftHeldAcrossCaptureIsReleasedOnTheHost()
+    {
+#if defined(Q_OS_WIN)
+        constexpr quint32 shiftScan = 0x2a, shiftNative = 0x10, letterScan = 0x1f, letterNative = 0x53;
+        constexpr quint32 rightShiftScan = 0x36, rightShiftNative = 0x10;
+#elif defined(Q_OS_MACOS)
+        constexpr quint32 shiftScan = 0, shiftNative = 0x38, letterScan = 0, letterNative = 0x01;
+        constexpr quint32 rightShiftScan = 0, rightShiftNative = 0x3c;
+#else
+        constexpr quint32 shiftScan = 50, shiftNative = 0, letterScan = 39, letterNative = 0;
+        constexpr quint32 rightShiftScan = 62, rightShiftNative = 0;
+#endif
+        static QList<QList<quint16>> inputCalls;
+        inputCalls.clear();
+        auto api = CursorSession::api();
+        api.submitKey = [](const OpenNowStreamer *, std::uint16_t vk,
+                           std::uint16_t modifiers, bool pressed) {
+            inputCalls.append(QList<quint16>{vk, modifiers, quint16(pressed)});
+            return OPENNOW_STREAMER_OK;
+        };
+        CursorSession session(api);
+        QVERIFY(session.start());
+        auto &window = session.window;
+        auto *item = new StreamVideoItem(window.contentItem());
+        item->setRenderCallback({});
+        item->setSize(window.size());
+        auto *overlay = new QQuickItem(window.contentItem());
+        QTRY_VERIFY(window.isActive());
+        const auto shift = [&](bool pressed) {
+            // Qt reports a modifier's release with its own flag set, and its press without.
+            QKeyEvent event(pressed ? QEvent::KeyPress : QEvent::KeyRelease, Qt::Key_Shift,
+                            pressed ? Qt::NoModifier : Qt::ShiftModifier, shiftScan, shiftNative, 0);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        const auto letter = [&](bool pressed, Qt::KeyboardModifiers modifiers) {
+            QKeyEvent event(pressed ? QEvent::KeyPress : QEvent::KeyRelease, Qt::Key_S, modifiers,
+                            letterScan, letterNative, 0);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        const auto capture = [&](bool active) {
+            (active ? static_cast<QQuickItem *>(item) : overlay)->forceActiveFocus();
+            QTRY_COMPARE(item->captureActive(), active);
+        };
+
+        // Shift goes down before the game takes input and comes up while a letter is held.
+        capture(false);
+        shift(true);
+        capture(true);
+        letter(true, Qt::ShiftModifier);
+        shift(false);
+        letter(false, Qt::NoModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{{0x53, 1, 1}, {0xa0, 0, 0}, {0x53, 0, 0}}));
+
+        // Shift is still down when the game stops taking input.
+        inputCalls.clear();
+        letter(true, Qt::ShiftModifier);
+        letter(false, Qt::ShiftModifier);
+        capture(false);
+        shift(false);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{{0x53, 1, 1}, {0x53, 1, 0}, {0xa0, 0, 0}}));
+
+        // The Shift flag goes away without the release of Shift reaching the game.
+        inputCalls.clear();
+        shift(true);
+        capture(true);
+        letter(true, Qt::ShiftModifier);
+        letter(false, Qt::ShiftModifier);
+        letter(true, Qt::NoModifier);
+        letter(false, Qt::NoModifier);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0x53, 1, 1}, {0x53, 1, 0}, {0xa0, 0, 0}, {0x53, 0, 1}, {0x53, 0, 0}}));
+
+        // The other Shift goes down, which carries no Shift flag of its own.
+        inputCalls.clear();
+        capture(false);
+        shift(true);
+        capture(true);
+        letter(true, Qt::ShiftModifier);
+        const auto rightShift = [&](bool pressed) {
+            QKeyEvent event(pressed ? QEvent::KeyPress : QEvent::KeyRelease, Qt::Key_Shift,
+                            Qt::ShiftModifier, rightShiftScan, rightShiftNative, 0);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        rightShift(true);
+        letter(false, Qt::ShiftModifier);
+        rightShift(false);
+        shift(false);
+        capture(false);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0x53, 1, 1}, {0xa0, 0, 0}, {0xa1, 0, 1}, {0x53, 1, 0}, {0xa1, 0, 0}}));
+
+        // Shift sent as a key is released once, as before.
+        inputCalls.clear();
+        capture(true);
+        shift(true);
+        letter(true, Qt::ShiftModifier);
+        shift(false);
+        letter(false, Qt::NoModifier);
+        capture(false);
+        QCOMPARE(inputCalls, (QList<QList<quint16>>{
+            {0xa0, 0, 1}, {0x53, 1, 1}, {0xa0, 0, 0}, {0x53, 0, 0}}));
+        QVERIFY(item->m_pressedKeys.isEmpty());
+    }
+
     void nativeKeyboardEventsPreserveGameplayKeys_data()
     {
         QTest::addColumn<bool>("fullscreen");
@@ -2589,6 +2817,9 @@ private slots:
                 QKeyEvent press(QEvent::KeyPress, position.key, modifiers,
                                 position.xkbKeycode, 0, 0);
                 QCoreApplication::sendEvent(&window, &press);
+                // The shifted key before this one had no Shift key, so its Shift is let go here.
+                if (modifiers == Qt::GroupSwitchModifier)
+                    QCOMPARE(inputCalls.takeFirst(), (QList<quint16>{0xa0, 0, 0}));
                 QCOMPARE(inputCalls, (QList<QList<quint16>>{
                     {position.virtualKey, wireModifiers, 1}}));
                 QKeyEvent release(QEvent::KeyRelease, Qt::Key_unknown, modifiers,
@@ -2685,6 +2916,9 @@ private slots:
                 QKeyEvent press(QEvent::KeyPress, position.key, modifiers,
                                 position.xkbKeycode, 0, 0);
                 QCoreApplication::sendEvent(&session.window, &press);
+                // The shifted key before this one had no Shift key, so its Shift is let go here.
+                if (modifiers == Qt::GroupSwitchModifier)
+                    QCOMPARE(inputCalls.takeFirst(), (QList<quint16>{0xa0, 0, 0}));
                 QCOMPARE(inputCalls, (QList<QList<quint16>>{
                     {position.virtualKey, wireModifiers, 1}}));
                 item.setKeyboardLayout(QStringLiteral("fr-FR"));
@@ -3076,8 +3310,10 @@ private slots:
         QCOMPARE(inputCalls, (QList<QList<quint16>>{{expectedKey, expectedModifiers, 1}}));
         QKeyEvent release(QEvent::KeyRelease, Qt::Key_unknown, Qt::NoModifier, xkbKeycode, 0, 0);
         QCoreApplication::sendEvent(&window, &release);
-        QCOMPARE(inputCalls.last().at(0), expectedKey);
-        QCOMPARE(inputCalls.last().at(2), quint16(0));
+        // A modifier that reached the host only as the key's flag is let go after the key.
+        QVERIFY(inputCalls.size() >= 2);
+        QCOMPARE(inputCalls.at(1).at(0), expectedKey);
+        QCOMPARE(inputCalls.at(1).at(2), quint16(0));
     }
 #endif
 
@@ -3177,6 +3413,9 @@ private slots:
         for (const auto movement : {Qt::Key_W, Qt::Key_A, Qt::Key_S, Qt::Key_D}) {
             inputCalls.clear();
             movementClick(movement);
+            // Backtab carried a Shift flag with no Shift key, which the next key lets go.
+            if (key == Qt::Key_Backtab && movement == Qt::Key_W)
+                QCOMPARE(inputCalls.takeFirst(), (QList<quint16>{0xa0, 0, 0}));
             QCOMPARE(inputCalls, (QList<QList<quint16>>{
                 {quint16(movement), 0, 1}, {quint16(movement), 0, 0}}));
         }
@@ -3307,8 +3546,11 @@ private slots:
                                       modifiers, candidate, 0, 0);
                     QCoreApplication::sendEvent(&window, &release);
                     QVERIFY(release.isAccepted());
-                    QCOMPARE(inputCalls, (QList<QList<quint16>>{
-                        {virtualKey, 1, 1}, {virtualKey, quint16(shiftReleasedFirst ? 0 : 1), 0}}));
+                    // Shift reached the host only as the key's flag, so it is let go once
+                    // the flag is gone.
+                    QCOMPARE(inputCalls, shiftReleasedFirst
+                        ? (QList<QList<quint16>>{{virtualKey, 1, 1}, {virtualKey, 0, 0}, {0xa0, 0, 0}})
+                        : (QList<QList<quint16>>{{virtualKey, 1, 1}, {virtualKey, 1, 0}}));
                     QVERIFY(item->m_pressedKeys.isEmpty());
                 }
             }
@@ -3318,11 +3560,13 @@ private slots:
             overlay->setVisible(true);
             overlay->forceActiveFocus();
             QTRY_VERIFY(!item->captureActive());
-            QCOMPARE(inputCalls, (QList<QList<quint16>>{{virtualKey, 1, 1}, {virtualKey, 0, 0}}));
+            // Shift reached the host only as the key's flag, so it is let go with the key.
+            QCOMPARE(inputCalls, (QList<QList<quint16>>{
+                {virtualKey, 1, 1}, {virtualKey, 0, 0}, {0xa0, 0, 0}}));
             QVERIFY(item->m_pressedKeys.isEmpty());
             QKeyEvent blocked(QEvent::KeyPress, key, Qt::ShiftModifier);
             QCoreApplication::sendEvent(&window, &blocked);
-            QCOMPARE(inputCalls.size(), 2);
+            QCOMPARE(inputCalls.size(), 3);
             overlay->setVisible(false);
             item->forceActiveFocus();
             QTRY_VERIFY(item->captureActive());
@@ -3330,7 +3574,7 @@ private slots:
             QCoreApplication::sendEvent(&window, &resumed);
             QCOMPARE(inputCalls.last(), (QList<quint16>{virtualKey, 1, 1}));
             item->releaseInput();
-            QCOMPARE(inputCalls.size(), 4);
+            QCOMPARE(inputCalls.size(), 6);
         }
     }
 
